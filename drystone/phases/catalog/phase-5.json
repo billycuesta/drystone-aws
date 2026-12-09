@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "id": "phase-5",
+  "number": 5,
+  "title": "Permissions",
+  "objective": "Review administrative grants, policy assignments, broad permissions, privilege-change risk signals, role trust, permission limits, and security-control change signals using the saved full snapshot.",
+  "milestone": "Administrative grants, policy assignments, broad scope, privilege-change risk signals, role trust statements, identity permissions boundaries, organization SCPs, and security-control change signals are traced to their saved sources. Scoped results and coverage gaps are kept separate from grant observations.",
+  "items": [
+    {
+      "id": "5.1",
+      "required": true,
+      "title": "Administrative permissions",
+      "question": "Which IAM identities have a visible administrative policy or grant, and what do the saved controls establish about its effect?",
+      "why_it_matters": "A visible grant remains citable when permission limits are unreadable. Neither an attachment nor a denial for one request settles effective administration for the identity.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.administrative_permissions:administrative_permissions"]},
+        {"key": "iam/managed_policy_documents"},
+        {"key": "organizations/organization"},
+        {"key": "organizations/effective_scps"}
+      ]
+    },
+    {
+      "id": "5.2",
+      "required": true,
+      "title": "Policy assignment",
+      "question": "Which managed and inline policies are assigned directly to IAM users, through their groups, or to IAM roles?",
+      "why_it_matters": "Tracing each assignment to its source shows where a policy is administered without assuming what the identity can exercise.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.policy_assignments:policy_assignments"]},
+        {"key": "iam/managed_policy_documents"}
+      ]
+    },
+    {
+      "id": "5.3",
+      "required": true,
+      "title": "Broad permissions",
+      "question": "Which saved IAM policies use wildcard action or resource patterns, and what conditions, exclusions, or Deny statements are recorded alongside them?",
+      "why_it_matters": "Wildcard patterns describe the scope of a policy statement. They do not establish effective access or whether the scope exceeds what an identity needs.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.broad_permissions_fact:broad_permissions"]},
+        {"key": "iam/managed_policy_documents"}
+      ]
+    },
+    {
+      "id": "5.4",
+      "required": true,
+      "title": "Privilege escalation",
+      "question": "Which assigned IAM policies declare permission or policy-assignment administration, and what boundary and SCP context is recorded alongside those grants?",
+      "why_it_matters": "A privilege-change risk signal is not proof of effective access. A saved restriction is a separate observation within its declared scope. An unreadable limit leaves a coverage gap; it does not erase the grant or show that the limit does not apply.",
+      "background": "Cite grants and assignment routes separately from saved 5.8 boundary and account-level SCP evidence. An attachment without a readable body is a coverage gap, not a grant. Report selectors and conditions as declared. Distinguish verified non-applicability from unknown coverage, and keep effective scope unconfirmed. Role trust is configuration context only. Do not infer escalation paths or resolve conditions.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.privilege_change:privilege_change"]},
+        {"key": "iam/managed_policy_documents"},
+        {"key": "organizations/organization"},
+        {"key": "organizations/effective_scps"}
+      ]
+    },
+    {
+      "id": "5.5",
+      "required": true,
+      "title": "Role trust",
+      "question": "Which principals, actions, and conditions are declared in saved role trust policy statements?",
+      "why_it_matters": "A wildcard or an Allow is not proof of effective access. A separate Deny and any gaps in policy coverage should remain visible without treating them as an authorization verdict.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.role_trust:role_trust"]}
+      ]
+    },
+    {
+      "id": "5.6",
+      "required": true,
+      "title": "Cross-account and third-party trust",
+      "question": "What do saved role trust policies and organization evidence establish about the scope of named accounts and federated principals?",
+      "why_it_matters": "A distinct account is not necessarily outside the organization. A declared organization condition or federation provider does not establish membership, attribution, or effective access.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.cross_account_trust:cross_account_trust"]},
+        {"key": "organizations/organization"},
+        {"key": "organizations/effective_scps"}
+      ]
+    },
+    {
+      "id": "5.7",
+      "required": true,
+      "title": "Compute and service roles",
+      "question": "Which roles are configured or shared among observed Lambda functions, EC2 instances and ECS tasks, and which ECS task execution roles are configured separately?",
+      "why_it_matters": "Saved configuration does not establish actual use or effective permissions. Partial service coverage: Lambda and EC2 role analysis; ECS task and task execution role configuration, including task roles in workload sharing. Other services are not covered.",
+      "background": "Read Lambda and EC2 assignments from the linked inventory. For EC2, cite the instance profile separately from its role mapping. For ECS in the full snapshot's confirmed regions, cite the observed task and its exact task definition revision separately. Resolve task and task execution roles independently; a valid explicit override governs its role even if the definition is unreadable. Report no role only when both sources support it. Group verified workload role assignments by exact role ARN without implying exclusive use. Count distinct ECS task ARNs, separating running from pending tasks; these are not service counts. Exclude ECS task execution roles from sharing and declared IAM context. Keep verified assignments visible when IAM evidence is unavailable. Refer to 5.1, 5.2, 5.3 and 5.8 for saved declarations and limits, with their own sources and collection times. Unknown coverage is not evidence of no assignment or limit.",
+      "evidence": [
+        {"key": "inventory/lambda_functions", "facts": ["drystone.facts.iam.workload_roles:workload_roles"]},
+        {"key": "inventory/ec2_instances"},
+        {"key": "ecs/tasks"},
+        {"key": "ecs/task_definitions"},
+        {"key": "iam/authorization_details"},
+        {"key": "iam/managed_policy_documents"},
+        {"key": "organizations/organization"},
+        {"key": "organizations/effective_scps"}
+      ]
+    },
+    {
+      "id": "5.8",
+      "required": true,
+      "title": "Permissions limits",
+      "question": "Which permissions boundaries are attached to IAM users and roles, and which service control policies apply to the audited account?",
+      "why_it_matters": "Boundaries and service control policies can limit what an identity can exercise. A missing policy body or an inaccessible organization is a coverage gap, not evidence that no limit applies.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.permissions_limits:permissions_limits"]},
+        {"key": "iam/managed_policy_documents"},
+        {"key": "organizations/organization"},
+        {"key": "organizations/effective_scps"}
+      ]
+    },
+    {
+      "id": "5.9",
+      "required": true,
+      "title": "Security control permissions",
+      "question": "Which assigned IAM identity policies declare changes to logging, detection and configuration, or network controls? What resource policy declarations and restrictions are recorded for the saved audit-trail destinations?",
+      "why_it_matters": "A security-control change signal warrants review of the declared grant, not a conclusion about effective access or intent. Unreadable evidence is a coverage gap, not evidence that no signal or limit exists.",
+      "background": "Cite the saved identity, policy, assignment route, selectors and conditions. Group signals by control family without matching them to observed controls. Cite saved 5.8 boundary and account-level SCP observations separately. Keep effective scope unconfirmed and role trust as configuration context only. Cite matching bucket and key policy declarations separately from identity grants and limits. Preserve declared principals, selectors and conditions without resolving identities or inferring access. Cite bucket versioning, MFA Delete and Object Lock configuration separately and within their own scope; they do not establish protection or immutability. Distinguish verified absence from unreadable evidence and declared scope limitations.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.security_control_permissions:security_control_permissions"]},
+        {"key": "iam/managed_policy_documents"},
+        {"key": "organizations/organization"},
+        {"key": "organizations/effective_scps"},
+        {"key": "cloudtrail/trail_log_groups"},
+        {"key": "s3/trail_destinations"},
+        {"key": "kms/key_policies"}
+      ]
+    },
+    {
+      "id": "5.10",
+      "required": true,
+      "title": "Data and secret access",
+      "question": "Which assigned IAM identity policies declare secret reads, decryption or data store reads? What declarations are saved in KMS key policies and grants and Secrets Manager resource policies?",
+      "why_it_matters": "A data access signal warrants review of the declared grant, not a conclusion about effective access. Unreadable evidence is a coverage gap, not evidence that no declaration exists.",
+      "background": "Cite the saved identity, policy, assignment route, selectors and conditions by family. Show NotAction without expanding exclusions. Role trust is configuration context only. Cite KMS, Secrets Manager, S3 and DynamoDB resource declarations separately without resolving principals or joining them to identities. Do not infer public exposure from principals. List SecureString parameters with their saved keys, never values, and RDS instances and clusters with IAM database authentication enabled as context for rds-db:connect signals, not proof of access. Cite 5.8 boundary and account-level SCP context separately. Report coverage within confirmed regions, distinguishing unreadable evidence from verified absence and declared scope limitations.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.data_access_permissions:data_access_permissions"]},
+        {"key": "iam/managed_policy_documents"},
+        {"key": "organizations/organization"},
+        {"key": "organizations/effective_scps"},
+        {"key": "kms/keys"},
+        {"key": "kms/key_policies"},
+        {"key": "kms/grants"},
+        {"key": "secretsmanager/secrets"},
+        {"key": "secretsmanager/resource_policies"},
+        {"key": "s3/bucket_policies"},
+        {"key": "ssm/parameters"},
+        {"key": "dynamodb/resource_policies"},
+        {"key": "rds/instance_iam_authentication"},
+        {"key": "rds/cluster_iam_authentication"}
+      ]
+    }
+  ]
+}

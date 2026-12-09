@@ -1,0 +1,411 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Drystone inside Claude Code: modules and one audit turn",
+    "output": "docs/diagrams/drystone-claude-code.html",
+    "quality_profile": "showcase",
+    "locale": "en",
+    "repository": {
+      "url": "https://github.com/billycuesta/drystone-aws.git",
+      "provider": "github",
+      "revision": "0bb36eb8c6a8f6566bde428d345c1e2cfce4642f"
+    }
+  },
+  "components": [
+    {
+      "id": "auditor",
+      "type": "external",
+      "label": "Auditor",
+      "sublabel": "terminal",
+      "pos": [
+        40,
+        190
+      ],
+      "size": [
+        130,
+        64
+      ]
+    },
+    {
+      "id": "launcher",
+      "type": "backend",
+      "label": "drystone audit",
+      "sublabel": "launcher",
+      "pos": [
+        280,
+        190
+      ],
+      "size": [
+        150,
+        64
+      ],
+      "tag": "portable",
+      "sources": [
+        {
+          "path": "drystone/mcp/launcher.py",
+          "line": 36,
+          "end_line": 112,
+          "label": "build_launch: claude argv"
+        }
+      ]
+    },
+    {
+      "id": "web",
+      "type": "external",
+      "label": "Web",
+      "sublabel": "WebSearch / WebFetch",
+      "pos": [
+        280,
+        40
+      ],
+      "size": [
+        150,
+        64
+      ],
+      "tag": "asks permission",
+      "sources": [
+        {
+          "path": "drystone/mcp/launcher.py",
+          "line": 64,
+          "end_line": 76,
+          "label": "--tools and --permission-mode"
+        }
+      ]
+    },
+    {
+      "id": "conduct",
+      "type": "security",
+      "label": "conduct.md",
+      "sublabel": "auditor conduct rules",
+      "pos": [
+        540,
+        40
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "tag": "Claude Code",
+      "sources": [
+        {
+          "path": "plugins/drystone-audit/conduct.md",
+          "line": 1,
+          "end_line": 194
+        }
+      ]
+    },
+    {
+      "id": "claude",
+      "type": "frontend",
+      "label": "Claude Code",
+      "sublabel": "Sonnet + MCP client",
+      "pos": [
+        540,
+        190
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "tag": "conversation",
+      "sources": [
+        {
+          "path": "drystone/mcp/launcher.py",
+          "line": 64,
+          "end_line": 92,
+          "label": "claude --model sonnet …"
+        }
+      ]
+    },
+    {
+      "id": "mcp",
+      "type": "backend",
+      "label": "MCP server",
+      "sublabel": "Drystone tools",
+      "pos": [
+        820,
+        190
+      ],
+      "size": [
+        170,
+        64
+      ],
+      "tag": "portable",
+      "sources": [
+        {
+          "path": "drystone/mcp/server.py",
+          "line": 64,
+          "end_line": 147,
+          "label": "build_server registers tools"
+        },
+        {
+          "path": "drystone/mcp/live.py",
+          "line": 163,
+          "end_line": 180,
+          "label": "aws_run with approval"
+        },
+        {
+          "path": "drystone/mcp/closure.py",
+          "line": 159,
+          "end_line": 180,
+          "label": "phase_close / reopen"
+        }
+      ]
+    },
+    {
+      "id": "engine",
+      "type": "backend",
+      "label": "Python engine",
+      "sublabel": "collect · phases · logbook",
+      "pos": [
+        1100,
+        190
+      ],
+      "size": [
+        170,
+        64
+      ],
+      "tag": "portable",
+      "sources": [
+        {
+          "path": "drystone/collect/base.py",
+          "line": 518,
+          "label": "run_collectors"
+        },
+        {
+          "path": "drystone/phases/progress.py",
+          "line": 458,
+          "label": "summarize_phase"
+        },
+        {
+          "path": "drystone/privacy/gate.py",
+          "line": 54,
+          "end_line": 63,
+          "label": "secret masking"
+        }
+      ]
+    },
+    {
+      "id": "aws",
+      "type": "cloud",
+      "label": "AWS account",
+      "sublabel": "read-only profile",
+      "pos": [
+        1380,
+        190
+      ],
+      "size": [
+        150,
+        64
+      ],
+      "sources": [
+        {
+          "path": "drystone/live/__init__.py",
+          "line": 380,
+          "label": "run_aws"
+        }
+      ]
+    },
+    {
+      "id": "scribe",
+      "type": "backend",
+      "label": "Scribe",
+      "sublabel": "Stop hook",
+      "pos": [
+        540,
+        340
+      ],
+      "size": [
+        160,
+        64
+      ],
+      "tag": "Claude Code",
+      "sources": [
+        {
+          "path": "plugins/drystone-audit/hooks/hooks.json",
+          "line": 1,
+          "end_line": 14,
+          "label": "Stop → drystone hook stop"
+        },
+        {
+          "path": "drystone/mcp/scribe/extract.py",
+          "line": 412,
+          "end_line": 455,
+          "label": "annotates pending turns"
+        }
+      ]
+    },
+    {
+      "id": "mod",
+      "type": "frontend",
+      "label": "Visual mod",
+      "sublabel": "logo · band · pane",
+      "pos": [
+        820,
+        340
+      ],
+      "size": [
+        170,
+        64
+      ],
+      "tag": "Claude Code",
+      "sources": [
+        {
+          "path": "plugins/drystone-mod/hooks/register.tsx",
+          "line": 491,
+          "end_line": 549,
+          "label": "Welcome, AbovePrompt, Pane"
+        },
+        {
+          "path": "plugins/drystone-mod/hooks/register.tsx",
+          "line": 449,
+          "end_line": 451,
+          "label": "/fase /pendientes /resumen"
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "label": "Project on disk",
+      "sublabel": "logbook.jsonl · snapshots/ · live/ · mcp/ui_state.json",
+      "pos": [
+        540,
+        490
+      ],
+      "size": [
+        730,
+        64
+      ],
+      "tag": "source of truth",
+      "sources": [
+        {
+          "path": "drystone/logbook/store.py",
+          "line": 591,
+          "label": "logbook append"
+        },
+        {
+          "path": "drystone/mcp/ui_state.py",
+          "line": 204,
+          "end_line": 254,
+          "label": "build/refresh ui_state"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "run-launcher",
+      "from": "auditor",
+      "to": "launcher",
+      "label": "runs",
+      "variant": "emphasis"
+    },
+    {
+      "id": "start-claude",
+      "from": "launcher",
+      "to": "claude",
+      "label": "starts claude",
+      "variant": "emphasis"
+    },
+    {
+      "id": "conduct-rules",
+      "from": "conduct",
+      "to": "claude",
+      "label": "system prompt"
+    },
+    {
+      "id": "web-search",
+      "from": "claude",
+      "to": "web",
+      "label": "searches (asks)",
+      "variant": "dashed"
+    },
+    {
+      "id": "call-tools",
+      "from": "claude",
+      "to": "mcp",
+      "label": "MCP (stdio)",
+      "variant": "emphasis"
+    },
+    {
+      "id": "use-engine",
+      "from": "mcp",
+      "to": "engine",
+      "label": "uses engine"
+    },
+    {
+      "id": "aws-read",
+      "from": "engine",
+      "to": "aws",
+      "label": "AWS read",
+      "variant": "security"
+    },
+    {
+      "id": "engine-writes",
+      "from": "engine",
+      "to": "store",
+      "label": "writes"
+    },
+    {
+      "id": "stop-hook",
+      "from": "claude",
+      "to": "scribe",
+      "label": "end of turn",
+      "variant": "dashed"
+    },
+    {
+      "id": "scribe-writes",
+      "from": "scribe",
+      "to": "store",
+      "label": "annotates"
+    },
+    {
+      "id": "mod-reads",
+      "from": "store",
+      "to": "mod",
+      "label": "ui_state"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "orange",
+      "title": "One turn, step by step",
+      "items": [
+        "1. You ask in Claude Code; the model picks a tool.",
+        "2. It calls the Drystone MCP server, which uses the engine and reads or writes the project on disk.",
+        "3. Sensitive actions (accept a finding, close a phase, live AWS read) ask you in a dialog.",
+        "4. At the end of the turn the Stop hook runs the scribe, which writes what belongs in the logbook.",
+        "5. ui_state.json is rebuilt and the mod redraws the band and the pane."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Portable (no Claude Code dependency)",
+      "items": [
+        "Python engine: AWS collectors, phase scripts, logbook, privacy.",
+        "MCP server: any MCP client could use its tools.",
+        "Project on disk: the single source of truth."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Claude Code specific",
+      "items": [
+        "conduct.md: how the assistant behaves as an auditor.",
+        "Scribe via the Stop hook.",
+        "Visual mod: welcome logo, band, pane and commands."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Security",
+      "items": [
+        "AWS only through a read-only profile: collectors or aws_run approved command by command.",
+        "Secrets are masked before they reach the model.",
+        "Web queries never carry client data and ask permission on each use."
+      ]
+    }
+  ]
+}

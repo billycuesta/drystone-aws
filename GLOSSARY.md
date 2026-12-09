@@ -1,0 +1,298 @@
+# Drystone audit conversation
+
+Shared language for a guided audit: addressing an item, providing evidence, and reaching an audit conclusion are different things.
+
+## Language
+
+### Conversation and records
+
+**Conversation history**:
+The original exchange between the auditor and the assistant, preserving the messages from which audit annotations originate.
+_Spanish UI_: Historial de conversación
+_Avoid_: Logbook, report.
+
+**Logbook**:
+A structured record of statements, conclusions, and decisions relevant to the audit, with each annotation linked to its original turn and source. It is not a transcript of the conversation.
+_Spanish UI_: Bitácora
+_Avoid_: Conversation history, report.
+
+**Phase report**:
+A summary of a phase's conclusions, observations, accepted findings, and open issues, drawn from the logbook. Updating it does not add conclusions, change severity, or treat an inference as verified.
+_Spanish UI_: Informe de fase
+_Avoid_: Transcript, logbook.
+
+**Automatic annotation**:
+An audit annotation added to the logbook without separate approval, distinguishing questions, hypotheses, and explicit decisions. The auditor can correct or undo it in conversation; automatically recording a finding as proposed does not mean accepting it. A recorded automatic annotation counts as admitted to the logbook; its provenance (auditor or assistant) is shown separately.
+_Spanish UI_: Anotación automática
+_Avoid_: Proposal awaiting approval for an annotation already recorded.
+
+**Annotation pending save**:
+An annotation present in the conversation but not yet added to the logbook.
+_Spanish UI_: Anotación pendiente de guardar
+_Avoid_: Saved annotation.
+
+### Coverage and evidence
+
+**Addressed item**:
+A checklist item addressed on one of four bases, always visible: cited evidence, an auditor statement, “not applicable” with a reason, or a limitation with a reason. Addressing an item does not mean it is verified or compliant, or that its open issues have been resolved.
+_Spanish UI_: Punto tratado
+_Avoid_: Resolved item, compliant control, verified item.
+
+**Open issue**:
+An unanswered question, evidence still to collect, or another unresolved matter, even if the corresponding item has already been addressed.
+_Spanish UI_: Pendiente abierto
+_Avoid_: Unaddressed item as a synonym.
+
+**Declared limitation**:
+An explicit gap in coverage or verification: it may serve as the basis for addressing an item if the reason is given (“could not be inspected”), or be recorded at closure for each unaddressed mandatory item. It does not prevent phase closure.
+_Spanish UI_: Limitación declarada
+_Avoid_: Phase blocker, “not applicable.”
+
+**Auditor statement**:
+An assertion supplied by the auditor, including content read from a screenshot they provided. It can serve as the basis for addressing an item or accepting a finding if identified as such, without being presented as a verified fact or as an inference by the assistant.
+_Spanish UI_: Declaración del auditor
+_Avoid_: Verified evidence, verified fact.
+
+**External reference**:
+Content from a web source, cited with its URL as a distinct basis for a note, not as evidence from the audited account. It cannot on its own be used to address an item with evidence or to accept a finding.
+_Spanish UI_: Referencia externa
+_Avoid_: Account evidence.
+
+**Not applicable**:
+A basis for addressing an item that does not apply to the audit scope or context, with the reason it does not apply.
+_Spanish UI_: No aplica
+_Avoid_: Could not verify, declared limitation.
+
+**Verified fact**:
+An assertion backed by valid, traceable evidence. Without that support, the assertion is not considered verified.
+_Spanish UI_: Hecho comprobado
+_Avoid_: Assistant assertion or auditor statement as synonyms.
+
+### Closure and reopening
+
+**Phase closure**:
+A dated record of a phase's state at the auditor's request, with no verdict and no open issue preventing closure. If nothing is missing, closure is immediate; if any items are unaddressed or proposals undecided, a single dialog lists what is missing and offers “Close” or “Do not close”: only choosing “Close” records the closure, with unaddressed mandatory items recorded as declared limitations.
+_Spanish UI_: Cierre de fase
+_Avoid_: Phase verdict, objective met, blocked closure.
+
+**Reopening**:
+Returning a closed phase to “in progress,” only at the auditor's request and without a confirmation dialog. Prior closures remain in the logbook. The reopened phase becomes the phase being worked on.
+_Spanish UI_: Reapertura
+_Avoid_: Automatic reopening, deletion of the prior closure.
+
+**With later evidence**:
+A flag indicating that a new evidence snapshot affects items in a phase after closure, without reopening the phase or changing its recorded closure. The flag remains until the phase is reopened and closed again.
+_Spanish UI_: Con evidencia posterior
+_Avoid_: Automatically reopened phase, voided closure.
+
+**Resumption recap**:
+A brief summary of where a reopened phase, or an in-progress phase the auditor returns to, left off, what remains pending, and the proposed next step, without repeating the opening or duplicating annotations.
+_Spanish UI_: Recapitulación de reanudación
+_Avoid_: New phase opening.
+
+### Findings
+
+**Proposed finding**:
+A potential finding awaiting the auditor's decision, recorded in the logbook with a stable identifier. It is proposed automatically only if the weakness is backed by a citation; without one, it remains a note.
+_Spanish UI_: Hallazgo propuesto
+_Avoid_: Accepted finding.
+
+**Predefined finding**:
+A proposed finding generated by the engine from a phase's facts according to a fixed definition in its script: one category per finding, with the affected entities, and never accepted automatically.
+_Spanish UI_: Hallazgo predefinido
+_Avoid_: Check, automated control.
+
+**Accepted finding**:
+A finding the auditor confirmed in an acceptance dialog for that particular proposal, with cited evidence or an auditor statement identified as such, not through a chat message. Changing its text or severity requires another confirmation from the auditor in a dialog showing the before and after versions.
+_Spanish UI_: Hallazgo aceptado
+_Avoid_: Proposed finding, acceptance through a chat message.
+
+**Dismissed finding**:
+A proposal the auditor decided not to accept in conversation, with a reason and no confirmation dialog. The dismissal is recorded in the logbook and can be undone.
+_Spanish UI_: Hallazgo descartado
+_Avoid_: Deleted finding, finding “pending revalidation.”
+
+**Pending revalidation**:
+A flag on a proposed or accepted finding whose basis has changed, for example because of a new evidence snapshot or a correction the finding depends on. This change neither rewrites the finding nor makes it lose its previous state; the auditor revalidates it by citing the current basis.
+_Spanish UI_: Por revalidar
+_Avoid_: Dismissed finding, automatically updated finding.
+
+### Questions, scope, and corrections
+
+**Client question**:
+A question recorded as pending in the logbook, with the reason for asking and the item it helps address. Recording the answer with its source closes the question but does not turn the answer into verified evidence.
+_Spanish UI_: Pregunta al cliente
+_Avoid_: Verified evidence, verified answer.
+
+**Scope decision**:
+An explicit decision by the auditor about what the audit includes or excludes, recorded with its source. A suggestion or possibility does not change scope.
+_Spanish UI_: Decisión de alcance
+_Avoid_: Potential exclusion as a synonym.
+
+**Discrepancy**:
+A contradiction between statements or pieces of evidence, recorded with both versions and their sources. It does not by itself determine which version should be corrected.
+_Spanish UI_: Discrepancia
+_Avoid_: Correction, applied amendment.
+
+**Correction**:
+An amendment to an earlier note that preserves both the original and the corrected versions and their respective sources. Findings that depend on the note are marked “pending revalidation.”
+_Spanish UI_: Corrección
+_Avoid_: Deletion of the original note, unresolved discrepancy.
+
+**Correction pending clarification**:
+A correction raised by the auditor that has not been applied because what needs correcting has not been identified unambiguously.
+_Spanish UI_: Corrección pendiente de aclaración
+_Avoid_: Applied amendment.
+
+**Screenshot awaiting handling**:
+A screenshot supplied by the auditor that may contain credentials or other sensitive data and is awaiting the auditor's decision about how to handle it. A redacted copy does not replace the original.
+_Spanish UI_: Captura pendiente de tratamiento
+_Avoid_: Verified evidence.
+
+### Reports and deliverables
+
+**Outdated report**:
+A report that does not reflect the latest audit annotations and is explicitly marked as out of date.
+_Spanish UI_: Informe desactualizado
+_Avoid_: Up-to-date report.
+
+**Report edit conflict**:
+A difference between the auditor-edited report and the version updated from the logbook, which must be resolved while preserving the auditor's version.
+_Spanish UI_: Conflicto de edición del informe
+_Avoid_: Logbook correction as a synonym.
+
+**Draft deliverable**:
+An explicitly provisional version that can be viewed or exported even if there are annotations pending save or outdated reports.
+_Spanish UI_: Borrador de entrega
+_Avoid_: Final deliverable.
+
+### Identities
+
+**Identity**:
+A user, role, or federated principal that can authenticate to the audited account.
+_Spanish UI_: Identidad
+_Avoid_: Account (reserved for the AWS account), user as a generic term.
+
+**Identity class**:
+The classification of an identity as belonging to an identifiable person, a service, or a third party; a derived fact proposes it and gives the reasons, and the auditor determines it.
+_Spanish UI_: Clase de identidad
+_Avoid_: User type.
+
+**Role trust policy**:
+A role's policy that identifies the principals it trusts to assume it and the conditions on that trust. It does not by itself establish effective access.
+_Spanish UI_: Política de confianza de rol
+_Avoid_: Proof of access, permissions granted by the role.
+
+**Workload role assignment**:
+The configured association between a workload and the IAM role assigned to that workload. It is distinct from a role used by the platform to operate the workload, and it does not establish actual use or effective permissions.
+_Spanish UI_: Asignación de rol a una carga
+_Avoid_: Role trust policy, observed role use, effective access.
+
+**ECS task role**:
+The IAM role configured for the application containers in an ECS task. Its assignment does not establish observed use or effective permissions.
+_Spanish UI_: Rol de tarea de ECS
+_Avoid_: ECS task execution role, proof of effective access.
+
+**ECS task execution role**:
+The IAM role configured for the ECS platform to carry out operations needed to run a task. It is not an assignment to the application containers.
+_Spanish UI_: Rol de ejecución de tareas de ECS
+_Avoid_: ECS task role, application permissions.
+
+**Cross-account trust**:
+Trust declared by a role toward a principal from another AWS account, whether or not the two accounts belong to the same organization.
+_Spanish UI_: Confianza entre cuentas
+_Avoid_: Third-party access, effective access.
+
+**Third party**:
+An identity outside the audited organization that accesses the account, including external accounts or identity providers that can assume roles.
+_Spanish UI_: Tercero
+_Avoid_: External as a synonym for any cross-account role.
+
+**Privileged identity**:
+An identity with a full administrative policy attached; in the identity phase, this is used only for prioritization, not for permissions analysis.
+_Spanish UI_: Identidad privilegiada
+_Avoid_: Administrator as a conclusion about effective permissions.
+
+**Privilege-change risk signal**:
+A saved permission grant or assignment configuration that warrants review because it bears on the ability to change privileges. It is not proof of effective access or confirmed privilege escalation.
+_Spanish UI_: Señal de riesgo de ampliación de permisos
+_Avoid_: Confirmed privilege escalation, effective administrator.
+
+**Security-control change signal**:
+A saved permission grant or resource policy declaration that would allow disabling, deleting, or modifying a logging, detection, or network control. It is not proof of effective access or of intent.
+_Spanish UI_: Señal de cambio en controles de seguridad
+_Avoid_: Tampering, manipulation, confirmed ability to erase the trail.
+
+**Data access signal**:
+A saved permission grant that would allow reading a secret, decrypting with a key, or reading from a data store. It is not proof of effective access, and it does not establish that the data is sensitive.
+_Spanish UI_: Señal de acceso a datos
+_Avoid_: Confirmed access, access to sensitive data.
+
+**Age threshold**:
+The number of days beyond which a credential or an unused identity is flagged; the default is 90 days, with no verdict.
+_Spanish UI_: Umbral de antigüedad
+_Avoid_: Noncompliant or expired as a conclusion.
+
+### Network
+
+**Network path**:
+A question about one source, one destination, and the protocols and ports between them; either end may be the internet. Resources take part through their network interfaces.
+_Spanish UI_: Ruta de red
+_Avoid_: Connection, traffic flow (nothing is observed).
+
+**Reachability verdict**:
+The answer for a network path: reachable, unreachable, or unknown, with the ports that have a path. It is calculated from saved rules, never tested with real traffic, and is unknown when a layer's evidence is missing or the path leaves what the account can see.
+_Spanish UI_: Veredicto de alcanzabilidad
+_Avoid_: Exposed or safe as a conclusion; reachable by default.
+
+**Decision layer**:
+One step of a network path where a rule allows or blocks traffic: the source security group, source network ACL, route table, destination network ACL, or destination security group. Each layer names the exact rule behind its decision.
+_Spanish UI_: Capa de decisión
+_Avoid_: Hop.
+
+**Public entry point**:
+A resource with a public address or a public name, according to the exposure surface catalog, whether or not it is reachable.
+_Spanish UI_: Punto de entrada público
+_Avoid_: Exposed resource; public as a synonym for reachable.
+
+**Effective exposure**:
+A resource that the reachability verdict shows as reachable from the internet once the whole chain is considered: public address or name, route, network ACL, security group, and listener where one applies.
+_Spanish UI_: Exposición efectiva
+_Avoid_: Exposed without qualification.
+
+**Apparent exposure**:
+An isolated sign of exposure, such as a rule open to the internet or a public address, without the full chain that would make the resource reachable.
+_Spanish UI_: Exposición aparente
+_Avoid_: Treating it as effective exposure; public as a synonym for reachable.
+
+**Subnet tier**:
+The classification of a subnet by its effective routes: public (a route to an internet gateway), private (internet egress only through NAT), or isolated (no route to the internet). Names and tags are shown only as hints.
+_Spanish UI_: Nivel de subred
+_Avoid_: Inferring the tier from the subnet's name or from automatic public IP assignment.
+
+**Sensitive resource**:
+A resource the auditor identifies as storing or processing sensitive data, used to ask which other resources can reach it over the network. The assistant may propose candidates by resource type, but a resource is sensitive only once the auditor confirms it.
+_Spanish UI_: Recurso sensible
+_Avoid_: Critical asset; confirmed sensitive data.
+
+### Compute
+
+**Workload**:
+A deployed resource that runs customer code in the account: an EC2 instance in any state, a Lambda function, or an ECS task that is running or pending. A task definition or launch template with nothing deployed is not a workload.
+_Spanish UI_: Carga de trabajo
+_Avoid_: Asset, service, resource.
+
+**Runtime inventory**:
+The technologies and versions that workloads run, each with the workloads that use it. It shows the runtime or image AWS reports, not the libraries inside it.
+_Spanish UI_: Inventario de runtimes
+_Avoid_: Software inventory, dependency list.
+
+**Unsupported runtime**:
+A runtime or platform version whose vendor no longer provides security patches, established from an external reference at the time of review. A runtime that was not checked is not verified, never supported.
+_Spanish UI_: Runtime sin soporte
+_Avoid_: Outdated runtime, vulnerable runtime.
+
+**Scan coverage**:
+The resources a vulnerability scanning service actually inspects, as opposed to whether the service is enabled. A result with no findings means something only for the resources covered.
+_Spanish UI_: Cobertura de escaneo
+_Avoid_: Scanner enabled, clean result.

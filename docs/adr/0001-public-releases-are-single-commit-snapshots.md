@@ -1,0 +1,3 @@
+# Public releases are single-commit snapshots
+
+The private repository is the source of truth and keeps the full development history. The public repository only receives release snapshots: each release is the tree of a reviewed commit, published as a fresh commit without the private history. We chose this because history cannot be proven free of material that must not be public (names, account data, working notes), while a tree can be scanned and reviewed in full before every release. The cost is that public blame and bisect are limited to release boundaries, and that every release repeats the scan and review gate.

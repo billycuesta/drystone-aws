@@ -1,0 +1,553 @@
+"""Strict immutable records for the append-only project logbook."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Annotated, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+
+from .citations import Citation
+
+
+class LogbookError(ValueError):
+    """A record could not be accepted or the log could not be accessed safely."""
+
+
+class EntryType(StrEnum):
+    project_created = "project_created"
+    snapshot_collected = "snapshot_collected"
+    phase_started = "phase_started"
+    phase_closed = "phase_closed"
+    phase_reopened = "phase_reopened"
+    live_read = "live_read"
+    web_read = "web_read"
+    auditor_input = "auditor_input"
+    analysis_updated = "analysis_updated"
+    format_preference = "format_preference"
+    context_updated = "context_updated"
+    project_updated = "project_updated"
+    item_reviewed = "item_reviewed"
+    proposed_finding = "proposed_finding"
+    finding = "finding"
+    finding_discarded = "finding_discarded"
+    finding_discard_undone = "finding_discard_undone"
+    finding_edited = "finding_edited"
+    finding_to_revalidate = "finding_to_revalidate"
+    finding_revalidated = "finding_revalidated"
+    hypothesis = "hypothesis"
+    lead = "lead"
+    attack_path = "attack_path"
+    scope_decision = "scope_decision"
+    client_request = "client_request"
+    executive_summary = "executive_summary"
+    note = "note"
+    discrepancy = "discrepancy"
+    image_reading = "image_reading"
+    amendment = "amendment"
+
+
+class Entry(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    schema_version: Literal[1] = 1
+    seq: int = Field(ge=1)
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    ts: datetime
+
+    @field_validator("ts")
+    @classmethod
+    def utc_only(cls, value: datetime) -> datetime:
+        if (
+            value.tzinfo is None
+            or value.utcoffset() is None
+            or value.utcoffset().total_seconds() != 0
+        ):
+            raise ValueError("timestamp must be timezone-aware UTC")
+        return value.astimezone(UTC)
+
+
+class ProjectCreated(Entry):
+    type: Literal[EntryType.project_created]
+    name: str = Field(min_length=1)
+    account_id: str = Field(pattern=r"^[0-9]{12}$")
+    regions: tuple[str, ...] = ()
+    framework: str = Field(min_length=1)
+    profile: str | None
+
+
+class SnapshotCollected(Entry):
+    type: Literal[EntryType.snapshot_collected]
+    snapshot: str
+    text: str = ""
+    kind: Literal["full", "complement", "inventory"] = "full"
+    parent: str | None = None
+    inventory_snapshot: str | None = None
+    regions: tuple[str, ...] = ()
+    root_hash: str | None = None
+
+
+class PhaseStarted(Entry):
+    type: Literal[EntryType.phase_started]
+    phase_id: str
+    text: str = ""
+
+
+class PhaseClosed(Entry):
+    type: Literal[EntryType.phase_closed]
+    phase_id: str
+    declared_limitations: tuple[str, ...] = ()
+    untreated_optional: tuple[str, ...] = ()
+    undecided_proposals: tuple[str, ...] = ()
+    reason: str = ""  # Retained for legacy closure entries.
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_legacy_verdict(cls, value: object) -> object:
+        if isinstance(value, dict) and value.get("verdict") in (
+            "achieved",
+            "partial",
+            "not_reached",
+            "blocked",
+        ):
+            return {key: item for key, item in value.items() if key != "verdict"}
+        return value
+
+
+class PhaseReopened(Entry):
+    type: Literal[EntryType.phase_reopened]
+    phase_id: str
+    reason: str = Field(min_length=1)
+
+
+class LiveRead(Entry):
+    type: Literal[EntryType.live_read]
+    text: str = ""
+    citations: tuple[Citation, ...] = ()
+    command: str | None = None
+    exit_code: int | None = None
+    outcome: str | None = None
+    flags: tuple[str, ...] = ()
+
+
+class WebRead(Entry):
+    type: Literal[EntryType.web_read]
+    url: str
+    final_url: str | None = None
+    outcome: Literal["served", "refused"]
+    reason: str | None = None
+    citations: tuple[Citation, ...] = ()
+
+
+class AuditorInput(Entry):
+    type: Literal[EntryType.auditor_input]
+    text: str = ""
+    citations: tuple[Citation, ...] = ()
+    phase_id: str | None = None
+    item_id: str | None = None
+    kind: Literal["text", "image"] | None = None
+
+
+class AnalysisUpdated(Entry):
+    type: Literal[EntryType.analysis_updated]
+    text: str = ""
+    citations: tuple[Citation, ...] = ()
+    phase_id: str | None = None
+    item_id: str | None = None
+    version_id: str | None = None
+    file_path: str | None = None
+    source_entry_ids: tuple[str, ...] = ()
+    findings_source_entry_ids: tuple[str, ...] | None = None
+    prose_pending: bool = False
+
+
+class FormatPreference(Entry):
+    type: Literal[EntryType.format_preference]
+    text: str = Field(min_length=1, max_length=500)
+    origin: Literal["agent_proposed", "auditor"]
+    confirmed_by_auditor: Literal[True]
+
+
+class ContextUpdated(Entry):
+    type: Literal[EntryType.context_updated]
+    section: str
+    field: str
+    old_value: JsonValue
+    new_value: JsonValue
+    origin: Literal["auditor", "agent_confirmed", "document"]
+
+
+class ProjectUpdated(Entry):
+    type: Literal[EntryType.project_updated]
+    field: Literal["framework", "style"]
+    old_value: JsonValue
+    new_value: JsonValue
+
+
+class TurnAttributable(Entry):
+    answering_models: tuple[str, ...] = Field(default=(), exclude_if=lambda models: not models)
+
+
+class Judgement(TurnAttributable):
+    origin: Literal["agent_proposed", "auditor"]
+    confirmed_by_auditor: Literal[True]
+    depends_on: tuple[str, ...] = ()
+
+
+ItemBasis = Literal["evidence", "auditor_declaration", "not_applicable", "limitation"]
+ItemResolution = Literal["reviewed", "not_applicable", "blocked"]
+_LEGACY_BASES: dict[ItemResolution, ItemBasis] = {
+    "reviewed": "evidence",
+    "not_applicable": "not_applicable",
+    "blocked": "limitation",
+}
+_BASIS_RESOLUTIONS: dict[ItemBasis, ItemResolution] = {
+    "evidence": "reviewed",
+    "auditor_declaration": "reviewed",
+    "not_applicable": "not_applicable",
+    "limitation": "blocked",
+}
+
+
+class ItemReviewed(Judgement):
+    type: Literal[EntryType.item_reviewed]
+    phase_id: str
+    item_id: str
+    resolution: ItemResolution
+    basis: ItemBasis
+    conclusion: str | None = None
+    reason: str | None = None
+    citations: tuple[Citation, ...] = ()
+    client_request_id: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_legacy_resolution(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        resolution, basis = value.get("resolution"), value.get("basis")
+        if "basis" not in value and isinstance(resolution, str) and resolution in _LEGACY_BASES:
+            return {**value, "basis": _LEGACY_BASES[resolution]}
+        if "resolution" not in value and isinstance(basis, str) and basis in _BASIS_RESOLUTIONS:
+            return {**value, "resolution": _BASIS_RESOLUTIONS[basis]}
+        return value
+
+    @model_validator(mode="after")
+    def consistent_basis(self) -> ItemReviewed:
+        if self.resolution != _BASIS_RESOLUTIONS[self.basis]:
+            raise ValueError("item treatment basis does not match resolution")
+        return self
+
+
+FindingId = Annotated[str, Field(pattern=r"^H-[1-9][0-9]*$")]
+FindingSeverity = Literal["critical", "high", "medium", "low", "info"]
+FindingBasis = Literal["evidence", "auditor_declaration"]
+
+
+class ProposedFinding(TurnAttributable):
+    type: Literal[EntryType.proposed_finding]
+    finding_id: FindingId
+    phase_id: str
+    item_id: str
+    title: str = Field(min_length=1)
+    description: str
+    severity: FindingSeverity
+    citations: tuple[Citation, ...] = ()
+    source_turn_id: str = ""
+    depends_on: tuple[str, ...] = ()
+    origin: Literal["agent_proposed", "engine_proposed"] = "agent_proposed"
+    category: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*$")
+
+    @model_validator(mode="after")
+    def validate_category(self) -> ProposedFinding:
+        if (self.origin == "engine_proposed") != (self.category is not None):
+            raise ValueError("only engine proposals have a predefined category")
+        return self
+
+
+class FindingDisposition(TurnAttributable):
+    type: Literal[EntryType.finding_discarded, EntryType.finding_discard_undone]
+    finding_id: FindingId
+    reason: str = Field(min_length=1)
+    source_turn_id: str
+
+    @field_validator("reason")
+    @classmethod
+    def nonblank_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("finding disposition requires a reason")
+        return value.strip()
+
+
+class FindingEdit(Entry):
+    type: Literal[EntryType.finding_edited]
+    finding_id: FindingId
+    severity: FindingSeverity | None = None
+    title: str | None = Field(default=None, min_length=1)
+    description: str | None = None
+
+    @model_validator(mode="after")
+    def has_changes(self) -> FindingEdit:
+        if self.title is not None and not self.title.strip():
+            raise ValueError("finding title cannot be blank")
+        if not self.changes():
+            raise ValueError("finding edit requires a change")
+        return self
+
+    def changes(self) -> dict[str, str]:
+        return {
+            key: value
+            for key in ("severity", "title", "description")
+            if (value := getattr(self, key)) is not None
+        }
+
+
+class FindingToRevalidate(Entry):
+    type: Literal[EntryType.finding_to_revalidate]
+    finding_id: FindingId
+    snapshot: str
+    changes: tuple[str, ...] = Field(min_length=1)
+
+
+class FindingRevalidated(TurnAttributable):
+    type: Literal[EntryType.finding_revalidated]
+    finding_id: FindingId
+    basis: FindingBasis
+    statement: str | None = None
+    citations: tuple[Citation, ...] = ()
+    source_turn_id: str
+
+    @model_validator(mode="after")
+    def validate_basis(self) -> FindingRevalidated:
+        if self.basis == "auditor_declaration":
+            if not (self.statement or "").strip() or self.citations:
+                raise ValueError(
+                    "revalidation by declaration requires a statement without citations"
+                )
+        elif self.statement is not None or not self.citations:
+            raise ValueError("revalidation requires collected evidence")
+        return self
+
+
+class Finding(Judgement):
+    type: Literal[EntryType.finding]
+    finding_id: FindingId | None = None
+    basis: FindingBasis = "evidence"
+    statement: str | None = None
+    title: str = Field(min_length=1)
+    severity: FindingSeverity
+    verification: Literal["potential", "verified", "withdrawn"]
+    affected_resources: tuple[str, ...]
+    description: str
+    rationale: str
+    citations: tuple[Citation, ...]
+    raw_excerpt: str | None = None
+    reproduction_steps: tuple[str, ...]
+    recommendation: str
+    status: Literal["open", "accepted_risk", "resolved"]
+    phase_id: str
+    item_id: str
+    framework_refs: tuple[str, ...] = ()
+    related_finding_ids: tuple[str, ...] = ()
+    severity_change_condition: str
+    confirmation_query: str | None = None
+
+    @model_validator(mode="after")
+    def validate_statement(self) -> Finding:
+        if self.basis == "auditor_declaration" and not (self.statement or "").strip():
+            raise ValueError("auditor declaration requires a statement")
+        if self.basis == "evidence" and self.statement is not None:
+            raise ValueError("statement requires an auditor declaration basis")
+        return self
+
+    @model_validator(mode="after")
+    def potential_needs_query(self) -> Finding:
+        if self.verification == "potential" and not (self.confirmation_query or "").strip():
+            raise ValueError("potential finding needs confirmation_query")
+        return self
+
+
+class HypothesisIndication(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    text: str = Field(min_length=1)
+    citations: tuple[Citation, ...] = ()
+    depends_on: tuple[str, ...] = ()
+
+
+class Hypothesis(Judgement):
+    type: Literal[EntryType.hypothesis]
+    statement: str = Field(min_length=1)
+    indications: tuple[HypothesisIndication, ...] = ()
+    unconfirmed: str
+    confirm_by: str
+    finding_ids: tuple[str, ...]
+    phase_id: str
+    item_id: str
+    status: Literal["open", "confirmed", "refuted"] = "open"
+
+
+class Lead(Judgement):
+    type: Literal[EntryType.lead]
+    text: str
+    citations: tuple[Citation, ...] = ()
+
+
+class AttackPath(Judgement):
+    type: Literal[EntryType.attack_path]
+    text: str
+    citations: tuple[Citation, ...] = ()
+
+
+class ScopeDecision(Judgement):
+    type: Literal[EntryType.scope_decision]
+    text: str
+    citations: tuple[Citation, ...] = ()
+    turn_id: str | None = None
+
+
+class ClientRequest(Judgement):
+    type: Literal[EntryType.client_request]
+    question: str
+    why: str
+    priority: str
+    topic_block: str
+    origin_id: str
+    unblocks: str
+    answer: str = ""
+    citations: tuple[Citation, ...] = ()
+
+
+class ExecutiveSummary(Judgement):
+    type: Literal[EntryType.executive_summary]
+    text: str
+    citations: tuple[Citation, ...] = ()
+
+
+NoteBasis = Literal[
+    "verified", "inferred", "auditor_declaration", "pending_verification", "external_reference"
+]
+_HTTP_URL = TypeAdapter(HttpUrl)
+
+
+def validate_external_reference_url(value: str | None) -> str:
+    message = "external reference requires an HTTP or HTTPS URL"
+    if not value or not value.lower().startswith(("http://", "https://")):
+        raise ValueError(message)
+    try:
+        _HTTP_URL.validate_python(value)
+    except ValidationError:
+        raise ValueError(message) from None
+    return value
+
+
+class Note(Judgement):
+    type: Literal[EntryType.note]
+    text: str
+    citations: tuple[Citation, ...] = ()
+    basis: NoteBasis | None = None
+    url: str | None = None
+    turn_id: str | None = None
+    client_request_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    client_answer_source: str | None = None
+
+    @model_validator(mode="after")
+    def validate_basis_source(self) -> Note:
+        if self.client_request_id is not None:
+            if not (self.client_answer_source or "").strip() or not self.text.strip():
+                raise ValueError("client answer requires text and a source")
+            if self.basis != "auditor_declaration" or self.citations:
+                raise ValueError("client answer must be an auditor declaration without citations")
+        elif self.client_answer_source is not None:
+            raise ValueError("client answer source requires a linked question")
+        if self.basis == "verified" and not self.citations:
+            raise ValueError("verified notes require citations")
+        if self.basis == "external_reference":
+            validate_external_reference_url(self.url)
+        elif self.url is not None:
+            raise ValueError("URL requires an external reference note")
+        return self
+
+
+class Discrepancy(TurnAttributable):
+    type: Literal[EntryType.discrepancy]
+    target_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    turn_id: str = Field(min_length=1)
+    auditor_statement: str = Field(min_length=1)
+    evidence_statement: str = Field(min_length=1)
+    citations: tuple[Citation, ...] = Field(min_length=1)
+
+    @field_validator("turn_id", "auditor_statement", "evidence_statement")
+    @classmethod
+    def nonblank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("discrepancy requires both statements and an auditor turn")
+        return value.strip()
+
+
+class ImageReading(Judgement):
+    type: Literal[EntryType.image_reading]
+    text: str = Field(min_length=1)
+    phase_id: str
+    item_id: str
+    citations: tuple[Citation, ...]
+
+
+class Amendment(Judgement):
+    type: Literal[EntryType.amendment]
+    target_id: str
+    reason: str = Field(min_length=1)
+    turn_id: str | None = None
+    citations: tuple[Citation, ...] = ()
+    changes: dict[str, JsonValue] | None = None
+    retracted: bool = False
+
+    @model_validator(mode="after")
+    def one_action(self) -> Amendment:
+        if (self.changes is None) == (not self.retracted) or self.changes == {}:
+            raise ValueError("amendment requires non-empty changes or retracted=True")
+        return self
+
+
+LogEntry = Annotated[
+    ProjectCreated
+    | SnapshotCollected
+    | PhaseStarted
+    | PhaseClosed
+    | PhaseReopened
+    | LiveRead
+    | WebRead
+    | AuditorInput
+    | AnalysisUpdated
+    | FormatPreference
+    | ContextUpdated
+    | ProjectUpdated
+    | ItemReviewed
+    | ProposedFinding
+    | FindingDisposition
+    | FindingEdit
+    | FindingToRevalidate
+    | FindingRevalidated
+    | Finding
+    | Hypothesis
+    | Lead
+    | AttackPath
+    | ScopeDecision
+    | ClientRequest
+    | ExecutiveSummary
+    | Note
+    | Discrepancy
+    | ImageReading
+    | Amendment,
+    Field(discriminator="type"),
+]
+ENTRY_ADAPTER: TypeAdapter[LogEntry] = TypeAdapter(LogEntry)

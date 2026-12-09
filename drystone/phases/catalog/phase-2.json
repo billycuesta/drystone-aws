@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "id": "phase-2",
+  "number": 2,
+  "title": "Internet exposure",
+  "objective": "Determine what is reachable from the internet and by which path, and what can connect out to the internet.",
+  "milestone": "Identify each public entry point and its chain (entry → filtering → resource), distinguishing effective exposure from apparent exposure.",
+  "items": [
+    {
+      "id": "2.1", "required": true, "title": "Public entry points",
+      "question": "Which resources have a public address or name, and which of those entry points are reachable?",
+      "why_it_matters": "The entry point inventory shows where the exposure review starts, without assuming that a public address proves reachability.",
+      "background": "Exposure surface catalog (not exhaustive). Record unverified surfaces in the logbook.\n- Public addresses (2.1, 2.4): EC2 instances with public or Elastic IP addresses, network interfaces and ECS task interfaces with public IPs. Reviewed from saved evidence.\n- Load balancing (2.1, 2.11): Application, Network and Classic Load Balancers; Global Accelerator (listing only). Not verified here.\n- Edge and APIs (2.1, 2.7): CloudFront, API Gateway (REST, HTTP, WebSocket), Lambda function URLs and AppSync. Not verified here.\n- Managed application platforms (2.1): Elastic Beanstalk, App Runner, Amplify and Lightsail. Not verified here; detailed review is an extension shared with phase 6.\n- Storage (2.6): S3 policy, ACL, Block Public Access, websites and access points. Not verified here.\n- Backups and images (2.6): EBS and RDS snapshots, AMIs and ECR repositories. Not verified here.\n- Databases (2.8): RDS and Aurora; Redshift, OpenSearch, DocumentDB and Neptune are extensions. Not verified here.\n- Containers (2.8): public EKS API endpoints. Not verified here.\n- Other managed services (2.8): MSK, Amazon MQ, EMR, SageMaker, Transfer Family and DMS are extensions.\n- Resource policies (2.9): SQS, SNS, Lambda, KMS, Secrets Manager, EFS, DynamoDB and EventBridge via Access Analyzer. Direct policy reads are an extension. Not verified here.\n- End-user identity (2.7): Cognito open registration is an extension.\n- DNS (2.1, 2.14): Route 53 zones and records. Not verified here.\n- Certificates (2.12): ACM. Not verified here.",
+      "evidence": [
+        {"key":"ec2/network_interfaces","facts":["drystone.facts.exposure:public_entry_points"]},
+        {"key":"elbv2/load_balancers"}, {"key":"elb/load_balancers"}, {"key":"cloudfront/distributions"},
+        {"key":"apigateway/rest_api_access"}, {"key":"apigatewayv2/api_access"}, {"key":"lambda/function_urls"}, {"key":"appsync/graphql_api_access"},
+        {"key":"inventory/ec2_addresses"}, {"key":"inventory/ec2_instances"}, {"key":"ec2/instances"},
+        {"key":"ec2/subnets"}, {"key":"ec2/route_tables"}, {"key":"ec2/internet_gateways"}, {"key":"ec2/egress_only_internet_gateways"}, {"key":"ec2/nat_gateways"}, {"key":"ec2/managed_prefix_lists"}, {"key":"ec2/network_acls"}, {"key":"ec2/security_group_rules"}
+      ]
+    },
+    {
+      "id":"2.2", "required":true, "title":"Security groups",
+      "question":"Which inbound security group rules are open to 0.0.0.0/0 or ::/0, on which ports, and to which resources?",
+      "why_it_matters":"An unattached open group exposes nothing; an open rule on an attached group is only a sign of exposure.",
+      "evidence":[{"key":"ec2/security_group_rules","facts":["drystone.facts.exposure:open_security_groups"]},{"key":"ec2/network_interfaces"},{"key":"lambda/network_configurations"}]
+    },
+    {
+      "id":"2.3", "required":true, "title":"Subnet filtering and routes",
+      "question":"Which subnets have a route to an internet gateway, and which ordered network ACL rules affect internet traffic?",
+      "why_it_matters":"An earlier allow can make a later deny ineffective; a public-looking subnet name does not prove a route.",
+      "evidence":[{"key":"ec2/subnets","facts":["drystone.facts.exposure:public_subnet_filtering"]},{"key":"ec2/route_tables"},{"key":"ec2/internet_gateways"},{"key":"ec2/egress_only_internet_gateways"},{"key":"ec2/nat_gateways"},{"key":"ec2/managed_prefix_lists"},{"key":"ec2/network_acls"}]
+    },
+    {
+      "id":"2.4", "required":true, "title":"Effective exposure",
+      "question":"Which resources are reachable when the public address, route, network ACL and security group are considered together?",
+      "why_it_matters":"A broad rule or public address alone does not establish a path from the internet.",
+      "evidence":[{"key":"ec2/network_interfaces","facts":["drystone.facts.exposure:effective_exposure"]},{"key":"inventory/ec2_addresses"},{"key":"inventory/ec2_instances"},{"key":"ec2/instances"},{"key":"ec2/subnets"},{"key":"ec2/route_tables"},{"key":"ec2/internet_gateways"},{"key":"ec2/egress_only_internet_gateways"},{"key":"ec2/nat_gateways"},{"key":"ec2/managed_prefix_lists"},{"key":"ec2/network_acls"},{"key":"ec2/security_group_rules"},{"key":"elbv2/load_balancers"},{"key":"elb/load_balancers"},{"key":"ec2/vpc_peering_connections"},{"key":"ec2/transit_gateways"},{"key":"ec2/vpn_gateways"},{"key":"ec2/vpc_endpoints"}]
+    },
+    {
+      "id":"2.5", "required":true, "title":"Administration and data ports",
+      "question":"Which administration and data ports are reachable from the internet?",
+      "why_it_matters":"Reachable remote administration and database ports deserve review first.",
+      "evidence":[{"key":"ec2/network_interfaces","facts":["drystone.facts.exposure:administration_and_data_ports"]},{"key":"inventory/ec2_addresses"},{"key":"inventory/ec2_instances"},{"key":"ec2/instances"},{"key":"ec2/subnets"},{"key":"ec2/route_tables"},{"key":"ec2/internet_gateways"},{"key":"ec2/egress_only_internet_gateways"},{"key":"ec2/nat_gateways"},{"key":"ec2/managed_prefix_lists"},{"key":"ec2/network_acls"},{"key":"ec2/security_group_rules"}]
+    },
+    {
+      "id":"2.6", "required":true, "title":"Public storage and backups",
+      "question":"Which buckets, snapshots, machine images and container repositories are public?",
+      "why_it_matters":"Data can be accessible without any network path into a VPC.",
+      "evidence":[{"key":"s3/bucket_public_access","facts":["drystone.facts.public_storage:public_storage"]},{"key":"s3/account_public_access_block"},{"key":"s3/bucket_policies"},{"key":"s3/access_points"},{"key":"ec2/snapshot_sharing"},{"key":"ec2/image_sharing"},{"key":"rds/snapshot_sharing"},{"key":"rds/cluster_snapshot_sharing"},{"key":"ecr/repository_policies"}]
+    },
+    {"id":"2.7", "required":true, "title":"Unauthenticated APIs and functions", "question":"Which API routes and function URLs accept unauthenticated requests?", "why_it_matters":"Anonymous callers may invoke code that runs with the workload role's permissions.", "evidence":[{"key":"apigateway/rest_api_access","facts":["drystone.facts.api_exposure:unauthenticated_apis"]},{"key":"apigatewayv2/api_access"},{"key":"lambda/function_urls"},{"key":"appsync/graphql_api_access"}]},
+    {"id":"2.8", "required":true, "title":"Accessible managed services", "question":"Which databases and managed endpoints are public or reachable, including the EKS management endpoint?", "why_it_matters":"Public service configuration can put production data or management access within reach.", "evidence":[{"key":"rds/instance_exposure","facts":["drystone.facts.managed_exposure:managed_services"]},{"key":"eks/endpoint_access"},{"key":"rds/cluster_iam_authentication"},{"key":"inventory/rds_instances"},{"key":"inventory/rds_clusters"},{"key":"inventory/eks_clusters"},{"key":"ec2/network_interfaces"},{"key":"ec2/security_group_rules"},{"key":"ec2/network_acls"},{"key":"ec2/subnets"},{"key":"ec2/route_tables"},{"key":"ec2/internet_gateways"},{"key":"ec2/egress_only_internet_gateways"},{"key":"ec2/nat_gateways"},{"key":"ec2/managed_prefix_lists"},{"key":"ec2/transit_gateways"},{"key":"ec2/vpn_gateways"},{"key":"ec2/vpc_endpoints"}]},
+    {"id":"2.9", "required":true, "title":"Resources opened by policy", "question":"Which resource policies grant public or external access according to Access Analyzer?", "why_it_matters":"A resource policy can grant access without passing through a security group.", "background":"Declare a visibility limit if no external access analyzer is active or its findings are not saved.", "evidence":[{"key":"accessanalyzer/analyzers","facts":["drystone.facts.managed_exposure:opened_by_policy"]},{"key":"accessanalyzer/findings"}]},
+    {"id":"2.10", "required":true, "title":"Edge and protection", "question":"Which entry points use CloudFront or WAF, and can clients reach the origin without those controls?", "why_it_matters":"Protection can be ineffective if the origin is reachable directly.", "background":"Without CloudFront or WAF, use an observation or finding, not a not-applicable decision.", "evidence":[{"key":"cloudfront/distributions","facts":["drystone.facts.edge_protection:edge_and_protection"]},{"key":"wafv2/cloudfront_web_acls"},{"key":"wafv2/regional_web_acls"},{"key":"elbv2/load_balancers"},{"key":"ec2/security_group_rules"},{"key":"ec2/managed_prefix_lists"},{"key":"apigateway/stages"},{"key":"apigatewayv2/stages"}]},
+    {"id":"2.11", "required":true, "title":"Encryption at entry points", "question":"Which TLS versions and cipher suites are accepted by load balancers, CloudFront and API Gateway?", "why_it_matters":"Obsolete TLS affects traffic at the entry point.", "evidence":[{"key":"elbv2/load_balancers","facts":["drystone.facts.load_balancer_exposure:listener_tls"]},{"key":"elb/load_balancers"},{"key":"cloudfront/distributions"},{"key":"apigateway/domain_names"},{"key":"apigatewayv2/domain_names"}] },
+    {"id":"2.12", "required":true, "title":"Certificates", "question":"Which ACM certificates are expired, near expiry, imported, orphaned, weak or wildcards?", "why_it_matters":"Certificate expiry can interrupt service; imported certificates are not renewed automatically.", "evidence":[{"key":"acm/certificates","facts":["drystone.facts.certificates:certificates"]},{"key":"acm/cloudfront_region_certificates"},{"key":"elbv2/load_balancers"},{"key":"elb/load_balancers"},{"key":"cloudfront/distributions"},{"key":"apigateway/domain_names"},{"key":"apigatewayv2/domain_names"}]},
+    {"id":"2.13", "required":true, "title":"Internet egress", "question":"Do outbound rules, routes, NAT and private endpoints restrict internet egress?", "why_it_matters":"Without egress restrictions, a compromised component can send data out.", "evidence":[{"key":"ec2/network_interfaces","facts":["drystone.facts.internet_egress:internet_egress"]},{"key":"ec2/security_group_rules"},{"key":"inventory/ec2_security_groups"},{"key":"ec2/vpcs"},{"key":"lambda/network_configurations"},{"key":"ec2/network_acls"},{"key":"ec2/subnets"},{"key":"ec2/route_tables"},{"key":"ec2/internet_gateways"},{"key":"ec2/egress_only_internet_gateways"},{"key":"ec2/nat_gateways"},{"key":"ec2/managed_prefix_lists"},{"key":"ec2/vpc_endpoints"}]},
+    {"id":"2.14", "required":false, "title":"Orphaned DNS records", "question":"Which DNS records point to in-account resources that are no longer in the snapshot?", "why_it_matters":"An orphaned record may allow impersonation of a subdomain.", "evidence":[{"key":"route53/hosted_zones","facts":["drystone.facts.orphaned_dns:orphaned_dns"]},{"key":"inventory/s3_buckets"},{"key":"cloudfront/distributions"},{"key":"elbv2/load_balancers"},{"key":"elb/load_balancers"},{"key":"inventory/ec2_addresses"},{"key":"ec2/network_interfaces"}]}
+  ]
+}

@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "id": "phase-4",
+  "number": 4,
+  "title": "IAM and user management",
+  "objective": "Establish which identities have access to the account, how they authenticate, and how their credentials are managed.",
+  "milestone": "Every identity with access is classified as a person, service, or third party, with its authentication method and credential status verified.",
+  "items": [
+    {
+      "id": "4.1",
+      "required": true,
+      "title": "Root user",
+      "question": "Is MFA enabled for root, what type does it appear to be, and are there access keys and records of their last use?",
+      "why_it_matters": "Root is not constrained by IAM permissions, and an active root access key poses particular risk.",
+      "background": "Use the root_account fact for root MFA, access keys, and last use. Treat virtual versus non-virtual MFA as an inference, not a verified device type. The credential report can be up to four hours older than the snapshot.",
+      "evidence": [
+        {"key": "iam/credential_report", "facts": ["drystone.facts.iam.root_account:root_account"]},
+        {"key": "iam/account_summary"},
+        {"key": "iam/mfa_devices"}
+      ]
+    },
+    {
+      "id": "4.2",
+      "required": true,
+      "title": "Identity inventory",
+      "question": "Which users and roles are people, services, or third parties, and which users are shared, generic, or assigned policies directly rather than through groups?",
+      "why_it_matters": "Unclear ownership makes it difficult to attribute activity to a person.",
+      "background": "Use the identities fact to explain proposed classes, not verified ownership. Suggest asking the client to clarify identities with uncertain classifications or possible shared use. Do not create a pending client question unless the auditor explicitly asks. Treat the recorded audit identity as third party (this audit). Exclude AWS service-linked roles. Flag attached full administrative policies to prioritize review; effective permissions belong in phase 5.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.identities:identities"]},
+        {"key": "iam/credential_report"},
+        {"key": "iam/managed_policy_documents"}
+      ]
+    },
+    {
+      "id": "4.3",
+      "required": true,
+      "title": "How people sign in",
+      "question": "Do people sign in as IAM users, through SAML or OIDC federation, or through IAM Identity Center, and who administers the identity provider?",
+      "why_it_matters": "With federation, authentication security depends on the identity provider as well as IAM.",
+      "background": "Identity Center and management-account identities may not be visible from a member account. Use the authentication fact; an empty listing covers only the caller and queried endpoint. If sso/instances is missing, note that Identity Center visibility is a limitation and suggest a new full snapshot; missing or inaccessible data does not show absence. Suggest asking the client who administers the identity provider and whether it requires MFA: its internal controls are outside AWS visibility. Do not create a pending client question unless the auditor explicitly asks.",
+      "evidence": [
+        {"key": "iam/identity_providers", "facts": ["drystone.facts.iam.authentication:authentication"]},
+        {"key": "iam/credential_report"},
+        {"key": "organizations/organization"},
+        {"key": "sso/instances"}
+      ]
+    },
+    {
+      "id": "4.4",
+      "required": true,
+      "title": "Multifactor authentication",
+      "question": "Which identities with console access lack MFA, and do any user or group policies require it?",
+      "why_it_matters": "Without MFA, a compromised password can be sufficient for console access.",
+      "background": "Use the authentication fact to review MFA status and policies separately. A deny conditioned on aws:MultiFactorAuthPresent is a static policy signal, not proof of effective enforcement across identities. Suggest not applicable only when the identities fact confirms there are no IAM users and the evidence shows all access is federated. Cite both reasons; missing evidence or the mere presence of federation does not establish both.",
+      "evidence": [
+        {"key": "iam/credential_report"},
+        {"key": "iam/mfa_devices"},
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.authentication:authentication"]},
+        {"key": "iam/managed_policy_documents"}
+      ]
+    },
+    {
+      "id": "4.5",
+      "required": true,
+      "title": "Password policy",
+      "question": "What account-level rules govern password length, complexity, reuse, and expiry?",
+      "why_it_matters": "The account policy sets a minimum for local users; item 4.6 checks credentials per user.",
+      "background": "Use the credentials fact for the account password policy. Distinguish a verified absence of a password policy from missing policy evidence. Suggest not applicable only when the identities fact confirms there are no IAM users and the evidence shows all access is federated. Cite both reasons; missing evidence or the mere presence of federation does not establish both.",
+      "evidence": [{"key": "iam/password_policy", "facts": ["drystone.facts.iam.credentials:credentials"]}]
+    },
+    {
+      "id": "4.6",
+      "required": true,
+      "title": "Credential age",
+      "question": "How old are each user's password and active keys, which keys have never been used, and who has two active keys or both console access and keys?",
+      "why_it_matters": "AWS does not rotate IAM user credentials on its own, and long-lived keys can be exposed.",
+      "background": "Use the credentials fact for per-user passwords and keys. Compare password age and time since key rotation against 90 days, showing exact days without a verdict. Suggest not applicable only when the identities fact confirms there are no IAM users and the evidence shows all access is federated. Cite both reasons; missing evidence or the mere presence of federation does not establish both.",
+      "evidence": [
+        {"key": "iam/credential_report", "facts": ["drystone.facts.iam.credentials:credentials"]},
+        {"key": "iam/access_key_last_used"},
+        {"key": "iam/password_policy"}
+      ]
+    },
+    {
+      "id": "4.7",
+      "required": true,
+      "title": "Inactive identities",
+      "question": "Which users or roles have not been used recently, and which console users have never signed in?",
+      "why_it_matters": "Dormant access can remain available without anyone actively monitoring it.",
+      "background": "Use the identities fact to compare known last-use ages against 90 days and show exact days without a verdict. The credential report can be up to four hours older than the snapshot. AWS tracks role last use only within the past 400 days; missing RoleLastUsed data does not prove a role was never used.",
+      "evidence": [
+        {"key": "iam/credential_report"},
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.identities:identities"]},
+        {"key": "iam/managed_policy_documents"}
+      ]
+    },
+    {
+      "id": "4.8",
+      "required": true,
+      "title": "Services and third parties",
+      "question": "Which identities are used by applications, providers, or auditors? Which roles trust other accounts or OIDC providers? For each role that trusts another account, does that cross-account trust require an ExternalId?",
+      "why_it_matters": "These identities can accumulate access and fall outside onboarding and offboarding processes.",
+      "background": "Use the external_access fact for cross-account and OIDC trust, ExternalId requirements for cross-account trust, and the recorded audit identity. Review trust, not effective permissions. Treat this audit's identity as a third party, using the identity from item 1.1 if recorded.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.external_access:external_access"]},
+        {"key": "iam/identity_providers"}
+      ]
+    },
+    {
+      "id": "4.9",
+      "required": false,
+      "title": "Emergency access",
+      "question": "Is there an emergency access procedure and a designated identity, and how are its credentials safeguarded?",
+      "why_it_matters": "Without a procedure, staff may use root without oversight during an emergency.",
+      "background": "Use an auditor or client declaration. Use emergency-looking identity names (such as break-glass) as hints only, not proof that a designated identity or procedure exists or that the procedure is followed. Suggest asking the client about the emergency access procedure. Do not create a pending client question unless the auditor explicitly asks.",
+      "evidence": [{"key": "iam/authorization_details"}]
+    },
+    {
+      "id": "4.10",
+      "required": false,
+      "title": "Identity lifecycle",
+      "question": "Are joiners, leavers, and access changes tracked, and does current access match current staff?",
+      "why_it_matters": "Technical evidence can suggest gaps but cannot verify that a process is followed.",
+      "background": "Use an auditor or client declaration for the process and current staff list. Suggest asking the client how joiners and leavers are handled and requesting the current staff list. Do not create a pending client question unless the auditor explicitly asks.",
+      "evidence": []
+    }
+  ]
+}

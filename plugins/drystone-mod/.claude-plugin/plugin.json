@@ -1,0 +1,7 @@
+{
+  "name": "drystone-mod",
+  "version": "0.1.0",
+  "description": "Read-only presentation for Drystone audit sessions.",
+  "types": "./types/index.d.ts",
+  "license": "Apache-2.0"
+}

@@ -1,0 +1,17 @@
+Drystone
+Copyright 2026 The Drystone Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This project includes portions derived from Prowler:
+https://github.com/prowler-cloud/prowler
+
+The derived portions are licensed under the Apache License, Version 2.0.
+Prowler's LICENSE file contains the copyright line:
+"Copyright @ 2024 Toni de la Fuente"
+
+Derived files:
+- drystone/facts/iam/privesc.py (privilege-escalation combination set)
+
+The applicable license is available at:
+http://www.apache.org/licenses/LICENSE-2.0

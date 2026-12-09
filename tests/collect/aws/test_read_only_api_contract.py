@@ -1,0 +1,490 @@
+"""Static guard for AWS collector API calls and secret-value operations."""
+
+import ast
+from pathlib import Path
+
+import pytest
+from botocore import xform_name
+
+COLLECTOR_DIR = Path(__file__).parents[3] / "drystone" / "collect" / "aws"
+FORBIDDEN_EXACT = {
+    "get_authorization_token",
+    "batch_get_image",
+    "get_download_url_for_layer",
+    "get_secret_value",
+    "batch_get_secret_value",
+    "get_item",
+    "batch_get_item",
+    "query",
+    "scan",
+    "execute_statement",
+}
+FORBIDDEN_PREFIXES = ("put_", "delete_", "create_", "set_", "get_parameter", "get_object")
+# Bucket-level configuration, not an object read.
+FORBIDDEN_EXCEPTIONS = {"get_object_lock_configuration"}
+READ_ONLY = {
+    "accessanalyzer": {"list_analyzers"},
+    "accessanalyzer_findings": {"list_analyzers", "list_findings"},
+    "certificates": {"list_certificates", "describe_certificate"},
+    "cloudtrail": {"describe_trails", "get_event_selectors", "get_trail_status"},
+    "cloudwatch": {"describe_alarms", "describe_log_groups", "describe_metric_filters"},
+    "direct_connect": {
+        "describe_connections",
+        "describe_virtual_interfaces",
+        "describe_direct_connect_gateways",
+        "describe_direct_connect_gateway_associations",
+        "describe_direct_connect_gateway_attachments",
+    },
+    "dynamodb": {"list_tables", "get_resource_policy"},
+    "ec2": {"describe_launch_templates", "describe_launch_template_versions"},
+    "ecr": {
+        "describe_repositories",
+        "get_repository_policy",
+        "get_lifecycle_policy",
+        "get_registry_scanning_configuration",
+        "describe_images",
+        "describe_image_scan_findings",
+    },
+    "ecs": {
+        "list_clusters",
+        "describe_clusters",
+        "list_tasks",
+        "describe_tasks",
+        "describe_task_definition",
+    },
+    "iam": {
+        "generate_credential_report",
+        "get_credential_report",
+        "get_account_password_policy",
+        "list_saml_providers",
+        "get_saml_provider",
+        "list_open_id_connect_providers",
+        "get_open_id_connect_provider",
+        "list_access_keys",
+        "get_access_key_last_used",
+        "list_virtual_mfa_devices",
+        "list_mfa_devices",
+        "get_policy",
+        "get_policy_version",
+        "get_account_authorization_details",
+        "list_roles",
+    },
+    "identity_center": {"list_instances"},
+    "inspector_coverage": {"list_coverage"},
+    "inspector_findings": {"list_findings"},
+    "inventory": {
+        "describe_regions",
+        "describe_instances",
+        "describe_vpcs",
+        "describe_subnets",
+        "describe_security_groups",
+        "describe_network_acls",
+        "describe_route_tables",
+        "describe_internet_gateways",
+        "describe_nat_gateways",
+        "describe_volumes",
+        "describe_addresses",
+        "describe_load_balancers",
+        "describe_db_instances",
+        "describe_db_clusters",
+        "list_functions",
+        "list_clusters",
+        "list_tables",
+        "list_queues",
+        "list_topics",
+        "describe_repositories",
+        "list_secrets",
+        "list_stacks",
+        "get_rest_apis",
+        "get_apis",
+        "describe_file_systems",
+        "list_buckets",
+        "list_distributions",
+        "list_hosted_zones",
+    },
+    "network_connections": {
+        "describe_load_balancers",
+        "describe_transit_gateway_attachments",
+        "describe_transit_gateway_route_tables",
+        "search_transit_gateway_routes",
+        "describe_vpc_endpoint_service_configurations",
+        "describe_vpc_endpoint_service_permissions",
+    },
+    "load_balancers": {
+        "describe_load_balancers",
+        "describe_listeners",
+        "describe_listener_certificates",
+        "describe_rules",
+        "describe_target_groups",
+        "describe_target_health",
+        "describe_ssl_policies",
+        "describe_load_balancer_policies",
+    },
+    "network_path_evidence": {
+        "describe_managed_prefix_lists",
+        "get_managed_prefix_list_entries",
+        "describe_security_group_rules",
+        "describe_network_acls",
+        "describe_network_interfaces",
+        "list_functions",
+    },
+    "network_firewall": {"list_firewalls", "describe_firewall"},
+    "route53_dns_firewall": {"list_firewall_rule_group_associations"},
+    "route53_records": {"list_hosted_zones", "list_resource_record_sets"},
+    "network_topology": {
+        "describe_vpcs",
+        "describe_subnets",
+        "describe_route_tables",
+        "describe_internet_gateways",
+        "describe_egress_only_internet_gateways",
+        "describe_nat_gateways",
+        "describe_vpc_peering_connections",
+        "describe_transit_gateways",
+        "describe_transit_gateway_vpc_attachments",
+        "describe_vpn_gateways",
+        "describe_vpn_connections",
+        "describe_customer_gateways",
+        "describe_vpc_endpoints",
+    },
+    "kms": {
+        "list_keys",
+        "describe_key",
+        "get_key_rotation_status",
+        "list_key_policies",
+        "get_key_policy",
+        "list_grants",
+    },
+    "organizations": {
+        "describe_organization",
+        "list_parents",
+        "list_policies_for_target",
+        "describe_policy",
+    },
+    "rds": {"describe_db_instances", "describe_db_clusters"},
+    "s3": {
+        "list_buckets",
+        "get_bucket_location",
+        "get_bucket_policy",
+        "get_bucket_versioning",
+        "get_object_lock_configuration",
+    },
+    "api_exposure": {
+        "get_rest_apis",
+        "get_resources",
+        "get_apis",
+        "get_routes",
+        "get_integrations",
+        "list_functions",
+        "list_function_url_configs",
+        "list_graphql_apis",
+    },
+    "edge": {
+        "list_distributions",
+        "list_web_acls",
+        "list_resources_for_web_acl",
+        "get_domain_names",
+        "get_rest_apis",
+        "get_apis",
+        "get_stages",
+    },
+    "eks_clusters": {"list_clusters", "describe_cluster"},
+    "deployment_chain": {"list_pipelines", "get_pipeline", "list_projects", "batch_get_projects"},
+    "instance_access": {"describe_instance_information", "describe_key_pairs"},
+    "managed_exposure": {"describe_db_instances", "list_clusters", "describe_cluster"},
+    "public_storage": {
+        "list_buckets",
+        "get_bucket_location",
+        "get_public_access_block",
+        "get_bucket_acl",
+        "get_bucket_website",
+        "list_access_points",
+        "get_access_point",
+        "describe_snapshots",
+        "describe_snapshot_attribute",
+        "describe_images",
+        "describe_image_attribute",
+        "describe_db_snapshots",
+        "describe_db_snapshot_attributes",
+        "describe_db_cluster_snapshots",
+        "describe_db_cluster_snapshot_attributes",
+    },
+    "secretsmanager": {"list_secrets", "describe_secret", "get_resource_policy"},
+    "ssm": {"describe_parameters"},
+    "security_services": {
+        "list_detectors",
+        "get_detector",
+        "describe_hub",
+        "get_enabled_standards",
+        "describe_configuration_recorders",
+        "describe_configuration_recorder_status",
+        "batch_get_account_status",
+        "get_macie_session",
+    },
+}
+
+
+def _assigned_names(target):
+    if isinstance(target, ast.Name):
+        return {target.id}
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*(_assigned_names(item) for item in target.elts))
+    return set()
+
+
+def _forbidden_operation(method):
+    return method not in FORBIDDEN_EXCEPTIONS and (
+        method in FORBIDDEN_EXACT or method.startswith(FORBIDDEN_PREFIXES)
+    )
+
+
+def source_violations(source_text, service):
+    """Return unapproved AWS dispatches in one collector source string."""
+    tree = ast.parse(source_text)
+    aliases = {"client", "home_client"}
+    for _ in range(len(list(ast.walk(tree))) + 1):
+        added = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                value = node.value
+                if isinstance(value, ast.Name) and value.id in aliases:
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    for target in targets:
+                        added.update(_assigned_names(target))
+        if added <= aliases:
+            break
+        aliases.update(added)
+
+    parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+
+    def literal_safe_dispatch(node):
+        if len(node.args) < 2 or not isinstance(node.args[1], ast.Name):
+            return False
+        parameter = node.args[1].id
+        function = parents.get(node)
+        while function is not None and not isinstance(
+            function, (ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            function = parents.get(function)
+        if function is None:
+            return False
+        calls = [
+            candidate
+            for candidate in ast.walk(tree)
+            if isinstance(candidate, ast.Call)
+            and (
+                isinstance(candidate.func, ast.Name)
+                and candidate.func.id == function.name
+                or isinstance(candidate.func, ast.Attribute)
+                and candidate.func.attr == function.name
+            )
+        ]
+        values = [
+            next((keyword.value for keyword in call.keywords if keyword.arg == parameter), None)
+            for call in calls
+        ]
+        return bool(values) and all(
+            isinstance(value, ast.Constant)
+            and isinstance(value.value, str)
+            and value.value in READ_ONLY.get(service, set())
+            for value in values
+        )
+
+    def operation_name(node):
+        if isinstance(node, ast.Attribute):
+            return xform_name(node.attr)
+        if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+            return None
+        method = xform_name(node.value)
+        if method in FORBIDDEN_EXACT or method.startswith("get_"):
+            return method
+        # A PascalCase mutation-like literal such as CreateDate can be a response
+        # field. For mutations, normalize API names only in dispatch arguments.
+        parent = parents.get(node)
+        call = parents.get(parent) if isinstance(parent, ast.keyword) else parent
+        if isinstance(call, ast.Call) and (
+            isinstance(call.func, ast.Attribute)
+            and call.func.attr in {"get_paginator", "_make_api_call"}
+            or isinstance(call.func, ast.Name)
+            and call.func.id in {"getattr", "collect_paginated", "collect_paginated_multi"}
+        ):
+            return method
+        return node.value
+
+    violations = []
+    for node in ast.walk(tree):
+        # Independent of the allowlist and receiver name.
+        operation = operation_name(node)
+        if operation is not None and _forbidden_operation(operation):
+            violations.append(f"line {node.lineno}: forbidden operation {operation}")
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Attribute):
+            receiver = node.func.value
+            if isinstance(receiver, ast.Name) and receiver.id in aliases:
+                method = node.func.attr.lower()
+                if method == "get_paginator":
+                    operation = (
+                        node.args[0].value
+                        if node.args and isinstance(node.args[0], ast.Constant)
+                        else None
+                    )
+                    if not isinstance(operation, str) or operation not in READ_ONLY.get(
+                        service, set()
+                    ):
+                        violations.append(f"line {node.lineno}: invalid paginator dispatch")
+                elif method not in READ_ONLY.get(service, set()):
+                    violations.append(f"line {node.lineno}: unapproved client method {method}")
+        elif isinstance(node.func, ast.Name) and node.func.id == "getattr":
+            if node.args and isinstance(node.args[0], ast.Name) and node.args[0].id in aliases:
+                if not literal_safe_dispatch(node):
+                    violations.append(f"line {node.lineno}: unsupported dynamic client dispatch")
+        elif isinstance(node.func, ast.Subscript):
+            receiver = node.func.value
+            if isinstance(receiver, ast.Name) and receiver.id in aliases:
+                violations.append(f"line {node.lineno}: unsupported indexed client dispatch")
+        elif isinstance(node.func, ast.Name) and node.func.id in {
+            "collect_paginated",
+            "collect_paginated_multi",
+        }:
+            operation_arg = next((kw.value for kw in node.keywords if kw.arg == "operation"), None)
+            operation = operation_arg.value if isinstance(operation_arg, ast.Constant) else None
+            if not isinstance(operation, str):
+                violations.append(f"line {node.lineno}: dynamic paginator operation")
+            elif operation not in READ_ONLY.get(service, set()):
+                violations.append(f"line {node.lineno}: unapproved paginator operation {operation}")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            receiver = node.value
+            parent = parents.get(node)
+            if (
+                isinstance(receiver, ast.Name)
+                and receiver.id in aliases
+                and not (isinstance(parent, ast.Call) and parent.func is node)
+            ):
+                violations.append(f"line {node.lineno}: indirect client method reference")
+        elif isinstance(node, ast.Subscript):
+            receiver = node.value
+            parent = parents.get(node)
+            if (
+                isinstance(receiver, ast.Name)
+                and receiver.id in aliases
+                and not (isinstance(parent, ast.Call) and parent.func is node)
+            ):
+                violations.append(f"line {node.lineno}: indirect indexed client dispatch")
+    return violations
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "client.delete_repository()",
+        "other = client\nother.delete_repository()",
+        "client.get_paginator('delete_repository')",
+        "collect_paginated(ctx, client=client, operation='delete_repository')",
+        "getattr(client, operation)()",
+        "client[operation]()",
+        "call = client.delete_repository\ncall()",
+        "collect_paginated(ctx, client=client, operation=operation)",
+    ],
+)
+def test_synthetic_unsafe_dispatch_is_rejected(snippet):
+    assert source_violations(snippet, "ecr")
+
+
+def test_synthetic_read_only_dispatch_is_accepted():
+    source = (
+        "client.describe_repositories()\n"
+        "collect_paginated(ctx, client=client, operation='describe_images')"
+    )
+    assert source_violations(source, "ecr") == []
+    static_getattr = (
+        "def helper(client, operation): return getattr(client, operation)()\n"
+        "helper(client, operation='describe_repositories')"
+    )
+    assert source_violations(static_getattr, "ecr") == []
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        "get_secret_value",
+        "get_parameter",
+        "get_parameters",
+        "get_parameters_by_path",
+        "get_object",
+        "get_object_attributes",
+        "get_object_version",
+        "get_item",
+        "batch_get_item",
+        "query",
+        "scan",
+        "execute_statement",
+        "delete_bucket_policy",
+    ],
+)
+def test_forbidden_operations_cannot_be_allowlisted(operation, monkeypatch):
+    monkeypatch.setitem(READ_ONLY, "s3", READ_ONLY["s3"] | {operation})
+    api_name = "".join(word.title() for word in operation.split("_"))
+    for source in (
+        f"connection.{operation}()",
+        f"client.get_paginator('{operation}')",
+        f"def helper(client, op): return getattr(client, op)()\nhelper(client, op='{operation}')",
+        f"connection._make_api_call('{api_name}', {{}})",
+    ):
+        assert source_violations(source, "s3"), source
+
+
+def test_security_services_actions_are_explicitly_pinned():
+    from drystone.collect.aws.security_services import SecurityServicesCollector
+
+    assert SecurityServicesCollector.produces == {
+        "guardduty/detectors": ("guardduty:ListDetectors", "guardduty:GetDetector"),
+        "securityhub/hub": ("securityhub:DescribeHub", "securityhub:GetEnabledStandards"),
+        "config/recorders": (
+            "config:DescribeConfigurationRecorders",
+            "config:DescribeConfigurationRecorderStatus",
+        ),
+        "inspector2/account_status": ("inspector2:BatchGetAccountStatus",),
+        "inspector2/coverage": ("inspector2:BatchGetAccountStatus", "inspector2:ListCoverage"),
+        "inspector2/findings": (
+            "inspector2:BatchGetAccountStatus",
+            "inspector2:ListFindings",
+        ),
+        "macie2/session": ("macie2:GetMacieSession",),
+    }
+
+
+def test_trail_destination_s3_actions_are_explicitly_pinned():
+    from drystone.collect.aws import TrailBucketDestinationsCollector
+
+    assert TrailBucketDestinationsCollector.produces == {
+        "s3/trail_destinations": (
+            "s3:GetBucketLocation",
+            "s3:GetBucketPolicy",
+            "s3:GetBucketVersioning",
+            "s3:GetBucketObjectLockConfiguration",
+        ),
+    }
+
+
+def test_aws_collectors_only_call_approved_read_operations():
+    violations = []
+    for source in sorted(COLLECTOR_DIR.glob("*.py")):
+        violations.extend(
+            f"{source.name}: {violation}"
+            for violation in source_violations(source.read_text(encoding="utf-8"), source.stem)
+        )
+    assert violations == []
+
+
+# Read-only API declaration for the inventory-dependent AMI collector.
+READ_ONLY["ec2_images"] = {"describe_images"}
+
+
+def test_deployment_chain_actions_are_explicitly_pinned():
+    from drystone.collect.aws import DeploymentChainCollector
+
+    assert DeploymentChainCollector.produces == {
+        "codepipeline/pipelines": ("codepipeline:ListPipelines", "codepipeline:GetPipeline"),
+        "codebuild/projects": ("codebuild:ListProjects", "codebuild:BatchGetProjects"),
+    }

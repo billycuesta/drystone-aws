@@ -1,0 +1,140 @@
+{
+  "schema_version": 1,
+  "id": "phase-3",
+  "number": 3,
+  "title": "Network and segmentation",
+  "objective": "Determine what can talk to what internally and whether network controls restrict traffic or are left at their factory settings.",
+  "milestone": "Identify which layer filters traffic (NACLs, security groups or routes), how broadly, and which resources can reach those handling sensitive data.",
+  "items": [
+    {
+      "id": "3.1", "required": true, "title": "Network design",
+      "question": "Which VPCs and subnets exist, how are subnets layered and distributed across Availability Zones, and is the default VPC in use?",
+      "why_it_matters": "Without layers there is nothing to segment; the default VPC starts with public subnets.",
+      "background": "Infer subnet tiers from effective routes only. Names and tags are hints. If verified interface coverage is empty, confirm or reject the proposed not-applicable status for 3.2–3.7.",
+      "evidence": [
+        {"key": "ec2/vpcs", "facts": ["drystone.facts.segmentation:network_design"]},
+        {"key": "ec2/subnets"}, {"key": "ec2/network_interfaces"}, {"key": "ec2/route_tables"},
+        {"key": "ec2/internet_gateways"}, {"key": "ec2/egress_only_internet_gateways"},
+        {"key": "ec2/nat_gateways"}, {"key": "ec2/managed_prefix_lists"}
+      ]
+    },
+    {
+      "id": "3.2", "required": true, "title": "NACLs",
+      "question": "Which NACLs are default or custom, what do they restrict, which rules are shadowed, and to which subnets are they associated?",
+      "why_it_matters": "A default allow-all NACL does not filter traffic. An earlier allow-all makes a later deny ineffective.",
+      "evidence": [{"key": "ec2/network_acls", "facts": ["drystone.facts.segmentation:network_acls"]}]
+    },
+    {
+      "id": "3.3", "required": true, "title": "Security groups: internal ingress",
+      "question": "Do internal ingress rules specify particular sources and ports, or open the whole VPC range, all ports or all protocols?",
+      "why_it_matters": "Security groups often do the actual filtering. Broad rules weaken segmentation.",
+      "evidence": [
+        {"key": "ec2/security_group_rules", "facts": ["drystone.facts.segmentation:security_group_ingress"]},
+        {"key": "inventory/ec2_security_groups"}, {"key": "ec2/network_interfaces"}, {"key": "ec2/vpcs"},
+        {"key": "ec2/managed_prefix_lists"}, {"key": "lambda/network_configurations"}
+      ]
+    },
+    {
+      "id": "3.4", "required": true, "title": "Security groups: egress",
+      "question": "Is outbound traffic restricted internally and externally, or does it use the default allow-all?",
+      "why_it_matters": "Egress rules determine where a compromised resource can connect.",
+      "evidence": [
+        {"key": "ec2/security_group_rules", "facts": ["drystone.facts.segmentation:security_group_egress"]},
+        {"key": "inventory/ec2_security_groups"}, {"key": "ec2/network_interfaces"}, {"key": "ec2/vpcs"},
+        {"key": "ec2/managed_prefix_lists"}, {"key": "lambda/network_configurations"}
+      ]
+    },
+    {
+      "id": "3.5", "required": true, "title": "Effective segmentation of sensitive resources",
+      "question": "Which resources can reach stores and workloads handling sensitive data when groups, NACLs and routes are evaluated together?",
+      "why_it_matters": "This shows what a compromised component could reach internally.",
+      "background": "Confirm which resources are sensitive with the auditor before evaluating reachability.",
+      "evidence": [
+        {"key": "ec2/network_interfaces", "facts": ["drystone.facts.segmentation_sensitive:effective_segmentation"]},
+        {"key": "ec2/security_group_rules"}, {"key": "ec2/network_acls"},
+        {"key": "ec2/route_tables"}, {"key": "ec2/vpc_peering_connections"},
+        {"key": "ec2/subnets"}, {"key": "ec2/managed_prefix_lists"},
+        {"key": "lambda/network_configurations"}, {"key": "inventory/lambda_functions"},
+        {"key": "inventory/rds_instances"}, {"key": "inventory/rds_clusters"},
+        {"key": "inventory/efs_file_systems"}
+      ]
+    },
+    {
+      "id": "3.6", "required": true, "title": "Security group hygiene",
+      "question": "Are default groups in use, groups unattached, rules missing descriptions, or groups shared across subnet tiers?",
+      "why_it_matters": "These are leads for unreviewed rules. A shared group can join layers intended to be separate.",
+      "evidence": [
+        {"key": "inventory/ec2_security_groups", "facts": ["drystone.facts.segmentation:security_group_hygiene"]},
+        {"key": "ec2/security_group_rules"}, {"key": "ec2/network_interfaces"}, {"key": "ec2/subnets"},
+        {"key": "ec2/route_tables"}, {"key": "ec2/internet_gateways"}, {"key": "ec2/egress_only_internet_gateways"},
+        {"key": "ec2/nat_gateways"}, {"key": "ec2/managed_prefix_lists"}, {"key": "lambda/network_configurations"}
+      ]
+    },
+    {
+      "id": "3.7", "required": true, "title": "Internal routes",
+      "question": "Which table does each subnet use, does it inherit the main table, does the main table have internet egress, and which routes have dead targets or blackholes?",
+      "why_it_matters": "A new subnet without an explicit association inherits the main table and its routes.",
+      "evidence": [
+        {"key": "ec2/route_tables", "facts": ["drystone.facts.segmentation:internal_routes"]},
+        {"key": "ec2/subnets"}, {"key": "ec2/internet_gateways"}, {"key": "ec2/egress_only_internet_gateways"},
+        {"key": "ec2/nat_gateways"}, {"key": "ec2/vpc_peering_connections"}, {"key": "ec2/network_interfaces"},
+        {"key": "ec2/transit_gateways"}, {"key": "ec2/vpn_gateways"}, {"key": "ec2/vpc_endpoints"},
+        {"key": "ec2/managed_prefix_lists"}
+      ]
+    },
+    {
+      "id": "3.8", "required": true, "title": "Connections to other networks",
+      "question": "Which networks and accounts do peering, transit gateways, VPNs, dedicated links and PrivateLink services connect, and which routes do they open?",
+      "why_it_matters": "These links extend the network beyond the account without passing through internet-facing controls.",
+      "evidence": [
+        {"key": "ec2/vpc_peering_connections", "facts": ["drystone.facts.segmentation_connections:external_connections"]},
+        {"key": "ec2/vpcs"}, {"key": "ec2/route_tables"},
+        {"key": "ec2/transit_gateways"}, {"key": "ec2/transit_gateway_vpc_attachments"},
+        {"key": "ec2/transit_gateway_attachments"}, {"key": "ec2/transit_gateway_route_tables"},
+        {"key": "ec2/vpn_connections"}, {"key": "ec2/vpn_gateways"}, {"key": "ec2/customer_gateways"},
+        {"key": "directconnect/connections"}, {"key": "directconnect/virtual_interfaces"}, {"key": "directconnect/gateways"},
+        {"key": "ec2/vpc_endpoint_service_configurations"}, {"key": "elbv2/endpoint_service_load_balancers"}
+      ]
+    },
+    {
+      "id": "3.9", "required": true, "title": "Private endpoints",
+      "question": "Do the AWS services in use have private endpoints, and do endpoint policies restrict access?",
+      "why_it_matters": "Without private endpoints, access can take a public route; an open endpoint policy can provide an egress path.",
+      "evidence": [
+        {"key": "ec2/vpc_endpoints", "facts": ["drystone.facts.segmentation_services:private_endpoints"]},
+        {"key": "ec2/network_interfaces"}, {"key": "inventory/s3_buckets"},
+        {"key": "inventory/dynamodb_tables"}, {"key": "inventory/secretsmanager_secrets"},
+        {"key": "kms/keys"}, {"key": "ssm/parameters"},
+        {"key": "inventory/ecr_repositories"}, {"key": "cloudwatch/metric_filters"},
+        {"key": "inventory/sqs_queues"},
+        {"key": "inventory/sns_topics"}, {"key": "inventory/lambda_functions"}
+      ]
+    },
+    {
+      "id": "3.10", "required": false, "title": "Environment separation",
+      "question": "Do production and non-production share a network or connect to each other?",
+      "why_it_matters": "A less carefully maintained test environment can become a path to production.",
+      "evidence": [
+        {"key": "ec2/vpcs", "facts": ["drystone.facts.segmentation_environments:environment_separation"]},
+        {"key": "ec2/vpc_peering_connections"}, {"key": "ec2/transit_gateway_vpc_attachments"},
+        {"key": "ec2/transit_gateway_attachments"}
+      ]
+    },
+    {
+      "id": "3.11", "required": false, "title": "Network inspection",
+      "question": "Does a network firewall or DNS filtering cover the VPCs?",
+      "why_it_matters": "These controls can filter destinations and content that security groups cannot.",
+      "evidence": [
+        {"key": "ec2/vpcs", "facts": ["drystone.facts.segmentation_services:network_inspection"]},
+        {"key": "network-firewall/firewalls"}, {"key": "route53resolver/firewall_rule_group_associations"}
+      ]
+    },
+    {
+      "id": "3.12", "required": false, "title": "Periodic rule review",
+      "question": "Are network rules reviewed at a defined interval?",
+      "why_it_matters": "This is a process control. Old rules or missing descriptions are leads, not proof of the process.",
+      "background": "Address this through an auditor statement or a client question, not through a technical fact.",
+      "evidence": []
+    }
+  ]
+}

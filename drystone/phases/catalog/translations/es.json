@@ -1,0 +1,98 @@
+{
+  "phase-1": {
+    "title": "Inventario",
+    "items": {
+      "1.1": "Identidad y acceso de auditoría",
+      "1.2": "Cuenta y organización",
+      "1.3": "Regiones",
+      "1.4": "Recursos por tipo y región",
+      "1.5": "Mapa de red",
+      "1.6": "Servicios de seguridad activos",
+      "1.7": "Cobertura de la captura",
+      "1.8": "Entornos y responsables",
+      "1.9": "Recursos que merecen atención"
+    }
+  },
+  "phase-2": {
+    "title": "Exposición a internet",
+    "items": {
+      "2.1": "Puntos de entrada públicos",
+      "2.2": "Grupos de seguridad",
+      "2.3": "Filtrado y rutas de subred",
+      "2.4": "Exposición efectiva",
+      "2.5": "Puertos de administración y datos",
+      "2.6": "Almacenamiento y copias públicas",
+      "2.7": "API y funciones sin autenticación",
+      "2.8": "Servicios gestionados accesibles",
+      "2.9": "Recursos abiertos por política",
+      "2.10": "Perímetro y protección",
+      "2.11": "Cifrado en los puntos de entrada",
+      "2.12": "Certificados",
+      "2.13": "Salida a internet",
+      "2.14": "Registros DNS huérfanos"
+    }
+  },
+  "phase-3": {
+    "title": "Red y segmentación",
+    "items": {
+      "3.1": "Diseño de red",
+      "3.2": "ACL de red",
+      "3.3": "Grupos de seguridad: entrada interna",
+      "3.4": "Grupos de seguridad: salida",
+      "3.5": "Segmentación efectiva de recursos sensibles",
+      "3.6": "Mantenimiento de grupos de seguridad",
+      "3.7": "Rutas internas",
+      "3.8": "Conexiones con otras redes",
+      "3.9": "Puntos de conexión privados",
+      "3.10": "Separación de entornos",
+      "3.11": "Inspección de red",
+      "3.12": "Revisión periódica de reglas"
+    }
+  },
+  "phase-4": {
+    "title": "IAM y gestión de usuarios",
+    "items": {
+      "4.1": "Usuario root",
+      "4.2": "Inventario de identidades",
+      "4.3": "Cómo entran las personas",
+      "4.4": "Autenticación multifactor",
+      "4.5": "Política de contraseñas",
+      "4.6": "Antigüedad de credenciales",
+      "4.7": "Identidades inactivas",
+      "4.8": "Servicios y terceros",
+      "4.9": "Acceso de emergencia",
+      "4.10": "Ciclo de vida"
+    }
+  },
+  "phase-5": {
+    "title": "Permisos",
+    "items": {
+      "5.1": "Permisos administrativos",
+      "5.2": "Asignación de políticas",
+      "5.3": "Permisos amplios",
+      "5.4": "Escalada de privilegios",
+      "5.5": "Confianza de rol",
+      "5.6": "Confianza entre cuentas y con terceros",
+      "5.7": "Roles de cómputo y servicios",
+      "5.8": "Límites de permisos",
+      "5.9": "Permisos sobre controles de seguridad",
+      "5.10": "Acceso a datos y secretos"
+    }
+  },
+  "phase-6": {
+    "title": "Recursos de cómputo",
+    "items": {
+      "6.1": "Inventario de cargas de trabajo",
+      "6.2": "Runtimes y versiones",
+      "6.3": "Identidad de cada carga de trabajo",
+      "6.4": "Quién puede cambiar el código",
+      "6.5": "Servicio de metadatos de instancias",
+      "6.6": "Imágenes y parches",
+      "6.7": "Cobertura de escaneo de vulnerabilidades",
+      "6.8": "Vulnerabilidades conocidas",
+      "6.9": "Contenedores y orquestación",
+      "6.10": "Cadena de despliegue",
+      "6.11": "Acceso administrativo a instancias"
+    }
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "id": "phase-6",
+  "number": 6,
+  "title": "Compute resources",
+  "objective": "Determine what runs code in the account, under which identity, on which software, and whether that software is maintained.",
+  "milestone": "Identify each workload's runtime or image, role and maintenance status, and establish actual vulnerability scan coverage.",
+  "items": [
+    {
+      "id": "6.1", "required": true, "title": "Workload inventory",
+      "question": "Which workloads are deployed, in which regions and states, and which deployment definitions were observed?",
+      "why_it_matters": "Signals of possible abandonment help the auditor ask which workloads are still maintained and monitored.",
+      "background": "Include EC2 instances in any state, Lambda functions and distinct running or pending ECS tasks, as in 5.7. List launch templates and definitions of observed tasks separately; they are not workloads. Saved evidence links neither to a deployment and cannot establish whether either is unused. Show dated signals: stopped instances with launch dates, function modification ages in exact days without a threshold, and ECS clusters with no running or pending tasks. Treat the signals as observations, not conclusions about maintenance.",
+      "evidence": [
+        {"key": "inventory/ec2_instances", "facts": ["drystone.facts.workload_inventory:workload_inventory"]}, {"key": "inventory/lambda_functions"},
+        {"key": "ecs/tasks"}, {"key": "ecs/task_definitions"}, {"key": "ec2/launch_templates"}
+      ]
+    },
+    {
+      "id": "6.2", "required": true, "title": "Runtimes and versions",
+      "question": "Which technologies and versions does each workload run, and which runtimes are unsupported?",
+      "why_it_matters": "An unsupported runtime no longer receives vendor security patches. A runtime inventory identifies the workloads affected by a new vulnerability.",
+      "background": "Use the saved Lambda runtimes, layers, package types and architectures, and the saved EC2 image IDs, platforms and launch dates. AWS shows the runtime or image, not the libraries or framework inside it. List the configured container images from the ECS revisions observed in 6.9, not the digest actually running. Image-package functions show only the package type and saved architecture. At review time, ask permission each time before using web tools to consult the official source named in the fact. Put no client data in any query or URL. Cite the URL and date consulted as an external reference, not account evidence. If permission is declined, the lookup fails, or the status cannot be established, record not verified. Never report a runtime as supported without citing that lookup. If the official source confirms that a runtime is out of support, propose a finding of medium severity with that external reference and the saved evidence for the affected workloads; the reference alone is not enough to accept the finding.",
+      "evidence": [
+        {"key": "inventory/ec2_instances", "facts": ["drystone.facts.runtime_inventory:runtime_inventory"]},
+        {"key": "inventory/lambda_functions"}, {"key": "ecs/task_definitions"}
+      ]
+    },
+    {
+      "id": "6.3", "required": true, "title": "Identity of each workload",
+      "question": "Which role is assigned to each function, instance or task, and which workloads share a role?",
+      "why_it_matters": "A compromised workload can act with its role's permissions. A shared role can extend the impact of a compromise.",
+      "background": "Use phase_facts for 6.3 to review role assignments and role sharing from 5.7 by exact role ARN. Filter by region or role and cite the saved evidence for each workload. Do not recalculate assignments or infer effective permissions.",
+      "evidence": [
+        {"key": "inventory/lambda_functions", "facts": ["drystone.facts.iam.workload_roles:workload_roles", "drystone.facts.workload_role_sharing:workload_role_sharing"]},
+        {"key": "inventory/ec2_instances"}, {"key": "ecs/tasks"}, {"key": "ecs/task_definitions"},
+        {"key": "iam/authorization_details"}, {"key": "iam/managed_policy_documents"},
+        {"key": "organizations/organization"}, {"key": "organizations/effective_scps"}
+      ]
+    },
+    {
+      "id": "6.4", "required": true, "title": "Who can change code",
+      "question": "Which identities can change workload code or configuration, or run commands in a workload?",
+      "why_it_matters": "Control over what runs can allow an identity to act with the workload's role permissions indirectly.",
+      "background": "Use phase_facts for 6.4 to review saved policy permissions for Lambda code, configuration and shared layers; EC2 remote access and boot data; ECS task definitions, task runs and container commands; and ECR image push actions. The fact checks iam:PassRole against roles from 5.7 when required. ecs:UpdateService is not evaluable per task because the saved evidence keeps no service association. Cite the rows and keep unresolved policy limits explicit. Do not infer privilege escalation or attack paths. ecs:ExecuteCommand is checked against the observed task and cluster ARNs. lambda:PublishLayerVersion is evaluated only for saved layer ARNs in the same account and region; other layer publication is not attributed to a function. For private ECR, an unreadable policy is a limit, not proof of no grant. Review public grants in phase 2; review named cross-account grants and broad mutation permissions separately, with their conditions. Do not equate any of these with confirmed code-change access.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.workload_code_changes:workload_code_changes"]},
+        {"key": "iam/managed_policy_documents"}, {"key": "organizations/organization"}, {"key": "organizations/effective_scps"},
+        {"key": "inventory/lambda_functions"}, {"key": "inventory/ec2_instances"}, {"key": "ecs/tasks"}, {"key": "ecs/task_definitions"},
+        {"key": "ecr/repositories"}, {"key": "ecr/repository_policies"}
+      ]
+    },
+    {
+      "id": "6.5", "required": true, "title": "Instance metadata service",
+      "question": "Do instances require metadata service tokens, is the endpoint enabled, and what is the hop limit?",
+      "why_it_matters": "Allowing version 1 increases the risk that an induced application request exposes role credentials.",
+      "background": "Review the effective settings of each instance by region. Templates show saved settings for future launches; they do not establish which versions are in use. Only the default and latest versions can trigger a template finding. Do not infer missing settings.",
+      "evidence": [{"key": "inventory/ec2_instances", "facts": ["drystone.facts.instance_metadata:instance_metadata"]}, {"key": "ec2/launch_templates"}]
+    },
+    {
+      "id": "6.6", "required": true, "title": "Images and patches",
+      "question": "What are the age and provenance of machine and container images, what patch status is known, and do repositories allow mutable tags or scan images on push?",
+      "why_it_matters": "Uncontrolled image sources or unpatched base software can introduce risk before a workload starts.",
+      "background": "Review machine image age in whole days at capture, owner, public or marketplace provenance, and visibility. Age alone is not a verdict. Review private ECR tag mutability and the repository's own scan-on-push setting separately from registry rules (6.7). A complete empty regional inventory means no repositories; unavailable evidence does not. In manual review, assess customer-managed KMS keys only for declared cardholder data scope or another explicit requirement. For lifecycle policies, unreadable is not absent, and the presence of a policy does not prove that images are unused. Report patch status only when saved scanner or SSM inventory evidence supplies it. Container images referenced by tasks are outside this item (6.9).",
+      "evidence": [
+        {"key": "inventory/ec2_instances"},
+        {"key": "ec2/instance_images", "facts": ["drystone.facts.images_and_patches:images_and_patches"]},
+        {"key": "ecr/repositories"},
+        {"key": "ssm/instance_patch_states"}
+      ]
+    },
+    {
+      "id": "6.7", "required": true, "title": "Vulnerability scan coverage",
+      "question": "In which regions and for which resource types is scanning active, what does it actually cover, which resources are no longer eligible, and is code scanning active?",
+      "why_it_matters": "A result with no findings is meaningful only for resources the scanner actually covers.",
+      "background": "Use phase_facts for 6.7. Compare the saved Inspector settings with observed scan counts by region, resource type, scan type and status reason. Check Lambda code scanning separately. Treat missing, failed or partial reads as coverage gaps; do not infer coverage from service status. Use the workload inventory to support proposals for disabled or inactive scanning. Review private ECR registry type, rule frequencies and repository filters as regional configuration only: ENHANCED does not imply automatic scanning; MANUAL is not automatic, and filtered rules do not establish coverage for other repositories. ECR Public and pull-through cache rules are outside this review.",
+      "evidence": [
+        {"key": "inspector2/coverage", "facts": ["drystone.facts.scan_coverage:scan_coverage"]},
+        {"key": "inspector2/account_status"}, {"key": "ecr/registry_scanning_configuration"},
+        {"key": "inventory/ec2_instances"}, {"key": "inventory/lambda_functions"}
+      ]
+    },
+    {
+      "id": "6.8", "required": true, "title": "Known vulnerabilities",
+      "question": "Which findings remain open, at what severity, and which affect internet-exposed resources?",
+      "why_it_matters": "Open findings are known risks; critical and high findings on internet-exposed resources deserve attention first.",
+      "background": "Use phase_facts for 6.8. Review open Inspector findings ranked by internet exposure and severity, with exposed resources first, and cite the evidence of every row. Each row derives its exposure state (exposed, no exposure shown or unknown) from the saved phase 2 evidence; unknown never means not exposed. Record a limitation whenever scanning is disabled, inactive or only partially covered, or when evidence is missing or failed; never state 'no vulnerabilities' without active scanning and complete coverage. ECR scan counts for the latest image in a scan-on-push repository do not replace open Inspector findings. A missing or failed scan is not a clean result. Image layers are not downloaded or inspected for secrets.",
+      "evidence": [{"key": "inspector2/findings", "facts": ["drystone.facts.known_vulnerabilities:known_vulnerabilities"]}, {"key": "inspector2/coverage"}, {"key": "inspector2/account_status"}, {"key": "ec2/network_interfaces"}, {"key": "ec2/security_group_rules"}, {"key": "ec2/network_acls"}, {"key": "ec2/subnets"}, {"key": "ec2/route_tables"}, {"key": "ec2/internet_gateways"}, {"key": "ec2/egress_only_internet_gateways"}, {"key": "ec2/nat_gateways"}, {"key": "ec2/managed_prefix_lists"}, {"key": "ec2/instances"}, {"key": "inventory/ec2_instances"}, {"key": "inventory/ec2_addresses"}, {"key": "ec2/vpc_peering_connections"}, {"key": "ec2/transit_gateways"}, {"key": "ec2/vpn_gateways"}, {"key": "ec2/vpc_endpoints"}, {"key": "elbv2/load_balancers"}, {"key": "elb/load_balancers"}, {"key": "lambda/function_urls"}]
+    },
+    {
+      "id": "6.9", "required": true, "title": "Containers and orchestration",
+      "question": "Which ECS task definitions use privileged containers, host networking, or host process or IPC namespaces, and what EKS versions and control-plane logging are in use?",
+      "why_it_matters": "Privileged containers can give access to the node. Cluster version and control-plane logging matter for support and detection.",
+      "background": "Use phase_facts for 6.9 to review the saved definitions of running or pending ECS tasks. Flag privileged containers, host networking, and host process and IPC namespaces. Show each EKS cluster's version and which control-plane log types are enabled. Check support as in 6.2. The review excludes pods and access rules inside clusters. A missing or incomplete read is a limit, not a clean result. Propose not applicable only when the saved listings confirm neither ECS nor EKS clusters in scope.",
+      "evidence": [{"key": "ecs/task_definitions", "facts": ["drystone.facts.containers:containers"]}, {"key": "ecs/tasks"}, {"key": "eks/clusters"}]
+    },
+    {
+      "id": "6.10", "required": false, "title": "Deployment chain",
+      "question": "Where does the deployed code come from, which pipelines lack manual approval, and which builds run with privileges?",
+      "why_it_matters": "Whoever controls deployment controls what runs.",
+      "background": "Use phase_facts for 6.10. Review configured manual approvals in CodePipeline and privileged mode in CodeBuild projects. Show only the provider or type of each code source. Execution history, approval timing, build overrides and workload links are not verified. Treat missing evidence as a limit, not a clean result. Report observations without proposing predefined findings.",
+      "evidence": [{"key": "codepipeline/pipelines", "facts": ["drystone.facts.deployment_chain:deployment_chain"]}, {"key": "codebuild/projects"}]
+    },
+    {
+      "id": "6.11", "required": false, "title": "Administrative access to instances",
+      "question": "Does instance access use a session manager or SSH keys, and are any key pairs old?",
+      "why_it_matters": "SSH key pairs do not expire and do not by themselves provide a central audit trail.",
+      "background": "Use phase_facts for 6.11 to review SSM registration and ping status alongside the launch key name. Review regional EC2 key pairs by creation or import date and age; at least 90 days is a review lead, not a finding. A name with no instance reference is not proof of disuse. These are configuration indicators, not proof of login, effective access, or keys installed in the operating system. SSM does not list stopped or terminated instances. Treat evidence gaps as limits, and propose not applicable only when the linked inventory confirms no instances in scope.",
+      "evidence": [{"key": "inventory/ec2_instances", "facts": ["drystone.facts.instance_access:instance_access"]}, {"key": "ssm/managed_instances"}, {"key": "ec2/key_pairs"}]
+    }
+  ]
+}

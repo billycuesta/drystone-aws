@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$DRYSTONE_PYTHON\" -P -m drystone hook stop"
+          }
+        ]
+      }
+    ]
+  }
+}

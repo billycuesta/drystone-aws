@@ -1,0 +1,15 @@
+{
+  "lambda_runtime": {
+    "en": "AWS Lambda runtime documentation",
+    "es": "documentación de runtimes de AWS Lambda",
+    "url": "https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtimes.html"
+  },
+  "lambda_layer": {
+    "en": "layer publisher's official support documentation (if the software and version are known)",
+    "es": "documentación oficial de soporte del editor de la capa (si se conocen el software y la versión)"
+  },
+  "ec2_image": {
+    "en": "operating system vendor's lifecycle page (first confirm the OS vendor and version)",
+    "es": "página del ciclo de vida del proveedor del sistema operativo (confirme primero su proveedor y versión)"
+  }
+}

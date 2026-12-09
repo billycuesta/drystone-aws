@@ -1,0 +1,26 @@
+{
+  "lambda": [
+    {"action": "lambda:UpdateFunctionCode", "target": "function"},
+    {"action": "lambda:UpdateFunctionConfiguration", "target": "function", "pass_to": "lambda.amazonaws.com"},
+    {"action": "lambda:PublishLayerVersion", "target": "layer"}
+  ],
+  "ec2": [
+    {"action": "ssm:SendCommand", "target": "instance", "note": "command_document"},
+    {"action": "ssm:StartSession", "target": "instance", "note": "session_document"},
+    {"action": "ec2-instance-connect:SendSSHPublicKey", "target": "instance"},
+    {"action": "ec2:ModifyInstanceAttribute", "target": "instance", "context": {"ec2:Attribute": "userData"}}
+  ],
+  "task": [
+    {"action": "ecs:UpdateService", "note": "service_association"},
+    {"action": "ecs:RegisterTaskDefinition", "target": "definition", "pass_to": "ecs-tasks.amazonaws.com", "note": "registration_scope"},
+    {"action": "ecs:RunTask", "target": "definition", "pass_to": "ecs-tasks.amazonaws.com"},
+    {"action": "ecs:ExecuteCommand", "targets": ["task", "cluster"]}
+  ],
+  "ecr": [
+    {"action": "ecr:PutImage", "target": "repository"},
+    {"action": "ecr:BatchCheckLayerAvailability", "target": "repository"},
+    {"action": "ecr:InitiateLayerUpload", "target": "repository"},
+    {"action": "ecr:UploadLayerPart", "target": "repository"},
+    {"action": "ecr:CompleteLayerUpload", "target": "repository"}
+  ]
+}
