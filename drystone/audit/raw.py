@@ -25,6 +25,7 @@ from drystone.audit import instance_access_archive as instance_access
 from drystone.audit import kms_aliases_archive as aliases
 from drystone.audit import load_balancer_archive as balancers
 from drystone.audit import log_retention_archive as log_retention
+from drystone.audit import macie_archive as macie
 from drystone.audit import managed_exposure_archive as managed
 from drystone.audit import network_connections_archive as connections
 from drystone.audit import network_inspection_archive as inspection
@@ -382,6 +383,15 @@ class RawApiRecorder:
         ):
             params, response, error, status = log_retention.project_archive(
                 response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if (
+            self.collector == macie.COLLECTOR
+            and service == "macie2"
+            and operation in macie.OPERATIONS
+        ):
+            params, response, error, status = macie.project_archive(
+                operation, params=params, response=response, error=error, http_status=http_status
             )
             response_metadata = {}
         key = (service, operation, region)

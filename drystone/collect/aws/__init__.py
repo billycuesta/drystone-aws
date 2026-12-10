@@ -44,6 +44,7 @@ from drystone.collect.aws.kms import KmsCollector
 from drystone.collect.aws.kms_aliases import KmsAliasesCollector
 from drystone.collect.aws.load_balancers import LoadBalancersCollector
 from drystone.collect.aws.log_retention import LogRetentionCollector
+from drystone.collect.aws.macie import MacieDiscoveryCollector
 from drystone.collect.aws.managed_exposure import ManagedExposureCollector
 from drystone.collect.aws.network_connections import NetworkConnectionsCollector
 from drystone.collect.aws.network_firewall import NetworkFirewallCollector
@@ -134,6 +135,7 @@ __all__ = [
     "WorkloadCredentialMarkersCollector",
     "ParameterCredentialMarkersCollector",
     "LogRetentionCollector",
+    "MacieDiscoveryCollector",
 ]
 
 
@@ -195,5 +197,6 @@ def default_collectors() -> Iterator[Collector]:
             BucketReplicationCollector(),
             AccessPointSharingCollector(),
             LogRetentionCollector(),
+            MacieDiscoveryCollector(),
         ]
     )

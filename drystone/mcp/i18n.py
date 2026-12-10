@@ -768,6 +768,88 @@ _EN = {
     "data.retention.rule.lifecycle_rule": "Lifecycle rule {index}",
     "data.retention.rule.backup_rule": "Backup rule {index}",
     "data.retention.rule.backup_copy": "Backup copy {index}",
+    "data.macie.summary": (
+        "Summary: {rows} rows | Macie by region: enabled={enabled}, paused={paused}, "
+        "not enabled={off}, unknown={unknown} | Classification jobs: {jobs}"
+    ),
+    "data.macie.filters": (
+        "Filters: exact region, resource_type (session or classification_job) and/or resources "
+        "(exact job IDs). Filters affect rows only; the summary and limits describe the account."
+    ),
+    "data.macie.limits": (
+        "Limits: only service status and job metadata (ID, type, status, creation date, "
+        "last-run error flag) are read. Never read or saved: object contents, object keys, "
+        "samples, finding bodies, job names, job scopes and bucket lists. Automated discovery, "
+        "delegated administrators and member accounts are not read, so an enabled service with "
+        "no jobs may still scan data. A job row shows that a job exists, not what it covered."
+    ),
+    "data.macie.no_findings": (
+        "This item proposes no findings. A missing, unreadable or legacy source is a limit, "
+        "never proof that discovery is absent or complete."
+    ),
+    "data.macie.no_rows": "No saved discovery rows match the selection.",
+    "data.macie.details": "Complete cited details: pages 2–{total}.",
+    "data.macie.withheld": "Discovery evidence withheld by the privacy gate.",
+    "data.macie.unavailable": (
+        "Saved discovery evidence unavailable; discovery coverage is unknown."
+    ),
+    "data.macie.label.session": "Session",
+    "data.macie.label.job": "Job",
+    "data.macie.state.enabled": "Enabled",
+    "data.macie.state.paused": "Paused",
+    "data.macie.state.not_enabled": "Not enabled",
+    "data.macie.state.unknown": "Unknown",
+    "data.macie.job": "{id} | {type} | {status} | created {created} | last run error: {error}",
+    "data.macie.yes": "yes",
+    "data.macie.no": "no",
+    "data.macie.status.not_enabled": "Service not enabled; not read",
+    "data.misplaced.summary": (
+        "Summary: credential markers={markers} | Macie findings={findings} | "
+        "Macie counts read in {used} of {total} regions"
+    ),
+    "data.misplaced.filters": (
+        "Filters: exact region, resource_type (marker_group, macie_type, macie_severity or "
+        "macie_bucket) and/or resources (exact source code, finding type, severity or bucket "
+        "name). Filters affect rows only; the summary and limits describe the account."
+    ),
+    "data.misplaced.detector": (
+        "Credential markers come from the 7.7 detector. Only source, kind and count are shown "
+        "here, never a value; read 7.7 for locations, lengths and decisions."
+    ),
+    "data.misplaced.privacy": (
+        "Never read or saved: object keys, samples, finding bodies and object contents. Bucket "
+        "names are shown only as aggregate counts."
+    ),
+    "data.misplaced.limits": (
+        "Macie limits: counts of unarchived findings are separate aggregates by type, severity "
+        "and bucket name, not cross-tabulated. The API has no continuation, so the bucket list "
+        "may be incomplete. Only objects in the scope of classification jobs or automated "
+        "discovery are inspected."
+    ),
+    "data.misplaced.gap": (
+        "Macie counts unavailable in {count} of {total} regions (not enabled, unread or "
+        "invalid); there only the detector is used."
+    ),
+    "data.misplaced.inconsistent": (
+        "Counts by type and by severity differ in {count} regions (findings changed during the "
+        "read); treat those counts as approximate."
+    ),
+    "data.misplaced.no_findings": (
+        "This item proposes no findings; credential markers become findings only in 7.7. Zero "
+        "markers or zero Macie findings does not establish that data is correctly placed."
+    ),
+    "data.misplaced.no_rows": "No saved out-of-place rows match the selection.",
+    "data.misplaced.details": "Complete cited details: pages 2–{total}.",
+    "data.misplaced.withheld": "Out-of-place evidence withheld by the privacy gate.",
+    "data.misplaced.unavailable": "Saved evidence unavailable; out-of-place data is unknown.",
+    "data.misplaced.label.marker_group": "Marker group",
+    "data.misplaced.label.macie_type": "Macie type",
+    "data.misplaced.label.macie_severity": "Macie severity",
+    "data.misplaced.label.macie_bucket": "Macie bucket",
+    "data.misplaced.count": "count={count}",
+    "data.misplaced.severity.Low": "Low",
+    "data.misplaced.severity.Medium": "Medium",
+    "data.misplaced.severity.High": "High",
     "data.recovery.summary": "Recovery rows: {count}",
     "data.recovery.by_type": "By store type: {counts}",
     "data.recovery.by_region": "By region: {counts}",
@@ -3340,6 +3422,100 @@ _ES = {
     "data.retention.rule.lifecycle_rule": "Regla de ciclo de vida {index}",
     "data.retention.rule.backup_rule": "Regla de copia de seguridad {index}",
     "data.retention.rule.backup_copy": "Copia de respaldo {index}",
+    "data.macie.summary": (
+        "Resumen: {rows} filas | Macie por región: habilitado={enabled}, en pausa={paused}, "
+        "no habilitado={off}, desconocido={unknown} | Trabajos de clasificación: {jobs}"
+    ),
+    "data.macie.filters": (
+        "Filtros: region exacta, resource_type (session o classification_job) y/o resources "
+        "(ID de trabajo exactos). Los filtros solo afectan a las filas; el resumen y los límites "
+        "describen la cuenta."
+    ),
+    "data.macie.limits": (
+        "Límites: solo se leen el estado del servicio y los metadatos de los trabajos (ID, tipo, "
+        "estado, fecha de creación, indicador de error de la última ejecución). Nunca se leen ni "
+        "se guardan: contenido de objetos, claves de objetos, muestras, contenido de hallazgos, "
+        "nombres de trabajos, alcance de trabajos ni listas de buckets. El descubrimiento "
+        "automatizado, los administradores delegados y las cuentas miembro no se leen, así que un "
+        "servicio habilitado sin trabajos puede seguir analizando datos. Una fila de trabajo "
+        "muestra que existe, no qué cubrió."
+    ),
+    "data.macie.no_findings": (
+        "Este elemento no propone ningún hallazgo. Una fuente ausente, ilegible o antigua es un "
+        "límite, nunca prueba de que el descubrimiento falte o sea completo."
+    ),
+    "data.macie.no_rows": (
+        "No hay filas de descubrimiento guardadas que coincidan con la selección."
+    ),
+    "data.macie.details": "Detalles completos con citas: páginas 2–{total}.",
+    "data.macie.withheld": "Evidencia de descubrimiento retenida por el control de privacidad.",
+    "data.macie.unavailable": (
+        "Evidencia de descubrimiento guardada no disponible; la cobertura es desconocida."
+    ),
+    "data.macie.label.session": "Sesión",
+    "data.macie.label.job": "Trabajo",
+    "data.macie.state.enabled": "Habilitado",
+    "data.macie.state.paused": "En pausa",
+    "data.macie.state.not_enabled": "No habilitado",
+    "data.macie.state.unknown": "Desconocido",
+    "data.macie.job": (
+        "{id} | {type} | {status} | creado {created} | error en la última ejecución: {error}"
+    ),
+    "data.macie.yes": "sí",
+    "data.macie.no": "no",
+    "data.macie.status.not_enabled": "Servicio no habilitado; sin leer",
+    "data.misplaced.summary": (
+        "Resumen: marcadores de credenciales={markers} | hallazgos de Macie={findings} | "
+        "recuentos de Macie leídos en {used} de {total} regiones"
+    ),
+    "data.misplaced.filters": (
+        "Filtros: region exacta, resource_type (marker_group, macie_type, macie_severity o "
+        "macie_bucket) y/o resources (código de fuente, tipo de hallazgo, gravedad o nombre de "
+        "bucket exactos). Los filtros solo afectan a las filas; el resumen y los límites "
+        "describen la cuenta."
+    ),
+    "data.misplaced.detector": (
+        "Los marcadores de credenciales proceden del detector de 7.7. Aquí solo se muestran "
+        "fuente, tipo y recuento, nunca un valor; consulte 7.7 para ubicaciones, longitudes y "
+        "decisiones."
+    ),
+    "data.misplaced.privacy": (
+        "Nunca se leen ni se guardan: claves de objetos, muestras, contenido de hallazgos ni "
+        "contenido de objetos. Los nombres de bucket solo aparecen como recuentos agregados."
+    ),
+    "data.misplaced.limits": (
+        "Límites de Macie: los recuentos de hallazgos no archivados son agregados separados por "
+        "tipo, gravedad y nombre de bucket, sin cruzar. La API no tiene continuación, así que la "
+        "lista de buckets puede estar incompleta. Solo se inspeccionan los objetos dentro del "
+        "alcance de los trabajos de clasificación o del descubrimiento automatizado."
+    ),
+    "data.misplaced.gap": (
+        "Recuentos de Macie no disponibles en {count} de {total} regiones (no habilitado, sin "
+        "leer o no válido); allí solo se usa el detector."
+    ),
+    "data.misplaced.inconsistent": (
+        "Los recuentos por tipo y por gravedad difieren en {count} regiones (los hallazgos "
+        "cambiaron durante la lectura); trate esos recuentos como aproximados."
+    ),
+    "data.misplaced.no_findings": (
+        "Este elemento no propone ningún hallazgo; los marcadores de credenciales solo se "
+        "convierten en hallazgos en 7.7. Cero marcadores o cero hallazgos de Macie no demuestra "
+        "que los datos estén bien ubicados."
+    ),
+    "data.misplaced.no_rows": "No hay filas guardadas que coincidan con la selección.",
+    "data.misplaced.details": "Detalles completos con citas: páginas 2–{total}.",
+    "data.misplaced.withheld": "Evidencia retenida por el control de privacidad.",
+    "data.misplaced.unavailable": (
+        "Evidencia guardada no disponible; los datos mal ubicados son desconocidos."
+    ),
+    "data.misplaced.label.marker_group": "Grupo de marcadores",
+    "data.misplaced.label.macie_type": "Macie tipo",
+    "data.misplaced.label.macie_severity": "Macie gravedad",
+    "data.misplaced.label.macie_bucket": "Macie bucket",
+    "data.misplaced.count": "recuento={count}",
+    "data.misplaced.severity.Low": "Baja",
+    "data.misplaced.severity.Medium": "Media",
+    "data.misplaced.severity.High": "Alta",
     "data.recovery.summary": "Filas de recuperación: {count}",
     "data.recovery.by_type": "Por tipo de almacén: {counts}",
     "data.recovery.by_region": "Por región: {counts}",
@@ -3670,8 +3846,15 @@ _ES = {
         "La cobertura del descubrimiento muestra dónde ha buscado el cliente datos sensibles."
     ),
     "data.script.7.12.background": (
-        "Revise el estado del servicio y los trabajos de clasificación guardados. No deduzca "
-        "el contenido de los objetos."
+        "Use phase_facts para 7.12. Empiece por la primera página: estado de Macie por región, "
+        "número de trabajos de clasificación, límites y la declaración de que no se proponen "
+        "hallazgos. Filtre por región exacta, resource_type (session o classification_job) o ID "
+        "de trabajo. Cada fila cita la evidencia guardada. Solo se leen el estado del servicio y "
+        "los metadatos de los trabajos, nunca contenido de objetos, claves, muestras, contenido de "
+        "hallazgos ni nombres de trabajos. El descubrimiento automatizado, los administradores "
+        "delegados y las cuentas miembro no se leen: un servicio habilitado sin trabajos no "
+        "prueba que no se analice nada. La evidencia ausente, fallida o antigua es un límite. "
+        "Este elemento no propone hallazgos."
     ),
     "data.script.7.13.question": (
         "¿Qué recuentos de descubrimiento o marcadores de credenciales indican posibles datos "
@@ -3681,9 +3864,17 @@ _ES = {
         "Las ubicaciones inesperadas merecen verificarse sin exponer los datos del cliente."
     ),
     "data.script.7.13.background": (
-        "Use los recuentos por tipo, gravedad y bucket, y los marcadores de 7.7. Nunca muestre "
-        "claves de objetos, muestras o el contenido de hallazgos. Declare el límite si el "
-        "servicio de descubrimiento está inactivo."
+        "Use phase_facts para 7.13. Empiece por la primera página: totales de marcadores de "
+        "credenciales y de hallazgos de Macie, límites y regiones donde solo aplica el detector. "
+        "Filtre por región exacta, resource_type (marker_group, macie_type, macie_severity o "
+        "macie_bucket) o resources. Los grupos de marcadores proceden del detector de 7.7 y solo "
+        "muestran fuente, tipo y recuento; consulte 7.7 para ubicaciones y decisiones. Los "
+        "recuentos de Macie son agregados separados por tipo, gravedad y nombre de bucket de "
+        "hallazgos no archivados; la lista de buckets puede estar incompleta. Nunca muestre "
+        "claves de objetos, muestras ni contenido de hallazgos. Si Macie no está habilitado, no "
+        "se pudo leer o no es válido en una región, allí solo aplica el detector y se declara el "
+        "límite. Un resultado cero nunca demuestra que los datos estén bien ubicados. Este "
+        "elemento no propone hallazgos."
     ),
     "compute.objective": (
         "Determinar qué ejecuta código en la cuenta, con qué identidad, sobre qué software "

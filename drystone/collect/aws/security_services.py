@@ -39,6 +39,12 @@ _HUB_DISABLED = re.compile(
     re.I,
 )
 _MACIE_DISABLED = re.compile(r"macie.*not enabled|not enabled.*macie", re.I)
+# Only this short whole message is accepted as "not enabled"; the live text is unvalidated.
+_MACIE_NOT_ENABLED = re.compile(r"Macie is not enabled( for this (account|region))?\.?", re.I)
+
+
+def macie_not_enabled(message):
+    return _MACIE_NOT_ENABLED.fullmatch(str(message).strip()) is not None
 
 
 def _without_response_metadata(response: dict[str, Any]) -> dict[str, Any]:
@@ -114,13 +120,18 @@ class SecurityServicesCollector(Collector):
                 else:
                     status = classify_error(exc)
             elif key == _MACIE and code == "AccessDeniedException":
-                disabled = _MACIE_DISABLED.search(message) is not None
+                mentions = _MACIE_DISABLED.search(message) is not None
                 permission = _PERMISSION.search(message) is not None
-                if disabled and permission:
-                    status = CollectionStatus.error
-                elif disabled:
+                raw = (
+                    exc.response.get("Error", {}).get("Message", "")
+                    if hasattr(exc, "response")
+                    else ""
+                )
+                if macie_not_enabled(raw):
                     return self._entry(ctx, region, key, {"session": None})
-                elif permission:
+                elif mentions and permission:
+                    status = CollectionStatus.error
+                elif mentions or permission:
                     status = CollectionStatus.access_denied
                 else:
                     status = CollectionStatus.error

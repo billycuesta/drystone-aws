@@ -1,10 +1,9 @@
 """KMS collector: regional key inventory, rotation status, policies and grants.
 
-Evidence keys follow ``audit/kms-catalog.md`` ("Catálogo de evidencia"):
-``kms/keys``, ``kms/key_rotation_status``, ``kms/key_policies`` and
+Evidence keys: ``kms/keys``, ``kms/key_rotation_status``, ``kms/key_policies`` and
 ``kms/grants``, one entry per key and region.
 
-Error rules (catalog, applied decisions):
+Error rules:
 
 - A ``ListKeys`` failure classifies the whole ``kms/keys`` entry via the
   framework mapping; dependent keys become ``DependencyNotCollected`` errors.

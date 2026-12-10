@@ -43,6 +43,7 @@ from drystone.collect.aws.inventory import REGIONAL_TYPES as KMS_ACTIVITY_INVENT
 from drystone.core.evidence import SnapshotManifest
 from drystone.facts import key_inventory as kms_inventory
 from drystone.facts import key_policies as kms_policy
+from drystone.facts import macie_discovery as discovery
 from drystone.facts import managed_secrets as managed
 from drystone.facts import plaintext_credentials as credentials
 from drystone.facts import retention_expiry as retention
@@ -3428,6 +3429,276 @@ def _propose_retention_findings(directory, initial, declarations, rows, language
                 },
                 guard=guard,
             )
+
+
+def _macie_review(directory, project):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    _, inventory = current_account_inventory_sources(
+        directory, **scope, global_keys=(DATA_STORE_REGIONS,), regional_keys=()
+    )
+    sources = {}
+    for key in discovery.KEYS:
+        rows, _ = current_full_regional_sources(directory, key, **scope)
+        sources.update(((key, row.region), row) for row in rows)
+    return discovery.macie_discovery(
+        sources,
+        inventory.get(
+            (DATA_STORE_REGIONS, "global"), RegionalCaptureEvidence("global", "not_collected")
+        ),
+    )
+
+
+def _discovery_summary_tail(item, heading, summary, details, preview, language, page, project):
+    """Place the limits and a cited preview on page 1, then render the requested page."""
+    detail_pages = _pack_item_facts(item, details, heading=heading, compact=True) if details else []
+    if detail_pages:
+        summary.append(
+            _FactRow(
+                engine_text(
+                    "data.macie.details"
+                    if item.id == discovery.DISCOVERY_ITEM
+                    else "data.misplaced.details",
+                    language,
+                    total=1 + len(detail_pages),
+                )
+            )
+        )
+
+    def size(rows):
+        return len(heading) + sum(len(row.body) + 1 for row in rows)
+
+    for row in preview:
+        if size([*summary, row]) > _EVIDENCE_PAGE_PAYLOAD:
+            break
+        summary.append(row)
+    return _render_item_page(
+        item, [summary, *detail_pages], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _discovery_cited(body, *sources):
+    tokens = _citation_footer(
+        Origin(source.snapshot, source.entry.key, source.region)
+        for source in sources
+        if source.snapshot and source.entry
+    ).split()
+    return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+
+def _discovery_status(code, language):
+    key = "data.macie.status.not_enabled" if code == discovery.NOT_NEEDED else None
+    return engine_text(key or f"data.recovery.status.{code}", language)
+
+
+def _discovery_gap_rows(coverages, language):
+    """Counts of unread evidence by key and one cited row per gap."""
+    gaps, rows = defaultdict(Counter), []
+    for audit in coverages:
+        if audit.status in discovery.READABLE or audit.status == discovery.NOT_NEEDED:
+            continue
+        label = _discovery_status(audit.status, language)
+        gaps[audit.key][label] += 1
+        rows.append(
+            _discovery_cited(
+                engine_text(
+                    "data.recovery.coverage",
+                    language,
+                    evidence=audit.key,
+                    region=audit.source.region,
+                    status=label,
+                ),
+                audit.source,
+            )
+        )
+    limits = [
+        _FactRow(
+            engine_text(
+                "data.recovery.gaps",
+                language,
+                evidence=key,
+                counts=", ".join(f"{label}={n}" for label, n in sorted(states.items())),
+            )
+        )
+        for key, states in sorted(gaps.items())
+    ]
+    return limits, rows
+
+
+def _discovery_pages(directory, item, project, page, *, region, resource_type, resources):
+    language = resolve_project_language(project.language)
+
+    def text(key, **values):
+        return engine_text(f"data.macie.{key}", language, **values)
+
+    review = _macie_review(directory, project)
+    selected = None if resources is None else frozenset(resources)
+    session_label, job_label = text("label.session"), text("label.job")
+    rows = []
+    for current in review.regions:
+        if region not in (None, current.region):
+            continue
+        if resource_type in (None, "session") and selected is None:
+            rows.append(
+                _discovery_cited(
+                    f"{session_label} | {current.region} | {text(f'state.{current.state}')}",
+                    current.session.source,
+                )
+            )
+        if resource_type in (None, "classification_job"):
+            for job in current.jobs:
+                if selected is not None and job.job_id not in selected:
+                    continue
+                answer = {True: "yes", False: "no"}.get(job.last_run_error)
+                body = text(
+                    "job",
+                    id=job.job_id,
+                    type=job.job_type,
+                    status=job.status,
+                    created=job.created or "—",
+                    error=text(answer) if answer else "—",
+                )
+                rows.append(
+                    _discovery_cited(
+                        f"{job_label} | {current.region} | {body}", current.jobs_coverage.source
+                    )
+                )
+    states = Counter(current.state for current in review.regions)
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                rows=len(rows),
+                enabled=states["enabled"],
+                paused=states["paused"],
+                off=states["not_enabled"],
+                unknown=states["unknown"],
+                jobs=sum(len(current.jobs) for current in review.regions),
+            )
+        ),
+        _FactRow(text("filters")),
+        _FactRow(text("limits")),
+        _phase7_scope_row(directory, project, language),
+        _FactRow(text("no_findings")),
+    ]
+    if not rows:
+        summary.append(_FactRow(text("no_rows")))
+    coverages = [
+        audit
+        for current in review.regions
+        for audit in (current.session, current.jobs_coverage)
+        if region in (None, current.region)
+    ]
+    limits, gap_rows = _discovery_gap_rows(
+        [audit for current in review.regions for audit in (current.session, current.jobs_coverage)],
+        language,
+    )
+    summary.extend(limits)
+    visible_gaps = _discovery_gap_rows(coverages, language)[1]
+    return _discovery_summary_tail(
+        item, heading, summary, [*rows, *visible_gaps], rows[:2], language, page, project
+    )
+
+
+def _misplaced_pages(directory, item, project, page, *, region, resource_type, resources):
+    language = resolve_project_language(project.language)
+
+    def text(key, **values):
+        return engine_text(f"data.misplaced.{key}", language, **values)
+
+    review = _macie_review(directory, project)
+    creds = _credential_review(directory, project)
+    selected = None if resources is None else frozenset(resources)
+
+    def wanted(kind, region_name, identifier):
+        return (
+            region in (None, region_name)
+            and resource_type in (None, kind)
+            and (selected is None or identifier in selected)
+        )
+
+    groups = {}
+    for marker in creds.markers:
+        entry = groups.setdefault((marker.source.region, marker.code, marker.kind), [0, marker])
+        entry[0] += 1
+    rows = []
+    for (region_name, code, kind), (count, marker) in sorted(groups.items()):
+        if wanted("marker_group", region_name, code):
+            body = " | ".join(
+                (
+                    text("label.marker_group"),
+                    region_name,
+                    engine_text(f"data.credentials.source.{code}", language),
+                    engine_text(f"data.credentials.kind.{kind}", language),
+                    text("count", count=count),
+                )
+            )
+            rows.append(_discovery_cited(body, marker.source))
+    used = [current for current in review.regions if current.counts is not None]
+    findings = sum(current.counts.total for current in used)
+    for current in used:
+        counts = current.counts
+        for kind, values in (
+            ("macie_type", counts.types),
+            ("macie_severity", counts.severities),
+            ("macie_bucket", counts.buckets),
+        ):
+            for key, count in values:
+                if wanted(kind, current.region, key):
+                    shown = text(f"severity.{key}") if kind == "macie_severity" else key
+                    rows.append(
+                        _discovery_cited(
+                            f"{text(f'label.{kind}')} | {current.region} | {shown} | "
+                            + text("count", count=count),
+                            current.counts_coverage.source,
+                        )
+                    )
+    known = [row for row in creds.coverage if row.source.region != "unknown"]
+    incomplete = sum(row.status != "collected" for row in known)
+    scope_verified = creds.scope.status == "collected"
+    if incomplete or not scope_verified:
+        coverage = engine_text(
+            "data.credentials.incomplete", language, unread=incomplete, total=len(known)
+        )
+        if not scope_verified:
+            coverage += " " + engine_text("data.credentials.scope_unverified", language)
+    else:
+        coverage = engine_text("data.credentials.complete", language)
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                markers=len(creds.markers),
+                findings=findings,
+                used=len(used),
+                total=len(review.regions),
+            )
+        ),
+        _FactRow(coverage),
+        _FactRow(text("filters")),
+        _FactRow(text("detector")),
+        _FactRow(text("privacy")),
+        _FactRow(text("limits")),
+        _phase7_scope_row(directory, project, language),
+        _FactRow(text("no_findings")),
+    ]
+    if len(used) < len(review.regions):
+        summary.append(
+            _FactRow(text("gap", count=len(review.regions) - len(used), total=len(review.regions)))
+        )
+    if differing := sum(not current.counts.consistent for current in used):
+        summary.append(_FactRow(text("inconsistent", count=differing)))
+    if not rows:
+        summary.append(_FactRow(text("no_rows")))
+    limits, gap_rows = _discovery_gap_rows(
+        [current.counts_coverage for current in review.regions if region in (None, current.region)],
+        language,
+    )
+    summary.extend(limits)
+    return _discovery_summary_tail(
+        item, heading, summary, [*rows, *gap_rows], rows[:2], language, page, project
+    )
 
 
 def _data_store_inventory_pages(
@@ -7606,6 +7877,12 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         For 7.10, start at page 1 for retention, expiry and coverage limits. Filter by
         exact region, resource_type (store type, log_group or backup_plan) and/or
         resources (exact saved identifiers).
+        For 7.12, start at page 1 for Macie state, classification jobs and limits. Filter
+        by exact region, resource_type (session or classification_job) and/or resources
+        (exact job IDs).
+        For 7.13, start at page 1 for credential marker and Macie finding counts and limits.
+        Filter by exact region, resource_type (marker_group, macie_type, macie_severity or
+        macie_bucket) and/or resources (exact source code, finding type, severity or bucket).
         For 7.11, start at page 1. Filter by exact source region, resource_type (type
         code shown in rows), resources (resource ID, name or ARN shown in rows), and/or
         identity (external account ID or named principal).
@@ -7848,6 +8125,78 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                 return _wrapped(source, engine_text("data.retention.withheld", language))
             except (LogbookError, OSError, ValueError, RecursionError):
                 return _wrapped(source, engine_text("data.retention.unavailable", language))
+        if item_id == discovery.DISCOVERY_ITEM:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (
+                        topic,
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                    )
+                ):
+                    return _wrapped(source, engine_text("data.macie.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _discovery_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.macie.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("data.macie.unavailable", language))
+        if item_id == discovery.MISPLACED_ITEM:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (
+                        topic,
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                    )
+                ):
+                    return _wrapped(source, engine_text("data.misplaced.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _misplaced_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.misplaced.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("data.misplaced.unavailable", language))
         if page < 1 and item_id in (REST, TRANSIT) and topic is None:
             return _wrapped(
                 source, engine_text("data.encryption.page_start", audit_language(root / slug))

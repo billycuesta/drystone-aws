@@ -744,3 +744,33 @@ def test_log_retention_raw_layout_keeps_only_closed_paginated_evidence(tmp_path)
             ]
         },
     ]
+
+
+def test_macie_discovery_raw_layout_keeps_only_closed_aggregate_evidence(tmp_path):
+    from tests.collect.aws.test_macie import JOB_ONE, JOB_TWO, LIST, OTHER, REGION, STAT, capture
+
+    session = boto3.Session(aws_access_key_id="stub", aws_secret_access_key="stub")
+    root, _, _ = capture(tmp_path, session, "ok")
+    index = json.loads((root / "raw/index.json").read_text())
+    assert [(row["operation"], row["path"]) for row in index] == [
+        (LIST, f"raw/macie2/{LIST}/{REGION}-0001.json.gz"),
+        (LIST, f"raw/macie2/{LIST}/{REGION}-0002.json.gz"),
+        (STAT, f"raw/macie2/{STAT}/{REGION}-0001.json.gz"),
+        (STAT, f"raw/macie2/{STAT}/{REGION}-0002.json.gz"),
+        (STAT, f"raw/macie2/{STAT}/{REGION}-0003.json.gz"),
+        (LIST, f"raw/macie2/{LIST}/{OTHER}-0001.json.gz"),
+        (STAT, f"raw/macie2/{STAT}/{OTHER}-0001.json.gz"),
+        (STAT, f"raw/macie2/{STAT}/{OTHER}-0002.json.gz"),
+        (STAT, f"raw/macie2/{STAT}/{OTHER}-0003.json.gz"),
+    ]
+    jobs = [json.loads(gzip.decompress((root / row["path"]).read_bytes())) for row in index[:2]]
+    assert [[job["JobId"] for job in rec["response"]["items"]] for rec in jobs] == [
+        [JOB_ONE],
+        [JOB_TWO],
+    ]
+    assert all(
+        set(job) <= {"JobId", "JobStatus", "JobType", "CreatedAt", "LastRunError"}
+        for rec in jobs
+        for job in rec["response"]["items"]
+    )
+    assert all(rec["response_metadata"] == {} and rec["params"] == {} for rec in jobs)

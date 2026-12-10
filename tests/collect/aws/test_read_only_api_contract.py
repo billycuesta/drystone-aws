@@ -754,3 +754,15 @@ def test_log_retention_actions_are_explicitly_pinned():
     assert LogRetentionCollector.produces == {
         "logs/log_group_retention": ("logs:DescribeLogGroups",),
     }
+
+
+READ_ONLY["macie"] = {"list_classification_jobs", "get_finding_statistics"}
+
+
+def test_macie_discovery_actions_are_explicitly_pinned():
+    from drystone.collect.aws import MacieDiscoveryCollector
+
+    assert MacieDiscoveryCollector.produces == {
+        "macie2/classification_jobs": ("macie2:ListClassificationJobs",),
+        "macie2/finding_statistics": ("macie2:GetFindingStatistics",),
+    }

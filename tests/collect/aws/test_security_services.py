@@ -321,6 +321,24 @@ def test_securityhub_invalid_access_requires_explicit_message(code, message, sta
 
 
 @pytest.mark.parametrize(
+    "message",
+    [
+        "Macie is not enabled; request forbidden",
+        "Macie not enabled: unauthorized",
+        "explicit deny in SCP; macie is not enabled",
+        "You are not allowed to call Macie; Macie is not enabled for caller",
+        "Macie is not enabled. Permission to read denied by policy",
+    ],
+)
+def test_macie_denied_with_extra_wording_is_never_not_enabled(message):
+    client_map = clients()
+    client_map["macie2"].responses["get_macie_session"] = failure("AccessDeniedException", message)
+    entry = collect(client_map)["macie2/session"]
+    assert entry.status is CollectionStatus.access_denied
+    assert entry.model_dump()["data"] is None
+
+
+@pytest.mark.parametrize(
     ("message", "status", "data"),
     [
         ("Macie is not enabled for this region", CollectionStatus.collected, {"session": None}),

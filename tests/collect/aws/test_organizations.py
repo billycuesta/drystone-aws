@@ -107,6 +107,7 @@ class TestDefaultRegistry:
             KmsCollector,
             LoadBalancersCollector,
             LogRetentionCollector,
+            MacieDiscoveryCollector,
             ManagedExposureCollector,
             NetworkConnectionsCollector,
             NetworkFirewallCollector,
@@ -187,6 +188,7 @@ class TestDefaultRegistry:
             BucketReplicationCollector,
             AccessPointSharingCollector,
             LogRetentionCollector,
+            MacieDiscoveryCollector,
         ]
         keys = {key for c in default_collectors() for key in c.produces}
         assert keys == {
@@ -320,6 +322,8 @@ class TestDefaultRegistry:
             "s3/bucket_replication",
             "s3/access_point_sharing",
             "logs/log_group_retention",
+            "macie2/classification_jobs",
+            "macie2/finding_statistics",
         }
 
     def test_default_collectors_are_fresh_instances(self):

@@ -191,13 +191,25 @@
       "id": "7.12", "required": false, "title": "Sensitive data discovery",
       "question": "Is a sensitive data discovery service active and what classification jobs exist?",
       "why_it_matters": "Discovery coverage shows where the client has looked for sensitive data.",
-      "background": "Review discovery service status and saved classification jobs. Do not infer the contents of any object."
+      "background": "Use phase_facts for 7.12. Start with page 1: Macie state by region, classification job count, limits and the no-findings statement. Filter by exact region, resource_type (session or classification_job) or job ID. Each row cites saved evidence. Only service status and job metadata are read, never object contents, keys, samples, finding bodies or job names. Automated discovery, delegated administrators and member accounts are not read, so an enabled service with no jobs is not proof that nothing is scanned. Treat missing, failed and legacy evidence as limits. This item proposes no findings.",
+      "evidence": [
+        {"key": "macie2/session", "facts": ["drystone.facts.macie_discovery:macie_discovery"]},
+        {"key": "macie2/classification_jobs"}, {"key": "inventory/regions"}
+      ]
     },
     {
       "id": "7.13", "required": false, "title": "Sensitive data out of place",
       "question": "What discovery counts or credential markers suggest sensitive data in unexpected places?",
       "why_it_matters": "Unexpected locations warrant verification without exposing client data.",
-      "background": "Use discovery counts by type, severity and bucket, plus markers from 7.7. Never show object keys, samples or finding bodies. Declare the limit if the discovery service is inactive."
+      "background": "Use phase_facts for 7.13. Start with page 1: credential marker and Macie finding totals, limits and regions where only the detector applies. Filter by exact region, resource_type (marker_group, macie_type, macie_severity or macie_bucket) or resources. Marker groups come from the 7.7 detector and show only source, kind and count; read 7.7 for locations and decisions. Macie counts are separate aggregates by type, severity and bucket name of unarchived findings; the bucket list may be incomplete. Never show object keys, samples or finding bodies. If Macie is not enabled, unread or invalid in a region, only the detector applies there and the limit is declared. Zero results never establish that data is correctly placed. This item proposes no findings.",
+      "evidence": [
+        {"key": "macie2/finding_statistics", "facts": ["drystone.facts.macie_discovery:macie_discovery"]},
+        {"key": "macie2/session"}, {"key": "lambda/credential_markers"},
+        {"key": "ec2/instance_credential_markers"}, {"key": "ec2/template_credential_markers"},
+        {"key": "ecs/credential_markers"}, {"key": "batch/credential_markers"},
+        {"key": "codebuild/credential_markers"}, {"key": "cloudformation/credential_markers"},
+        {"key": "ssm/credential_markers"}, {"key": "inventory/regions"}
+      ]
     }
   ]
 }

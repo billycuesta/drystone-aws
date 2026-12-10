@@ -1,13 +1,12 @@
 """SecretsManager collector: regional secret inventory, details and policies.
 
-Evidence keys follow ``audit/secretsmanager-catalog.md`` ("Catálogo de
-evidencia"): ``secretsmanager/secrets``, ``secretsmanager/secret_details``
+Evidence keys: ``secretsmanager/secrets``, ``secretsmanager/secret_details``
 and ``secretsmanager/resource_policies``, one entry per key and region.
 ``secretsmanager/secret_versions`` is F3 and intentionally NOT produced;
 ``cloudwatch/alarms`` and ``events/rules`` are not produced here either
 (their check SM-012 is blocked pending product decisions).
 
-Error and privacy rules (catalog, cross-cutting contract):
+Error and privacy rules:
 
 - A ``ListSecrets`` page failure classifies the whole regional entry via the
   framework mapping (partial pages are discarded, never stored as collected);
