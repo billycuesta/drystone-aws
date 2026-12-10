@@ -139,7 +139,10 @@ def test_malformed_or_secret_shaped_arn_stays_detected(text, field):
         ("DB_SECRET_NAME", "prod/db/credentials"),
         ("PAGER_SECRET_NAME", "acme/pager"),
         ("RUNNER_SECRET_ID", "acme/runner"),
-        ("APP_SECRET_ARN", "arn:aws:secretsmanager:us-east-1:111122223333:secret:acme/runner-AbCdEf"),
+        (
+            "APP_SECRET_ARN",
+            "arn:aws:secretsmanager:us-east-1:111122223333:secret:acme/runner-AbCdEf",
+        ),
         ("API_PARAMETER_NAME", "/prod/api/token-name"),
         ("API_PARAM_NAME", "/prod/api/key"),
         ("CONFIG_SSM_PATH", "/acme/prod/config"),
