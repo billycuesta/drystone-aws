@@ -233,6 +233,13 @@ def _entry_line(
                 f"question {entry.client_request_id}; source: {entry.client_answer_source}; "
                 f"answer: {entry.text}"
             )
+            if entry.sensitivity is not None:
+                store = entry.sensitivity.store
+                status = engine_text(f"data.sensitivity.{entry.sensitivity.sensitive}", language)
+                label = engine_text("data.sensitivity.label", language, status=status)
+                details.append(
+                    _HistoryLine(f"{label} | {store.type} | {store.region} | {store.identifier}")
+                )
         case Note():
             basis, text = entry.basis or "-", entry.text
             if entry.basis == "external_reference":

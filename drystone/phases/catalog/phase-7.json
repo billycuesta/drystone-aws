@@ -1,0 +1,203 @@
+{
+  "schema_version": 1,
+  "id": "phase-7",
+  "number": 7,
+  "title": "Data and secrets",
+  "objective": "Locate the account's data stores and review how data and credentials are protected, accessed and recovered.",
+  "milestone": "Inventory the stores and ask the client to confirm sensitivity and application retention. Document protection, access, recovery and visibility limits.",
+  "items": [
+    {
+      "id": "7.1", "required": true, "title": "Data store inventory",
+      "question": "Which data stores appear in the saved inventory, in which regions, and which might hold sensitive data?",
+      "why_it_matters": "The auditor needs to know where data may live before judging its protection, without mistaking missing inventory or a hint for proof.",
+      "background": "Use phase_facts for 7.1. Start with counts, preview and limits on page 1. Filter by exact region, store type code or saved identifier; detail pages cite each row. Bucket locations come only from saved S3 location evidence; otherwise the region is unknown. Classification tags are not collected here. Names are hints, not declarations. Ask the client about sensitivity for the exact store type, identifier and region. Record the client answer with who provided it or the communication it came from, as an auditor declaration in the logbook. For a structured answer, record the exact store identity and whether it is sensitive (yes, no or unresolved). Page 1 counts each status; legacy prose answers do not count. Review keys in 7.3 and secrets and parameters in 7.6. Propose not applicable only for verified account-wide absence of inventoried stores.",
+      "evidence": [
+        {"key": "inventory/regions", "facts": ["drystone.facts.data_store_inventory:data_store_inventory"]},
+        {"key": "inventory/s3_buckets"}, {"key": "s3/bucket_public_access"},
+        {"key": "inventory/rds_instances"}, {"key": "inventory/rds_clusters"},
+        {"key": "inventory/dynamodb_tables"}, {"key": "inventory/sqs_queues"},
+        {"key": "inventory/sns_topics"}, {"key": "inventory/efs_file_systems"},
+        {"key": "inventory/ec2_volumes"}
+      ]
+    },
+    {
+      "id": "7.2", "required": true, "title": "Encryption at rest",
+      "question": "Which stores are encrypted at rest and who manages their keys?",
+      "why_it_matters": "Encryption and control over decryption are separate protections.",
+      "evidence": [
+        {"key": "inventory/regions"}, {"key": "inventory/s3_buckets"}, {"key": "s3/bucket_public_access"},
+        {"key": "inventory/rds_instances"}, {"key": "inventory/rds_clusters"},
+        {"key": "inventory/dynamodb_tables"}, {"key": "inventory/sqs_queues"},
+        {"key": "inventory/sns_topics"}, {"key": "inventory/efs_file_systems"}, {"key": "inventory/ec2_volumes"},
+        {"key": "s3/bucket_settings", "facts": ["drystone.facts.store_encryption:store_encryption"]},
+        {"key": "rds/instance_settings"}, {"key": "rds/cluster_settings"}, {"key": "dynamodb/table_settings"},
+        {"key": "sqs/queue_settings"}, {"key": "sns/topic_settings"}, {"key": "efs/file_system_settings"},
+        {"key": "ec2/volume_settings"}, {"key": "ec2/volume_encryption_defaults"}, {"key": "kms/keys"}
+      ],
+      "background": "Distinguish AWS-managed from customer-managed keys and check regional defaults for new EBS volumes. S3 and DynamoDB encrypt at rest even without an explicit setting. Treat unknown settings as limits. Use phase_facts for 7.2: page 1 shows counts and limits; details cite every store. Filter by exact region, store type or identifier. Only a verified unencrypted store is a finding (provisional high); EBS regional defaults are context. Propose not applicable only for verified account-wide absence."
+    },
+    {
+      "id": "7.3", "required": true, "title": "Key inventory and rotation",
+      "question": "Which keys exist, what are their states and rotation settings, and which stores depend on them?",
+      "why_it_matters": "Disabled keys and keys pending deletion can affect readability and recovery.",
+      "background": "Use phase_facts for 7.3. Start with the page 1 summary and limits. Filter by region, key, alias or dependency type and read the cited rows. Review disabled keys, keys pending deletion, their saved dependencies and regions with only defaults. Show external references without inferring key use or state. Propose only confirmed automatic rotation off for an eligible enabled customer-managed symmetric key, at provisional medium severity.",
+      "evidence": [
+        {"key": "kms/keys", "facts": ["drystone.facts.key_inventory:key_inventory"]},
+        {"key": "kms/aliases"}, {"key": "kms/key_rotation_status"},
+        {"key": "s3/bucket_settings"}, {"key": "dynamodb/table_settings"},
+        {"key": "sqs/queue_settings"}, {"key": "sns/topic_settings"},
+        {"key": "secretsmanager/secrets"}, {"key": "secretsmanager/secret_details"},
+        {"key": "inventory/regions"}, {"key": "inventory/ec2_instances"},
+        {"key": "inventory/ec2_vpcs"}, {"key": "inventory/ec2_subnets"},
+        {"key": "inventory/ec2_security_groups"}, {"key": "inventory/ec2_network_acls"},
+        {"key": "inventory/ec2_route_tables"}, {"key": "inventory/ec2_internet_gateways"},
+        {"key": "inventory/ec2_nat_gateways"}, {"key": "inventory/ec2_volumes"},
+        {"key": "inventory/ec2_addresses"}, {"key": "inventory/elasticloadbalancingv2_load_balancers"},
+        {"key": "inventory/elasticloadbalancing_load_balancers"}, {"key": "inventory/rds_instances"},
+        {"key": "inventory/rds_clusters"}, {"key": "inventory/lambda_functions"},
+        {"key": "inventory/ecs_clusters"}, {"key": "inventory/eks_clusters"},
+        {"key": "inventory/dynamodb_tables"}, {"key": "inventory/sqs_queues"},
+        {"key": "inventory/sns_topics"}, {"key": "inventory/ecr_repositories"},
+        {"key": "inventory/secretsmanager_secrets"}, {"key": "inventory/cloudformation_stacks"},
+        {"key": "inventory/apigateway_rest_apis"}, {"key": "inventory/apigatewayv2_apis"},
+        {"key": "inventory/efs_file_systems"}
+      ]
+    },
+    {
+      "id": "7.4", "required": true, "title": "Key policies and grants",
+      "question": "Who is declared to administer or use each key, and through which policies or grants?",
+      "why_it_matters": "Key administration and decryption rights need not belong to the same principals.",
+      "background": "Use phase_facts for 7.4: start with summary and limits, then filter by region, key, principal or declaration type. Use the cited rows without requesting legacy text. Compare declared administration and use and confirm possibly stale principals. Review sensitive grant operations, destructive permissions, imported material, grant delegation and unrestricted administration as leads, not findings. Declarations do not establish effective access. Propose only a policy open to any principal (provisional critical) or sharing with an external account without a known relationship (provisional medium). Confirm the relationship with the client.",
+      "evidence": [
+        {"key": "kms/key_policies", "facts": ["drystone.facts.key_policies:key_policies"]},
+        {"key": "kms/grants"}, {"key": "kms/keys"}, {"key": "inventory/regions"},
+        {"key": "iam/authorization_details"}, {"key": "organizations/organization"}
+      ]
+    },
+    {
+      "id": "7.5", "required": true, "title": "Who can read or decrypt",
+      "question": "Which identities have declared direct, administrative or indirect routes to read or decrypt data?",
+      "why_it_matters": "Reading a policy in isolation can miss administrative and workload routes.",
+      "background": "Use phase_facts for 7.5. Start with the page 1 summary and evaluator limits. Join 7.1 stores to saved 5.10 and 6.4 evidence and the listed administration declarations. Follow row citations and filter by store, identity or route. Review only stores with affirmative typed sensitivity declarations from 7.1, or all inventoried stores if there are no affirmative declarations. Routes are declared signals, not effective access or findings.",
+      "evidence": [
+        {"key": "inventory/regions", "facts": ["drystone.facts.store_access_routes:store_access_routes"]},
+        {"key": "inventory/s3_buckets"}, {"key": "s3/bucket_public_access"},
+        {"key": "inventory/rds_instances"}, {"key": "inventory/rds_clusters"},
+        {"key": "inventory/dynamodb_tables"}, {"key": "inventory/sqs_queues"},
+        {"key": "inventory/sns_topics"}, {"key": "inventory/efs_file_systems"},
+        {"key": "inventory/ec2_volumes"}, {"key": "s3/bucket_settings"},
+        {"key": "rds/instance_settings"}, {"key": "rds/cluster_settings"},
+        {"key": "dynamodb/table_settings"}, {"key": "sqs/queue_settings"},
+        {"key": "sns/topic_settings"}, {"key": "efs/file_system_settings"},
+        {"key": "ec2/volume_settings"}, {"key": "kms/keys"}, {"key": "kms/aliases"},
+        {"key": "kms/key_policies"}, {"key": "kms/grants"},
+        {"key": "s3/bucket_policies"}, {"key": "dynamodb/resource_policies"},
+        {"key": "iam/authorization_details"}, {"key": "iam/managed_policy_documents"},
+        {"key": "organizations/organization"}, {"key": "organizations/effective_scps"},
+        {"key": "inventory/lambda_functions"}, {"key": "inventory/ec2_instances"},
+        {"key": "ecs/tasks"}, {"key": "ecs/task_definitions"},
+        {"key": "ecr/repositories"}, {"key": "ecr/repository_policies"}
+      ]
+    },
+    {
+      "id": "7.6", "required": true, "title": "Managed secrets and parameters",
+      "question": "How are secrets and parameters stored, rotated and shared?",
+      "why_it_matters": "Long-lived secrets and sensitive parameters stored as text may expose credentials.",
+      "background": "Use phase_facts for 7.6: page 1 shows counts, exact filters and limits. Read cited rows for rotation, function configuration, key reference, last access and policy declarations. Distinguish String and StringList from SecureString. A key from another account is configuration context only. Propose only a policy open to any principal (critical), sharing with an account without a known relationship (medium), or disabled or overdue rotation (medium). Severities are provisional; confirm the relationship with each external account. Do not treat gaps as clean. This item does not show parameter values; secret values are never read. Read the coverage limits for each bracketed source separately from the full capture's region scope.",
+      "evidence": [
+        {"key": "inventory/regions"}, {"key": "secretsmanager/secrets"},
+        {"key": "secretsmanager/secret_details"}, {"key": "secretsmanager/resource_policies"},
+        {"key": "ssm/parameters"}, {"key": "organizations/organization"}
+      ]
+    },
+    {
+      "id": "7.7", "required": true, "title": "Plaintext credentials in configuration",
+      "question": "Where do saved credential markers suggest plaintext credentials in configuration?",
+      "why_it_matters": "Configuration readers may see credentials that should be in a managed secret store.",
+      "background": "Use phase_facts for 7.7. Start with counts, coverage by source and its limits. Filter by exact region or source code and read the cited detail. Review only marker kind, source, length and validated resource, field and structural path, never values. Simple shell references, including in boot-script HTTP headers, do not count as markers on their own. An identifier-shaped value in an identifier-named field does not count on its own either; known credential shapes are still detected. Only narrowly recognized fetch substitutions count as references. Mixed-case dollar-prefixed values in environment variables and text parameters remain credential candidates. Webhook and bot tokens in URL paths, credential-like ARN tails, and URLs in secret-named fields can still produce markers. Treat markers as provisional high findings and confirm them with the client. Record false positives as finding decisions. Check saved AWS Secrets Manager inventory and confirm which manager is approved. The audit reads plain-text parameter values in memory and saves none. Declare unreadable and out-of-scope sources; do not search code, static files or image layers. Mark coverage partial for values above 16,384 characters and for skipped SSM parameter names beginning with aws or ssm after the leading slash. Unsupported binary boot data and masked CloudFormation parameters are unreadable. Never follow references to managed secret values. Application platforms, API stages, orchestration, Glue arguments, tags and descriptions are not scanned. Review at most 500 markers per source and region; omissions make coverage partial. Withhold token-like names and names outside the conservative format. Keep the local key with the project; if it is lost or unusable, restore the original to preserve decisions on existing proposals.",
+      "evidence": [
+        {"key": "lambda/credential_markers", "facts": ["drystone.facts.plaintext_credentials:plaintext_credentials"]},
+        {"key": "ec2/instance_credential_markers"}, {"key": "ec2/template_credential_markers"},
+        {"key": "ecs/credential_markers"}, {"key": "batch/credential_markers"},
+        {"key": "codebuild/credential_markers"}, {"key": "cloudformation/credential_markers"},
+        {"key": "ssm/credential_markers"}, {"key": "inventory/regions"}, {"key": "secretsmanager/secrets"}
+      ]
+    },
+    {
+      "id": "7.8", "required": true, "title": "Encryption in transit",
+      "question": "Which stores require encrypted connections?",
+      "why_it_matters": "A client can send plaintext if encryption is supported but not enforced.",
+      "evidence": [
+        {"key": "inventory/regions"}, {"key": "inventory/s3_buckets"}, {"key": "s3/bucket_public_access"},
+        {"key": "inventory/rds_instances"}, {"key": "inventory/rds_clusters"},
+        {"key": "s3/bucket_policies", "facts": ["drystone.facts.store_encryption:store_encryption"]},
+        {"key": "rds/instance_settings"}, {"key": "rds/cluster_settings"}, {"key": "rds/transit_parameters"}
+      ],
+      "background": "Review database parameter groups, certificate settings and bucket policy conditions that deny insecure transport. Declare anything the evidence cannot establish. Use phase_facts for 7.8: page 1 shows counts and limits and details cite every row. Filter by exact region, store type or identifier. Certificates alone do not prove enforcement, and partial denials and unapplied parameters are inconclusive. A verified setting that does not require encrypted connections is a provisional medium finding, not proof of effective access. Propose not applicable only for verified account-wide absence of reviewed stores."
+    },
+    {
+      "id": "7.9", "required": true, "title": "Backups and recovery",
+      "question": "Can data be recovered after accidental or malicious deletion?",
+      "why_it_matters": "Backups, point-in-time recovery, deletion protection and versioning address different risks.",
+      "background": "Use phase_facts for 7.9. Start with the page 1 summary and limits. Read the cited versioning, deletion protection, backup, point-in-time recovery and AWS Backup rows; filter by exact region, identifier or store type. Record a typed sensitivity answer in 7.1. Only a yes permits a provisional medium finding for a demonstrated configuration gap. Do not test restoration here.",
+      "evidence": [
+        {"key": "s3/bucket_settings", "facts": ["drystone.facts.backups_recovery:backups_recovery"]},
+        {"key": "rds/instance_settings"}, {"key": "rds/cluster_settings"},
+        {"key": "dynamodb/table_settings"}, {"key": "sqs/queue_settings"},
+        {"key": "sns/topic_settings"}, {"key": "efs/file_system_settings"},
+        {"key": "ec2/volume_settings"},
+        {"key": "backup/protected_resources"},
+        {"key": "inventory/regions"}, {"key": "inventory/s3_buckets"},
+        {"key": "s3/bucket_public_access"},
+        {"key": "inventory/rds_instances"}, {"key": "inventory/rds_clusters"},
+        {"key": "inventory/dynamodb_tables"}, {"key": "inventory/sqs_queues"},
+        {"key": "inventory/sns_topics"}, {"key": "inventory/efs_file_systems"},
+        {"key": "inventory/ec2_volumes"}
+      ]
+    },
+    {
+      "id": "7.10", "required": true, "title": "Retention and expiry",
+      "question": "What defines how long data is kept or when it expires?",
+      "why_it_matters": "Without a retention decision, sensitive data may be kept longer than necessary.",
+      "background": "Use phase_facts for 7.10. Start with page 1 counts and limits. Filter by exact region, type or identifier. Read cited S3 lifecycle, DynamoDB TTL, queue retention, topic archive and CloudWatch Logs rows. A verified empty listing does not require per-resource calls. RDS backup retention and AWS Backup rule and copy retention are separate from primary data expiry. Ask the client about retention that depends on the application. Propose a provisional low finding only for a demonstrated expiry gap with a typed yes from 7.1. Treat missing, failed and legacy evidence as limits.",
+      "evidence": [
+        {"key": "s3/bucket_settings", "facts": ["drystone.facts.retention_expiry:retention_expiry"]},
+        {"key": "dynamodb/table_settings"}, {"key": "sqs/queue_settings"},
+        {"key": "sns/topic_settings"}, {"key": "logs/log_group_retention"},
+        {"key": "rds/instance_settings"}, {"key": "rds/cluster_settings"}, {"key": "backup/plans"},
+        {"key": "inventory/regions"}, {"key": "inventory/s3_buckets"},
+        {"key": "s3/bucket_public_access"}, {"key": "inventory/dynamodb_tables"},
+        {"key": "inventory/sqs_queues"}, {"key": "inventory/sns_topics"},
+        {"key": "inventory/rds_instances"}, {"key": "inventory/rds_clusters"},
+        {"key": "inventory/efs_file_systems"}, {"key": "inventory/ec2_volumes"}
+      ]
+    },
+    {
+      "id": "7.11", "required": true, "title": "Data shared with other accounts",
+      "question": "Which stores, backups, snapshots or keys are shared with other accounts, and how?",
+      "why_it_matters": "External accounts may have a route that depends on no identity in this account.",
+      "background": "Use phase_facts for 7.11: start with the summary, exact filters and limits on page 1. Each route cites saved evidence and names the external account. Compare snapshot and image permissions, bucket, table, secret, key and access point policies, Access Analyzer signals, and bucket replication. Do not request legacy policy documents. Confirm the relationship with the client; only keys or secrets with no known relationship are provisional medium findings. Refer to 2.6 and 2.9 for public exposure.",
+      "evidence": [
+        {"key": "s3/bucket_replication", "facts": ["drystone.facts.shared_accounts:shared_accounts"]},
+        {"key": "inventory/regions"}, {"key": "ec2/snapshot_sharing"}, {"key": "ec2/image_sharing"},
+        {"key": "rds/snapshot_sharing"}, {"key": "rds/cluster_snapshot_sharing"},
+        {"key": "s3/bucket_policies"}, {"key": "s3/access_points"}, {"key": "s3/access_point_sharing"},
+        {"key": "secretsmanager/resource_policies"}, {"key": "dynamodb/resource_policies"},
+        {"key": "accessanalyzer/findings"}, {"key": "kms/key_policies"}, {"key": "kms/keys"},
+        {"key": "organizations/organization"}
+      ]
+    },
+    {
+      "id": "7.12", "required": false, "title": "Sensitive data discovery",
+      "question": "Is a sensitive data discovery service active and what classification jobs exist?",
+      "why_it_matters": "Discovery coverage shows where the client has looked for sensitive data.",
+      "background": "Review discovery service status and saved classification jobs. Do not infer the contents of any object."
+    },
+    {
+      "id": "7.13", "required": false, "title": "Sensitive data out of place",
+      "question": "What discovery counts or credential markers suggest sensitive data in unexpected places?",
+      "why_it_matters": "Unexpected locations warrant verification without exposing client data.",
+      "background": "Use discovery counts by type, severity and bucket, plus markers from 7.7. Never show object keys, samples or finding bodies. Declare the limit if the discovery service is inactive."
+    }
+  ]
+}

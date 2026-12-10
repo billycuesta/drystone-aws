@@ -154,6 +154,7 @@ READ_ONLY = {
         "get_key_policy",
         "list_grants",
     },
+    "kms_aliases": {"list_aliases"},
     "organizations": {
         "describe_organization",
         "list_parents",
@@ -310,11 +311,36 @@ def source_violations(source_text, service):
             return method
         return node.value
 
+    def permitted_plaintext_read(node):
+        call = parents.get(node)
+        return (
+            service == "ssm_credential_markers"
+            and isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "client"
+            and node.attr == "get_parameters"
+            and isinstance(call, ast.Call)
+            and call.func is node
+            and not call.args
+            and len(call.keywords) == 2
+            and {kw.arg for kw in call.keywords} == {"Names", "WithDecryption"}
+            and any(
+                kw.arg == "WithDecryption"
+                and isinstance(kw.value, ast.Constant)
+                and kw.value.value is False
+                for kw in call.keywords
+            )
+        )
+
     violations = []
     for node in ast.walk(tree):
         # Independent of the allowlist and receiver name.
         operation = operation_name(node)
-        if operation is not None and _forbidden_operation(operation):
+        if (
+            operation is not None
+            and _forbidden_operation(operation)
+            and not permitted_plaintext_read(node)
+        ):
             violations.append(f"line {node.lineno}: forbidden operation {operation}")
         if not isinstance(node, ast.Call):
             continue
@@ -487,4 +513,244 @@ def test_deployment_chain_actions_are_explicitly_pinned():
     assert DeploymentChainCollector.produces == {
         "codepipeline/pipelines": ("codepipeline:ListPipelines", "codepipeline:GetPipeline"),
         "codebuild/projects": ("codebuild:ListProjects", "codebuild:BatchGetProjects"),
+    }
+
+
+READ_ONLY["store_settings"] = {
+    "list_buckets",
+    "get_bucket_location",
+    "get_bucket_encryption",
+    "get_bucket_versioning",
+    "get_object_lock_configuration",
+    "get_bucket_lifecycle_configuration",
+    "get_bucket_tagging",
+    "list_tables",
+    "describe_table",
+    "describe_continuous_backups",
+    "describe_time_to_live",
+    "list_tags_of_resource",
+    "list_queues",
+    "get_queue_attributes",
+    "list_queue_tags",
+    "list_topics",
+    "get_topic_attributes",
+    "list_tags_for_resource",
+}
+
+
+def test_store_settings_actions_are_explicitly_pinned():
+    from drystone.collect.aws import (
+        BucketSettingsCollector,
+        QueueSettingsCollector,
+        TableSettingsCollector,
+        TopicSettingsCollector,
+    )
+
+    assert BucketSettingsCollector.produces == {
+        "s3/bucket_settings": (
+            "s3:ListAllMyBuckets",
+            "s3:GetBucketLocation",
+            "s3:GetEncryptionConfiguration",
+            "s3:GetBucketVersioning",
+            "s3:GetBucketObjectLockConfiguration",
+            "s3:GetLifecycleConfiguration",
+            "s3:GetBucketTagging",
+        ),
+    }
+    assert TableSettingsCollector.produces == {
+        "dynamodb/table_settings": (
+            "dynamodb:ListTables",
+            "dynamodb:DescribeTable",
+            "dynamodb:DescribeContinuousBackups",
+            "dynamodb:DescribeTimeToLive",
+            "dynamodb:ListTagsOfResource",
+        ),
+    }
+    assert QueueSettingsCollector.produces == {
+        "sqs/queue_settings": (
+            "sqs:ListQueues",
+            "sqs:GetQueueAttributes",
+            "sqs:ListQueueTags",
+        ),
+    }
+    assert TopicSettingsCollector.produces == {
+        "sns/topic_settings": (
+            "sns:ListTopics",
+            "sns:GetTopicAttributes",
+            "sns:ListTagsForResource",
+        ),
+    }
+
+
+READ_ONLY["rds_store_settings"] = {
+    "describe_db_instances",
+    "describe_db_clusters",
+    "describe_db_parameters",
+    "describe_db_cluster_parameters",
+}
+READ_ONLY["ebs_store_settings"] = {
+    "describe_volumes",
+    "get_ebs_encryption_by_default",
+    "get_ebs_default_kms_key_id",
+}
+READ_ONLY["efs_store_settings"] = {"describe_file_systems", "describe_backup_policy"}
+READ_ONLY["backup_store_settings"] = {
+    "list_backup_plans",
+    "get_backup_plan",
+    "list_backup_vaults",
+    "list_protected_resources",
+}
+
+
+def test_store_settings_part_2_actions_are_explicitly_pinned():
+    from drystone.collect.aws import default_collectors
+
+    assert {
+        c.service: c.produces
+        for c in default_collectors()
+        if c.service
+        in {
+            "rds_store_settings",
+            "ebs_store_settings",
+            "efs_store_settings",
+            "backup_store_settings",
+        }
+    } == {
+        "rds_store_settings": {
+            "rds/instance_settings": ("rds:DescribeDBInstances",),
+            "rds/cluster_settings": ("rds:DescribeDBClusters",),
+            "rds/transit_parameters": (
+                "rds:DescribeDBInstances",
+                "rds:DescribeDBClusters",
+                "rds:DescribeDBParameters",
+                "rds:DescribeDBClusterParameters",
+            ),
+        },
+        "ebs_store_settings": {
+            "ec2/volume_settings": ("ec2:DescribeVolumes",),
+            "ec2/volume_encryption_defaults": (
+                "ec2:GetEbsEncryptionByDefault",
+                "ec2:GetEbsDefaultKmsKeyId",
+            ),
+        },
+        "efs_store_settings": {
+            "efs/file_system_settings": (
+                "elasticfilesystem:DescribeFileSystems",
+                "elasticfilesystem:DescribeBackupPolicy",
+            ),
+        },
+        "backup_store_settings": {
+            "backup/plans": ("backup:ListBackupPlans", "backup:GetBackupPlan"),
+            "backup/vaults": ("backup:ListBackupVaults",),
+            "backup/protected_resources": ("backup:ListProtectedResources",),
+        },
+    }
+
+
+READ_ONLY["credential_markers"] = {
+    "list_functions",
+    "get_function_configuration",
+    "describe_instances",
+    "describe_instance_attribute",
+    "describe_launch_templates",
+    "describe_launch_template_versions",
+    "list_task_definitions",
+    "describe_task_definition",
+    "describe_job_definitions",
+    "list_projects",
+    "batch_get_projects",
+    "describe_stacks",
+}
+READ_ONLY["ssm_credential_markers"] = {"describe_parameters", "get_parameters"}
+
+
+def test_credential_actions_are_explicitly_pinned():
+    from drystone.collect.aws import default_collectors
+
+    assert {
+        key: actions
+        for collector in default_collectors()
+        for key, actions in collector.produces.items()
+        if key.endswith("credential_markers")
+    } == {
+        "lambda/credential_markers": ("lambda:ListFunctions", "lambda:GetFunctionConfiguration"),
+        "ec2/instance_credential_markers": (
+            "ec2:DescribeInstances",
+            "ec2:DescribeInstanceAttribute",
+        ),
+        "ec2/template_credential_markers": (
+            "ec2:DescribeLaunchTemplates",
+            "ec2:DescribeLaunchTemplateVersions",
+        ),
+        "ecs/credential_markers": ("ecs:ListTaskDefinitions", "ecs:DescribeTaskDefinition"),
+        "batch/credential_markers": ("batch:DescribeJobDefinitions",),
+        "codebuild/credential_markers": ("codebuild:ListProjects", "codebuild:BatchGetProjects"),
+        "cloudformation/credential_markers": ("cloudformation:DescribeStacks",),
+        "ssm/credential_markers": ("ssm:DescribeParameters", "ssm:GetParameters"),
+    }
+
+
+def test_get_parameters_exception_is_limited_to_dedicated_non_decrypting_direct_read(monkeypatch):
+    module = "ssm_credential_markers"
+    allowed = "client.get_parameters(Names=batch, WithDecryption=False)"
+    assert source_violations(allowed, module) == []
+    for service in (set(READ_ONLY) | {"unregistered"}) - {module}:
+        monkeypatch.setitem(READ_ONLY, service, READ_ONLY.get(service, set()) | {"get_parameters"})
+        assert source_violations(allowed, service)
+    for snippet in (
+        "client.get_parameters(Names=batch)",
+        "client.get_parameters(Names=batch, WithDecryption=True)",
+        "client.get_parameters(Names=batch, WithDecryption=decrypt)",
+        "client.get_parameters(Names=batch, WithDecryption=0)",
+        "client.get_parameters(Names=batch, **options)",
+        "client.get_paginator('get_parameters')",
+        "client._make_api_call('GetParameters', options)",
+        "getattr(client, 'get_parameters')(Names=batch, WithDecryption=False)",
+    ):
+        assert source_violations(snippet, module), snippet
+    for operation in (
+        "get_parameter",
+        "get_parameters_by_path",
+        "get_parameter_history",
+        "get_secret_value",
+        "batch_get_secret_value",
+    ):
+        monkeypatch.setitem(READ_ONLY, module, READ_ONLY[module] | {operation})
+        assert source_violations(f"client.{operation}(WithDecryption=False)", module)
+
+
+READ_ONLY["bucket_replication"] = {"list_buckets", "get_bucket_location", "get_bucket_replication"}
+
+
+def test_bucket_replication_actions_are_explicitly_pinned():
+    from drystone.collect.aws import BucketReplicationCollector
+
+    assert BucketReplicationCollector.produces == {
+        "s3/bucket_replication": (
+            "s3:ListAllMyBuckets",
+            "s3:GetBucketLocation",
+            "s3:GetReplicationConfiguration",
+        ),
+    }
+
+
+READ_ONLY["access_point_sharing"] = {"list_access_points", "get_access_point_policy"}
+
+
+def test_access_point_sharing_actions_are_explicitly_pinned():
+    from drystone.collect.aws import AccessPointSharingCollector
+
+    assert AccessPointSharingCollector.produces == {
+        "s3/access_point_sharing": ("s3:ListAccessPoints", "s3:GetAccessPointPolicy"),
+    }
+
+
+READ_ONLY["log_retention"] = {"describe_log_groups"}
+
+
+def test_log_retention_actions_are_explicitly_pinned():
+    from drystone.collect.aws import LogRetentionCollector
+
+    assert LogRetentionCollector.produces == {
+        "logs/log_group_retention": ("logs:DescribeLogGroups",),
     }

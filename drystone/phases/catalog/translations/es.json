@@ -94,5 +94,23 @@
       "6.10": "Cadena de despliegue",
       "6.11": "Acceso administrativo a instancias"
     }
+  },
+  "phase-7": {
+    "title": "Datos y secretos",
+    "items": {
+      "7.1": "Inventario de almacenes de datos",
+      "7.2": "Cifrado en reposo",
+      "7.3": "Inventario y rotación de claves",
+      "7.4": "Políticas de claves y concesiones",
+      "7.5": "Quién puede leer o descifrar",
+      "7.6": "Secretos y parámetros administrados",
+      "7.7": "Credenciales en texto claro en la configuración",
+      "7.8": "Cifrado en tránsito",
+      "7.9": "Copias de seguridad y recuperación",
+      "7.10": "Retención y caducidad",
+      "7.11": "Datos compartidos con otras cuentas",
+      "7.12": "Descubrimiento de datos sensibles",
+      "7.13": "Datos sensibles en ubicaciones inesperadas"
+    }
   }
 }

@@ -101,8 +101,8 @@ def _redact_unquoted_secret_kv(match: re.Match[str]) -> str:
     return f"{field}{separator}{_REDACTED}"
 
 
-#: ``scheme://user:password@host``: the userinfo is a credential, whatever it looks like.
-_URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/@]+:[^\s/@]+@")
+#: ``scheme://user:password@host``: bound scheme probing and split at the first colon.
+_URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]{0,63}://)[^\s/:@]+:[^\s/@]+@")
 
 
 def _redact_secretish_kv(match: re.Match[str]) -> str:

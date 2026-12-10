@@ -12,15 +12,19 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from drystone.audit import access_point_sharing_archive as access_point_sharing
 from drystone.audit import accessanalyzer_findings_archive as analyzer_findings
 from drystone.audit import api_exposure_archive as apis
+from drystone.audit import bucket_replication_archive as replication
 from drystone.audit import certificate_archive as certificates
 from drystone.audit import data_access_archive as data_access
 from drystone.audit import deployment_chain_archive as deployment
 from drystone.audit import edge_archive as edge
 from drystone.audit import eks_clusters_archive as eks_clusters
 from drystone.audit import instance_access_archive as instance_access
+from drystone.audit import kms_aliases_archive as aliases
 from drystone.audit import load_balancer_archive as balancers
+from drystone.audit import log_retention_archive as log_retention
 from drystone.audit import managed_exposure_archive as managed
 from drystone.audit import network_connections_archive as connections
 from drystone.audit import network_inspection_archive as inspection
@@ -28,6 +32,7 @@ from drystone.audit import network_path_archive as network_path
 from drystone.audit import public_storage_archive as storage
 from drystone.audit import route53_archive as dns
 from drystone.audit import s3_destination_archive as s3_destination
+from drystone.audit import store_settings_archive as store_settings
 from drystone.audit.ecs_archive import (
     DESCRIBE_DEFINITION,
     archive_metadata,
@@ -135,7 +140,7 @@ class RawApiRecorder:
         attempts: int | None = None,
     ) -> None:
         status = "error" if error else "success"
-        if service == "ecs":
+        if service == "ecs" and self.collector != "ecs_credential_markers":
             # Apply the ECS allowlist before serializing or indexing anything.
             params = archive_params(operation, params)
             response_metadata = archive_metadata(response_metadata)
@@ -245,7 +250,10 @@ class RawApiRecorder:
                 operation, response=response, error=error, http_status=http_status
             )
             response_metadata = {}
-        elif (service, operation) in network_path.OPERATIONS:
+        elif (
+            self.collector != "lambda_credential_markers"
+            and (service, operation) in network_path.OPERATIONS
+        ):
             params, response, error, status = network_path.project_archive(
                 service,
                 operation,
@@ -334,6 +342,46 @@ class RawApiRecorder:
         if self.collector == deployment.COLLECTOR and (service, operation) in deployment.OPERATIONS:
             params, response, error, status = deployment.project_archive(
                 operation, params=params, response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if (self.collector, service, operation) in store_settings.OPERATIONS:
+            params, response, error, status = store_settings.project_archive(
+                operation, params=params, response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if (self.collector, service, operation) in store_settings.REGIONAL_OPERATIONS:
+            params, response, error, status = store_settings.project_regional_archive(
+                operation, params=params, response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if self.collector == aliases.COLLECTOR and (service, operation) == (
+            "kms",
+            aliases.OPERATION,
+        ):
+            params, response, error, status = aliases.project_archive(
+                response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if (
+            self.collector == replication.COLLECTOR
+            and service == "s3"
+            and operation in replication.OPERATIONS
+        ):
+            params, response, error, status = replication.project_archive(
+                operation, params=params, response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if self.collector == access_point_sharing.COLLECTOR and service == "s3control":
+            params, response, error, status = access_point_sharing.project_archive(
+                operation, params=params, response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if self.collector == log_retention.COLLECTOR and (service, operation) == (
+            "logs",
+            log_retention.OPERATION,
+        ):
+            params, response, error, status = log_retention.project_archive(
+                response=response, error=error, http_status=http_status
             )
             response_metadata = {}
         key = (service, operation, region)

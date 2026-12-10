@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 
 from pydantic import (
     BaseModel,
@@ -17,6 +17,8 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+from drystone.audit.s3_destination_archive import bucket_name, bucket_region
 
 from .citations import Citation
 
@@ -436,6 +438,62 @@ class ExecutiveSummary(Judgement):
 NoteBasis = Literal[
     "verified", "inferred", "auditor_declaration", "pending_verification", "external_reference"
 ]
+StoreType = Literal[
+    "s3_bucket",
+    "rds_instance",
+    "rds_cluster",
+    "dynamodb_table",
+    "sqs_queue",
+    "sns_topic",
+    "efs_file_system",
+    "ebs_volume",
+]
+SensitivityValue = Literal["yes", "no", "unresolved"]
+
+
+class StoreKey(NamedTuple):
+    """The exact (type, region, identifier) triple used to join inventory rows."""
+
+    type: StoreType
+    region: str
+    identifier: str
+
+
+class StoreIdentity(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    type: StoreType
+    region: str
+    identifier: str = Field(min_length=1, max_length=1024)
+
+    @model_validator(mode="after")
+    def validate_inventory_identity(self) -> StoreIdentity:
+        if not bucket_region(self.region) and not (
+            self.type == "s3_bucket" and self.region == "unknown"
+        ):
+            raise ValueError("invalid store region")
+        if (
+            not self.identifier.isprintable()
+            or any(char.isspace() or char == "|" for char in self.identifier)
+            or (self.type == "s3_bucket" and not bucket_name(self.identifier))
+        ):
+            raise ValueError("invalid store identifier")
+        return self
+
+    @property
+    def key(self) -> StoreKey:
+        return StoreKey(self.type, self.region, self.identifier)
+
+
+class SensitivityAnswer(BaseModel):
+    """Typed assertion on a sourced, linked client answer; not snapshot evidence."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+    store: StoreIdentity
+    sensitive: SensitivityValue
+
+
 _HTTP_URL = TypeAdapter(HttpUrl)
 
 
@@ -459,6 +517,7 @@ class Note(Judgement):
     turn_id: str | None = None
     client_request_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     client_answer_source: str | None = None
+    sensitivity: SensitivityAnswer | None = None
 
     @model_validator(mode="after")
     def validate_basis_source(self) -> Note:
@@ -469,6 +528,8 @@ class Note(Judgement):
                 raise ValueError("client answer must be an auditor declaration without citations")
         elif self.client_answer_source is not None:
             raise ValueError("client answer source requires a linked question")
+        if self.sensitivity is not None and self.client_request_id is None:
+            raise ValueError("typed sensitivity requires a sourced client answer")
         if self.basis == "verified" and not self.citations:
             raise ValueError("verified notes require citations")
         if self.basis == "external_reference":

@@ -32,6 +32,7 @@ def test_registry_lists_nine_phases_with_one_through_six_available():
         "phase-4",
         "phase-5",
         "phase-6",
+        "phase-7",
     ]
 
 
@@ -144,7 +145,7 @@ def test_unknown_phase_raises_typed_error():
 
 def test_unavailable_phase_raises_typed_error():
     with pytest.raises(CatalogError):
-        get_phase("phase-7")
+        get_phase("phase-8")
 
 
 def test_get_item_returns_item():
@@ -462,7 +463,7 @@ def test_phase_six_loads_without_replacing_earlier_phases():
         "ec2/launch_templates",
     }
     assert [info.id for info in list_phases() if info.available] == [
-        f"phase-{n}" for n in range(1, 7)
+        f"phase-{n}" for n in range(1, 8)
     ]
 
 

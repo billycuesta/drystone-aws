@@ -515,6 +515,106 @@ class RegionalCaptureEvidence:
     snapshot: str | None = None
 
 
+def current_account_inventory_sources(
+    directory: Path,
+    *,
+    account_id: str,
+    partition: str,
+    global_keys: Iterable[str],
+    regional_keys: Iterable[str],
+) -> tuple[tuple[str, ...], dict[tuple[str, str], RegionalCaptureEvidence]]:
+    """Use the exact linked inventory, including enabled regions outside the full scope.
+
+    Before a full capture, read the latest inventory. Older full captures may
+    instead embed their inventory. Do not overlay captures or hide good entries
+    when an unrelated entry is unreadable.
+    """
+    view = read_logbook(directory)
+    full = _current_full_entry(view)
+    event = full or next(
+        (
+            event
+            for event in reversed(view.entries)
+            if isinstance(event, SnapshotCollected) and event.kind == "inventory"
+        ),
+        None,
+    )
+    if event is None:
+        return (), {}
+
+    def manifest(name):
+        return _scoped_manifest(
+            directory,
+            SnapshotCitation(snapshot=name, key="inventory/regions", region="global"),
+            account_id=account_id,
+            partition=partition,
+        )
+
+    try:
+        name = event.snapshot
+        capture = manifest(name)
+        if capture.parameters.get("kind", "full") != event.kind:
+            raise ValueError("snapshot kind does not match the logbook")
+        if capture.parameters.get("inventory_snapshot") != event.inventory_snapshot:
+            raise ValueError("inventory link does not match the logbook")
+        if full and full.inventory_snapshot is not None:
+            name = full.inventory_snapshot
+            capture = manifest(name)
+            if capture.parameters.get("kind") != "inventory":
+                raise ValueError("linked snapshot is not an inventory")
+    except (OSError, ValueError, RecursionError):
+        return (), {}
+
+    def read(key, region):
+        try:
+            entry = _capture_entry(
+                directory, SnapshotCitation(snapshot=name, key=key, region=region)
+            )
+            _verify_capture_time(entry, capture)
+        except FileNotFoundError:
+            return RegionalCaptureEvidence(region, "not_collected")
+        except (OSError, ValueError, RecursionError):
+            return RegionalCaptureEvidence(region, "unverified_source")
+        return RegionalCaptureEvidence(region, entry.status.value, entry, name)
+
+    regions = tuple(sorted(set(capture.regions) - {"global"}))
+    sources = {(key, "global"): read(key, "global") for key in global_keys}
+    sources.update(
+        {(key, region): read(key, region) for key in regional_keys for region in regions}
+    )
+    return regions, sources
+
+
+def _full_manifest(
+    directory: Path, event: SnapshotCollected, *, account_id: str, partition: str
+) -> SnapshotManifest:
+    source = SnapshotCitation(snapshot=event.snapshot, key="inventory/regions", region="global")
+    saved = _scoped_manifest(directory, source, account_id=account_id, partition=partition)
+    params = saved.parameters
+    if (
+        params.get("kind", "full") != event.kind
+        or params.get("parent") != event.parent
+        or params.get("output", event.snapshot) != event.snapshot
+    ):
+        raise ValueError("snapshot identity or ancestry does not match the logbook")
+    return saved
+
+
+def current_full_capture_regions(
+    directory: Path, *, account_id: str, partition: str
+) -> tuple[str, ...]:
+    """Return the verified full capture scope, without reading any evidence entries."""
+    full = _current_full_entry(read_logbook(directory))
+    if full is not None:
+        try:
+            return _full_manifest(
+                directory, full, account_id=account_id, partition=partition
+            ).regions
+        except (OSError, ValueError, RecursionError):
+            pass
+    return ()
+
+
 def current_full_regional_sources(
     directory: Path, key: str, *, account_id: str, partition: str, global_key: bool = False
 ) -> tuple[tuple[RegionalCaptureEvidence, ...], str | None]:
@@ -525,16 +625,7 @@ def current_full_regional_sources(
         return (), "No current full snapshot."
 
     def manifest(event: SnapshotCollected) -> SnapshotManifest:
-        source = SnapshotCitation(snapshot=event.snapshot, key=key, region="global")
-        saved = _scoped_manifest(directory, source, account_id=account_id, partition=partition)
-        params = saved.parameters
-        if (
-            params.get("kind", "full") != event.kind
-            or params.get("parent") != event.parent
-            or params.get("output", event.snapshot) != event.snapshot
-        ):
-            raise ValueError("snapshot identity or ancestry does not match the logbook")
-        return saved
+        return _full_manifest(directory, event, account_id=account_id, partition=partition)
 
     try:
         confirmed = manifest(full)

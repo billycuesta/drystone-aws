@@ -3,6 +3,875 @@
 from drystone.facts.labels import INVENTORY_LABELS
 
 _EN = {
+    "data.credentials.summary": "Summary: {count} markers match the filters.",
+    "data.credentials.summary_one": "Summary: 1 marker matches the filters.",
+    "data.credentials.complete": "Coverage complete.",
+    "data.credentials.incomplete": (
+        "Coverage incomplete: {unread} of {total} source-regions not fully read."
+    ),
+    "data.credentials.scope_unverified": "Enabled regions unverified; counts show known scope.",
+    "data.credentials.ordinals": "Equal saved markers are counted separately by ordinal.",
+    "data.credentials.filters": (
+        "Filters: exact region and/or resource_type (source code below). Filters affect markers "
+        "only; coverage always describes the account."
+    ),
+    "data.credentials.privacy": (
+        "The audit reads plain-text parameter values (String and StringList) in memory and "
+        "saves none. It never follows references to managed secret values or reads those values. "
+        "This item shows only source, kind, length, and validated resource, field and path."
+    ),
+    "data.credentials.outside": (
+        "Sources out of scope: application platforms, API stages, orchestration definitions, "
+        "Glue arguments, tags and descriptions."
+    ),
+    "data.credentials.never": "Never searched: code, static files and image layers.",
+    "data.credentials.read_limits": (
+        "Limits: values over 16,384 characters, oversized boot payloads and reserved SSM names "
+        "starting with aws or ssm after the leading slash are skipped (partial). Unsupported "
+        "boot data and masked CloudFormation NoEcho parameters are unreadable. Embedded encodings "
+        "such as base64 file contents in cloud-init are not searched."
+    ),
+    "data.credentials.signals": (
+        "Markers suggest, but do not prove, exposed credentials (provisional high). Zero markers "
+        "does not establish that configuration is clean or that the item is not applicable. "
+        "Record false positives by discarding the finding with a reason, without quoting a value."
+    ),
+    "data.credentials.scope": "Enabled-region evidence: {status}.",
+    "data.credentials.manager.present": (
+        "AWS Secrets Manager is in use in the saved inventory. Confirm it is approved for the "
+        "workload and use managed references instead of plaintext."
+    ),
+    "data.credentials.manager.empty": (
+        "AWS Secrets Manager: no managed secrets were listed. Ask which manager is approved; "
+        "saved evidence does not establish whether another manager is in use."
+    ),
+    "data.credentials.manager.unknown": (
+        "AWS Secrets Manager usage could not be determined. Ask which manager is approved; "
+        "do not infer absence from incomplete evidence."
+    ),
+    "data.credentials.manager_gaps": "AWS Secrets Manager inventory limits: {counts}.",
+    "data.credentials.coverage_summary": (
+        "Saved coverage by source (region counts): Read / Partial / Not read. Not collected "
+        "includes legacy snapshots without marker evidence."
+    ),
+    "data.credentials.by_source": (
+        "{code}: {read} / {partial} / {unread}; markers matched: {matched}"
+    ),
+    "data.credentials.gaps": "Coverage limits by source and region (totals): {counts}.",
+    "data.credentials.partial": (
+        "Skipped: {oversized_values} oversized values or payloads; "
+        "{reserved_parameter_names} reserved names."
+    ),
+    "data.credentials.review_limits": (
+        "Review limit: {cap} saved markers per source and region. Only conservative names "
+        "are shown (fields up to 64 characters, SSM paths up to 255); "
+        "token-like names are withheld."
+    ),
+    "data.credentials.markers_omitted": (
+        "{count} markers omitted beyond the {cap} per-source, per-region review limit."
+    ),
+    "data.credentials.marker_omitted": (
+        "1 marker omitted beyond the {cap} per-source, per-region review limit."
+    ),
+    "data.credentials.key_repair": (
+        "7.7: Repair the key file .credential-marker-key to enable credential proposals. "
+        "Restore the original key if proposals already exist."
+    ),
+    "data.credentials.key_lost": (
+        "7.7: Decisions are not stable after key loss. Credential proposals are paused; "
+        "restore the original .credential-marker-key. No replacement key was created."
+    ),
+    "data.credentials.details": "Preview below. See pages 2–{total} for all cited detail.",
+    "data.credentials.coverage": "Coverage | {source} | {region} | {status}",
+    "data.credentials.marker": (
+        "Marker | {location} | {kind} | {length} characters | "
+        "Resource: {resource} | Field: {field} | Path: {path}"
+    ),
+    "data.credentials.marker_preview": "Marker | {location} | {kind} | {length} characters",
+    "data.credentials.location_unavailable": "[unavailable]",
+    "data.credentials.finding_title": "Plaintext credential marker in configuration",
+    "data.credentials.finding_description": (
+        "Provisional high severity: verify this marker without sharing a value. "
+        "If it is a false positive, discard this proposal with a reason."
+    ),
+    "data.credentials.withheld": "Credential marker review withheld by the privacy gate.",
+    "data.credentials.unavailable": "Saved credential markers unavailable; coverage is unknown.",
+    "data.credentials.source.lambda": "Lambda environment variables",
+    "data.credentials.source.ec2_instance": "EC2 instance boot data",
+    "data.credentials.source.ec2_template": "EC2 launch template boot data",
+    "data.credentials.source.ecs": "ECS task definition variables",
+    "data.credentials.source.batch": "Batch job definition variables and parameters",
+    "data.credentials.source.codebuild": "CodeBuild plaintext variables",
+    "data.credentials.source.cloudformation": "CloudFormation stack parameters",
+    "data.credentials.source.ssm": "SSM plaintext parameters",
+    "data.credentials.source.regions": "Enabled-region inventory",
+    "data.credentials.source.secretsmanager": "AWS Secrets Manager inventory",
+    "data.credentials.kind.AWS access key ID": "AWS access key ID",
+    "data.credentials.kind.AWS secret access key": "AWS secret access key",
+    "data.credentials.kind.AWS session token": "AWS session token",
+    "data.credentials.kind.Anthropic API key": "Anthropic API key",
+    "data.credentials.kind.GitHub token": "GitHub token",
+    "data.credentials.kind.GitLab token": "GitLab token",
+    "data.credentials.kind.Google API key": "Google API key",
+    "data.credentials.kind.JWT": "JWT",
+    "data.credentials.kind.PEM private key": "PEM private key",
+    "data.credentials.kind.Slack token": "Slack token",
+    "data.credentials.kind.Stripe key": "Stripe key",
+    "data.credentials.kind.URL userinfo": "URL userinfo",
+    "data.credentials.kind.authorization value": "authorization value",
+    "data.credentials.kind.bearer token": "bearer token",
+    "data.credentials.kind.credential-like field": "credential-like field",
+    "data.credentials.kind.high-randomness string": "high-randomness string",
+    "data.credentials.kind.long base64 token": "long base64 token",
+    "data.credentials.kind.secret field": "secret field",
+    "data.credentials.kind.session token": "session token",
+    "data.secrets.summary": (
+        "Summary: {secrets} secrets; {parameters} parameters ({plain} plaintext, "
+        "{secure} SecureString)."
+    ),
+    "data.secrets.signals": (
+        "Proposals of provisional severity (secret counts): open policies {public}; external "
+        "accounts to confirm {external}; rotation off or overdue {rotation}."
+    ),
+    "data.secrets.filters": (
+        "Filters: exact region, resource_type (secret or parameter), resources (name, displayed "
+        "ID, ARN or KMS reference). Limits are not filtered."
+    ),
+    "data.secrets.privacy": (
+        "Limits: legacy evidence may hold text this item does not show. This item does not show "
+        "parameter values; secret values are never read. Parameter type alone does not establish "
+        "sensitivity."
+    ),
+    "data.secrets.access_limit": (
+        "Policy declarations do not establish effective access. Review conditions and confirm "
+        "named accounts; organization evidence establishes only the management account "
+        "relationship. Key references are context, not findings."
+    ),
+    "data.secrets.rotation_limit": (
+        "Rotation is assessed as of capture. Missing dates and unsupported schedules are unknown; "
+        "checks skip replicas, service-managed and pending-deletion secrets. The function "
+        "reference does not prove execution."
+    ),
+    "data.secrets.usage_limit": (
+        "A recorded access 90 or more days ago is a review lead, not proof of disuse. "
+        "A missing date does not mean never accessed."
+    ),
+    "data.secrets.scope": "Enabled regional coverage: {status}.",
+    "data.secrets.gaps": "Limits for {key}: {counts}.",
+    "data.secrets.unknowns": (
+        "Limits (secrets): unknown rotation assessment {rotation}, no rotation function shown "
+        "while enabled {functions}, unknown key {keys}, unknown access date {accesses}, "
+        "uncertain policy scope {policies}."
+    ),
+    "data.secrets.not_applicable": (
+        "Proposed not applicable: verified regional listings contain no secrets or parameters."
+    ),
+    "data.secrets.no_rows": "No matching secrets or parameters in the saved evidence.",
+    "data.secrets.details": "Preview below. See pages 2–{total} for all cited detail.",
+    "data.secrets.coverage": "Evidence coverage | {key} | {region} | {status}",
+    "data.secrets.secret": (
+        "Secret | {region} | {name} | Rotation: {rotation} ({age}); interval {interval}; "
+        "last rotation {last} | KMS: {key} | Last access: {access} ({usage})"
+    ),
+    "data.secrets.function": "Rotation function | {region} | {name} | {function}",
+    "data.secrets.function_missing": "No ARN reported by DescribeSecret",
+    "data.secrets.policy": (
+        "Resource policy | {region} | {name} | {status} | Open: {public} | "
+        "External accounts to confirm: {external} | {review}"
+    ),
+    "data.secrets.external_account": "External account to confirm | {region} | {name} | {account}",
+    "data.secrets.declaration": (
+        "Policy declaration | {region} | {name} | #{statement} | {effect} | {field}: {value}"
+    ),
+    "data.secrets.detail_status": "Secret detail coverage | {region} | {name} | {status}",
+    "data.secrets.parameter": "Parameter | {region} | {name} | {kind} | KMS: {key}",
+    "data.secrets.type.String": "String (plaintext)",
+    "data.secrets.type.StringList": "StringList (plaintext)",
+    "data.secrets.type.SecureString": "SecureString (encrypted)",
+    "data.secrets.type.unknown": "Unknown type",
+    "data.secrets.age.not_checked": "not assessed for this secret",
+    "data.secrets.age.unknown": "freshness unknown",
+    "data.secrets.age.current": "within interval",
+    "data.secrets.age.overdue": "overdue",
+    "data.secrets.age.off": "not configured",
+    "data.secrets.on": "enabled",
+    "data.secrets.off": "disabled",
+    "data.secrets.unknown": "unknown",
+    "data.secrets.default_key": "AWS-managed default",
+    "data.secrets.key_default": "{key} (AWS-managed default)",
+    "data.secrets.key_external": "{key} (external key account {account}; configuration only)",
+    "data.secrets.days": "{days} days",
+    "data.secrets.unused": "no recent access",
+    "data.secrets.recent": "recent access recorded",
+    "data.secrets.absent": "Confirmed absent",
+    "data.secrets.not_found": "Secret not found during capture",
+    "data.secrets.pending_deletion": "Collection blocked by pending deletion",
+    "data.secrets.parse_error": "Invalid policy document",
+    "data.secrets.shown": "declared",
+    "data.secrets.not_shown": "not established",
+    "data.secrets.manual": "manual review required",
+    "data.secrets.effect.Allow": "Allow",
+    "data.secrets.effect.Deny": "Deny",
+    "data.secrets.selector.Principal": "Principal",
+    "data.secrets.selector.NotPrincipal": "Excluded principal",
+    "data.secrets.selector.Action": "Action",
+    "data.secrets.selector.NotAction": "Excluded action",
+    "data.secrets.finding.public.title": "Secret resource policy open to any principal",
+    "data.secrets.finding.public.description": (
+        "The saved policy declares an open grant on this secret. This does not establish "
+        "effective access. The severity is provisional."
+    ),
+    "data.secrets.finding.external.title": "Secret shared with an external account to confirm",
+    "data.secrets.finding.external.description": (
+        "The saved policy declares access for account {account}, with no known relationship in "
+        "the evidence. Confirm the relationship before accepting this provisional proposal."
+    ),
+    "data.secrets.finding.rotation.title": "Secret rotation disabled or overdue",
+    "data.secrets.finding.rotation.description": (
+        "At capture, rotation was disabled or had not occurred within the configured interval "
+        "for this secret. The severity is provisional."
+    ),
+    "data.secrets.withheld": "Managed secrets review withheld by the privacy gate.",
+    "data.secrets.unavailable": "Saved managed secret metadata unavailable; coverage is unknown.",
+    "data.routes.summary": (
+        "Summary: {stores} stores; {signals} declared signals; {identities} named IAM identities."
+    ),
+    "data.routes.counts": (
+        "Signals by route: direct={direct}; administrative={administrative}; indirect={indirect}."
+    ),
+    "data.routes.filters": (
+        "Exact filters: resources (saved store IDs), identity (name, kind/name, ARN or declared "
+        "principal), route (direct, administrative, indirect), region, resource_type."
+    ),
+    "data.routes.scope": (
+        "Sensitivity scope: all inventoried stores; no affirmative declarations. "
+        "Hints and prose do not select stores."
+    ),
+    "data.routes.sensitive_scope": (
+        "Scope: declared-sensitive stores only (matched={count}; unmatched={unmatched}). "
+        "Only affirmative typed declarations select stores; no or unresolved does not qualify."
+    ),
+    "data.routes.signal_limit": (
+        "Limits: a route is a declared signal. It does not establish effective access; zero "
+        "signals do not establish that nobody can read or decrypt. Wildcards and account "
+        "principals are not expanded into identities."
+    ),
+    "data.routes.selector_limit": (
+        "5.10: matches positive resource selectors, not NotAction, NotResource, NotPrincipal or "
+        "policy variables. Conditions, Deny, trust, boundaries, SCPs, session policies and other "
+        "layers are not combined into an access decision."
+    ),
+    "data.routes.store_limit": (
+        "The 5.10 vocabulary covers S3, DynamoDB and the RDS Data API here. Database logins, "
+        "ACLs, access points and other reads are not assessed. Keys, secrets and parameters "
+        "are not stores (7.3, 7.4, 7.6)."
+    ),
+    "data.routes.key_limit": (
+        "Decryption joins explicit local KMS references and saved aliases, not implicit defaults, "
+        "external, historical or per-object keys or actual service use."
+    ),
+    "data.routes.workload_limit": (
+        "6.4: joins observed allowances to the saved runtime role. Permissions boundaries, SCPs, "
+        "request context and required PassRole can limit coverage. No ECS agent-role, service "
+        "or ECR deployment inference; no session, command-document or execution proof."
+    ),
+    "data.routes.catalog": (
+        "Minimal vocabulary for administration ({path}): {actions}. "
+        "A count of zero administrative signals does not establish that none exist. "
+        "Access-point actions are not attributed to buckets."
+    ),
+    "data.routes.gaps": "Evidence gaps (coverage unknown or partial): {counts}.",
+    "data.routes.gap_groups": (
+        "Gaps: inventory={inventory}; IAM={iam}; key references={keys}; policies/grants={policies}."
+    ),
+    "data.routes.bucket_limit": (
+        "Bucket inventory: unknown locations={unknown}; location evidence only={mismatch}."
+    ),
+    "data.routes.workload_coverage": "6.4 workload evidence gaps (counts): {counts}.",
+    "data.routes.workload_gaps": "6.4 limits noted: {limits}.",
+    "data.routes.workload_gap_detail": "6.4 limit | {description} | {count}",
+    "data.routes.limit.boundaries": "Permissions boundaries",
+    "data.routes.limit.scps": "SCPs",
+    "data.routes.limit.identity": "IAM assignments or decisions",
+    "data.routes.limit.passrole": "role associations or PassRole",
+    "data.routes.limit.repositories": "repository policies",
+    "data.routes.limit.request": "request context or selectors",
+    "data.routes.limit.workload": "workload targets, associations or documents",
+    "data.routes.store": "Store | {kind} | {region} | {resource} | {count} matching signals",
+    "data.routes.row": (
+        "Declared signal | {kind} | {region} | {resource} | {route} | {identity} | "
+        "{action} | {target} | {declaration}"
+    ),
+    "data.routes.assigned": "Assigned policy",
+    "data.routes.resource_policy": "Resource policy",
+    "data.routes.grant": "KMS grant",
+    "data.routes.workload": "Workload change allowance",
+    "data.routes.statement": "Statement {number}",
+    "data.routes.guarded": "Condition or constraint declared; not evaluated",
+    "data.routes.selector.objects": "Object scope, not a bucket-level grant",
+    "data.routes.selector.object_subset": "Object or prefix scope only; see cited policy",
+    "data.routes.selector.index_subset": "Index scope only; see cited policy",
+    "data.routes.account_delegation": "Delegation to IAM, not a grant to named identities",
+    "data.routes.via": "Via {workload} | {role} | {action}",
+    "data.routes.admin": "Administrative declarations",
+    "data.routes.coverage": "Evidence gap | {key} | {region} | {status}",
+    "data.routes.status.unavailable": "Unavailable",
+    "data.routes.status.external_key": "External key not joined",
+    "data.routes.status.outside confirmed regions": "Outside confirmed regions",
+    "data.routes.status.missing": "Missing",
+    "data.routes.status.denied": "Access denied",
+    "data.routes.status.not readable from the audited account": "Unreadable from audited account",
+    "data.routes.status.unreadable": "Unreadable",
+    "data.routes.status.absent": "Absent",
+    "data.routes.status.not_found": "Not found",
+    "data.routes.status.parse_error": "Unreadable policy",
+    "data.routes.status.pending_deletion": "Pending deletion",
+    "data.routes.status.unsupported": "Unsupported",
+    "data.routes.status.region_disabled": "Region disabled",
+    "data.routes.details": "Pages 2–{total}: matching stores and routes, and evidence limits.",
+    "data.routes.not_applicable": (
+        "Proposed not applicable: verified inventory is empty for the covered store types."
+    ),
+    "data.routes.page_start": "Page out of range; numbering starts at 1.",
+    "data.routes.filter_only": "Route filters are only supported on item 7.5.",
+    "data.routes.withheld": "Access routes withheld by the privacy gate.",
+    "data.routes.unavailable": "Saved access-route evidence unavailable; coverage is unknown.",
+    "data.objective": "{fallback}",
+    "data.milestone": "{fallback}",
+    **{
+        f"data.script.7.{number}.{field}": "{fallback}"
+        for number in range(1, 14)
+        for field in ("question", "why", "background")
+    },
+    "data.limits": (
+        "Scope: This phase does not read object contents, database rows or secret values. "
+        "See 2.6 and 2.9 for public exposure, phases 4 and 5 for permissions, and phase 9 "
+        "for logging. Missing evidence is a limit, not a clean result."
+        " Enabled regional coverage compares the saved inventory with the full capture's region "
+        "scope; it does not verify individual reads."
+    ),
+    "data.inventory.summary": (
+        "Summary: {count} inventoried stores match. Counts reflect saved evidence."
+    ),
+    "data.inventory.by_type": "By type (filter codes): {counts}",
+    "data.sharing.summary": (
+        "Summary: {routes} routes, {resources} resources, {accounts} external accounts "
+        "in matching saved rows."
+    ),
+    "data.sharing.filters": (
+        "Filters: exact region, resource_type (type code), resources (identifier or ARN), "
+        "identity (account ID or named principal)."
+    ),
+    "data.sharing.public": "Public exposure: see phase 2, items 2.6 and 2.9.",
+    "data.sharing.limits": (
+        "These routes do not establish effective access. Conditions, denies, organization and "
+        "wildcard principal or negated selectors are not evaluated. Unnamed accounts are not "
+        "inferred. Older captures may lack sharing evidence. Other accounts in the same "
+        "organization are not identified. Resource path, prefix and index scope is not "
+        "evaluated, so a listed route can appear broader than the policy declares."
+    ),
+    "data.sharing.out_of_scope": (
+        "Access point policies are linked to buckets when ownership is supported. Access "
+        "Analyzer coverage depends on its trust zone and active analyzers. Other resource types, "
+        "ACL account mappings, AMI organization shares and backup vault policies are not "
+        "independently reviewed here."
+    ),
+    "data.sharing.findings": (
+        "Confirm the relationship and intent with the client. Only keys or secrets with no "
+        "known relationship are provisional medium findings. See 7.4 for key policy findings."
+    ),
+    "data.sharing.kinds": "By type (filter codes): {counts}.",
+    "data.sharing.scope": "Limit: enabled regional scope was not fully verified.",
+    "data.sharing.destination_unknown": (
+        "Limit: replication destination owner unverified for {count} enabled rules."
+    ),
+    "data.sharing.gaps": "Coverage limits by status (captures): {counts}.",
+    "data.sharing.affected": "Affected sources (captures): {keys}.",
+    "data.sharing.not_applicable": (
+        "Proposed not applicable for the reviewed sources only: no resources found there. "
+        "This does not cover EBS volumes, RDS databases, EFS file systems, ECR repositories, "
+        "SQS queues, SNS topics, SSM parameters or AWS Backup vaults."
+    ),
+    "data.sharing.zero_routes": "No routes listed does not establish that nothing is shared.",
+    "data.sharing.deny_withheld": (
+        "Policy-based proposal withheld because the policy contains Deny statements"
+    ),
+    "data.sharing.row": (
+        "Route | {region} | {kind} | {resource} | external account: {account} | "
+        "{route} | {relationship}"
+    ),
+    "data.sharing.details": "Details: pages 2–{total} show all matching routes and saved coverage.",
+    "data.sharing.coverage": "Coverage | {key} | {region} | {status}",
+    "data.sharing.principal": "Principal: {value}",
+    "data.sharing.target": "Destination: {value}",
+    "data.sharing.bucket": "Associated bucket: {value}",
+    "data.sharing.known": "known organization management account",
+    "data.sharing.confirm": "confirm relationship",
+    "data.sharing.snapshot_permission": "snapshot volume creation permission",
+    "data.sharing.image_permission": "image launch permission",
+    "data.sharing.restore_permission": "snapshot restore permission",
+    "data.sharing.resource_policy": "resource policy declaration",
+    "data.sharing.key_policy": "key policy declaration",
+    "data.sharing.access_point_policy": "access point policy declaration",
+    "data.sharing.replication": "enabled bucket replication rule",
+    "data.sharing.analyzer": "active Access Analyzer signal",
+    "data.sharing.finding_title": "Keys or secrets shared with external accounts",
+    "data.sharing.finding_description": (
+        "Saved evidence names external accounts without a verified relationship: {resources}. "
+        "Confirm the relationship and intent with the client. Severity is provisional."
+    ),
+    "data.sharing.withheld": "Sharing review withheld by the privacy gate.",
+    "data.sharing.unavailable": "Saved sharing evidence unavailable; coverage is unknown.",
+    "data.key_policies.summary": (
+        "Summary: {keys} keys; {policies} policy-principal rows; {grants} grants; "
+        "{overlaps} exact duty overlaps; {stale} possibly stale rows."
+    ),
+    "data.key_policies.filters": (
+        "Filters: exact region; resources (key ID or ARN); identity (principal identifier "
+        "or named external account ID); resource_type (policy or grant)."
+    ),
+    "data.key_policies.declarations": (
+        "Limits: declarations, not effective access. Duty overlap compares identical named "
+        "principals only; roles, account delegation and wildcards are not expanded. IAM, "
+        "conditions, exclusions and possible Deny conflicts require review. Action patterns "
+        "are shown as matching known KMS actions. Unmatched local IAM IDs may be stale, not "
+        "confirmed deleted. Check ownership and intended grant constraints with the client."
+    ),
+    "data.key_policies.legacy": (
+        "Limits: legacy evidence may hold text this item does not show. The item omits policy "
+        "text, condition values and grant constraint payloads. Missing or partial reads are "
+        "not verified absence; the legacy format cannot certify individual page shapes."
+    ),
+    "data.key_policies.findings": (
+        "Only open wildcard policy declarations and sharing with external accounts without a "
+        "recorded relationship are provisional findings. Confirm external relationships; "
+        "saved organization evidence can identify only its management account here."
+    ),
+    "data.key_policies.scope": "Enabled regional coverage: {status}.",
+    "data.key_policies.gaps": "Limits for {key} (capture counts): {counts}.",
+    "data.key_policies.key_gaps": "Limits in per-key reads: {counts}.",
+    "data.key_policies.not_applicable": (
+        "Proposed not applicable: verified account-wide absence of KMS keys."
+    ),
+    "data.key_policies.coverage": "Evidence coverage | {key} | {region} | {status}",
+    "data.key_policies.details": "Details: pages 2–{total} show all matching rows and coverage.",
+    "data.key_policies.key": (
+        "Key | {region} | {key} | State: {state} | Policies: {policies} | Grants: {grants} | "
+        "{separation}{imported}"
+    ),
+    "data.key_policies.policy": (
+        "Policy | {region} | {key} | Policy {policy}, statement {statement}: {effect} | "
+        "{principal_selector}: {principal} | {action_selector}: {actions}"
+    ),
+    "data.key_policies.grant": "Grant | {region} | {key} | {grant} | {principal} | {actions}",
+    "data.key_policies.overlap": "Exact duty overlap shown",
+    "data.key_policies.no_overlap": "No exact overlap shown in these rows",
+    "data.key_policies.overlap_row": "Overlapping duties | {key} | {principal}",
+    "data.key_policies.retiring": "Retiring principal: {value}",
+    "data.key_policies.issuing": "Issuing account: {value}",
+    "data.key_policies.date": "Created: {value}",
+    "data.key_policies.constraints": "Constraint types: {value}",
+    "data.key_policies.constraints_present": "constraints reported",
+    "data.key_policies.imported": " | Review imported material",
+    "data.key_policies.admin": "declared administration",
+    "data.key_policies.use": "declared key use",
+    "data.key_policies.destructive": "review destructive permissions",
+    "data.key_policies.imported_delete": "review deletion of imported material",
+    "data.key_policies.unrestricted_admin": "review unrestricted administration",
+    "data.key_policies.sensitive": "review sensitive operations",
+    "data.key_policies.unconstrained": "review unconstrained grant delegation",
+    "data.key_policies.check_delegation": "review delegation despite constraints",
+    "data.key_policies.account_delegation": "local account delegation; not an individual identity",
+    "data.key_policies.wildcard_review": "wildcard declaration requires review",
+    "data.key_policies.open": "open wildcard declaration",
+    "data.key_policies.external_account": "external account; confirm relationship",
+    "data.key_policies.management_account": (
+        "known organization management account; confirm intended sharing"
+    ),
+    "data.key_policies.different_partition": "different partition; confirm selector",
+    "data.key_policies.identity_unknown": "local identity not verified",
+    "data.key_policies.identity_saved": "saved local identity",
+    "data.key_policies.possibly_stale": "possibly stale; not found in saved local IAM",
+    "data.key_policies.transport_only": "transport condition only",
+    "data.key_policies.conditional": "condition present; effect not determined",
+    "data.key_policies.malformed": "malformed condition",
+    "data.key_policies.selector_gap": "selector or fields not fully reviewed",
+    "data.key_policies.unknown": "Unknown",
+    "data.key_policies.parse_error": "Policy could not be parsed",
+    "data.key_policies.not_found": "Not found during collection",
+    "data.key_policies.open_title": "KMS key policies open to any principal",
+    "data.key_policies.open_description": (
+        "Provisional critical: a saved Allow declaration names any principal for these keys, "
+        "without an observed principal restriction or a potentially conflicting Deny for at "
+        "least one action: {keys}. This is not a test of effective access."
+    ),
+    "data.key_policies.external_title": "KMS keys shared with external accounts",
+    "data.key_policies.external_description": (
+        "Provisional medium: saved policy or grant declarations name accounts with no "
+        "verified relationship in this evidence: {keys}. Confirm the relationship and intent "
+        "with the client before accepting the finding."
+    ),
+    "data.key_policies.withheld": "Key policy review withheld by the privacy gate.",
+    "data.key_policies.unavailable": "Saved key policy evidence unavailable; coverage is unknown.",
+    "data.keys.summary": (
+        "Summary: {keys} keys, {aliases} aliases, {dependencies} configured references."
+    ),
+    "data.keys.counts": (
+        "Disabled: {disabled}; pending deletion: {pending}; keys in regions with only defaults: "
+        "{empty}; automatic rotation off: {rotation} (provisional medium); references to "
+        "disabled or pending-deletion keys: {affected}; external: {external}."
+    ),
+    "data.keys.filters": (
+        "Filters: exact key region (store region for bare unresolved references), key ID, ARN or "
+        "alias (resources), and dependency type (resource_type: "
+        "s3_bucket, dynamodb_table, sqs_queue, sns_topic, secret)."
+    ),
+    "data.keys.outside": (
+        "Limits: no dependency settings reviewed for RDS, EBS, EFS or AWS Backup; other "
+        "uncollected services are not covered."
+    ),
+    "data.keys.references_limit": (
+        "References are saved settings, not actual key use. Default, historical and object-level "
+        "keys are not inferred. Bare IDs and aliases are matched in the store's account and region "
+        "using the saved aliases; external keys are not inspected."
+    ),
+    "data.keys.usage_limit": (
+        "A region with no non-default resources in the saved regional inventory is a review lead, "
+        "not proof the key or region is unused."
+    ),
+    "data.keys.rotation_limit": (
+        "Automatic rotation is assessed only for enabled customer-managed symmetric AWS_KMS keys. "
+        "Other keys are not checked; missing or failed reads are unknown. No manual rotation "
+        "history is assessed."
+    ),
+    "data.keys.scope": "Enabled regional coverage: {status}.",
+    "data.keys.unresolved_limit": "Limits: {count} local key references could not be resolved.",
+    "data.keys.usage_gap": "Limits: saved regional activity is unknown in {count} regions.",
+    "data.keys.gaps": "Limits for {key} (region counts): {counts}.",
+    "data.keys.details": (
+        "Details on pages 2–{total}: keys, aliases, dependencies, regional activity and coverage."
+    ),
+    "data.keys.not_applicable": (
+        "Proposed not applicable: verified key inventory is empty across enabled regions; "
+        "see coverage for the saved reads."
+    ),
+    "data.keys.key": (
+        "Key | {region} | {arn} | Alias: {alias} | State: {state} | Manager: {manager} | "
+        "Origin: {origin} | Rotation: {rotation} | {usage}"
+    ),
+    "data.keys.alias": "Alias | {region} | {name} | Target: {target}",
+    "data.keys.no_alias": "None saved",
+    "data.keys.more_aliases": " (+{count}; see alias rows)",
+    "data.keys.no_target": "No saved target",
+    "data.keys.dependency": "Dependency | {kind} | {region} | {resource} | {reference} | {result}",
+    "data.keys.resolved": "{arn} ({state})",
+    "data.keys.external": "External key; state unknown",
+    "data.keys.unresolved": "Unresolved key; state unknown",
+    "data.keys.usage_row": "Regional activity | {region} | {status}",
+    "data.keys.usage_observed": "Resources observed",
+    "data.keys.usage_empty": "No non-default resources in saved regional inventory",
+    "data.keys.usage_unknown": "Regional activity unknown",
+    "data.keys.coverage": "Evidence coverage | {key} | {region} | {status}",
+    "data.keys.unknown": "Unknown",
+    "data.keys.not_checked": "Not checked",
+    "data.keys.on": "Enabled",
+    "data.keys.off": "Disabled",
+    "data.keys.period": " ({days} days)",
+    "data.keys.AWS": "AWS-managed",
+    "data.keys.CUSTOMER": "Customer-managed",
+    "data.keys.finding_title": "Customer-managed symmetric keys without automatic rotation",
+    "data.keys.finding_description": (
+        "Saved key metadata and rotation status show that automatic rotation is off for these "
+        "enabled keys: {keys}. Severity is provisional pending live validation."
+    ),
+    "data.keys.withheld": "Key inventory withheld by the privacy gate.",
+    "data.keys.unavailable": "Saved key inventory unavailable; coverage is unknown.",
+    "data.inventory.by_region": "By region: {counts}",
+    "data.inventory.filters": (
+        "Filters: region (or unknown for unverified bucket locations), resource_type, resources; "
+        "exact matches only."
+    ),
+    "data.inventory.outside": (
+        "Limit: not inventoried here: warehouses (Redshift), search (OpenSearch), caches "
+        "(ElastiCache), streams (Kinesis), streaming brokers (MSK), document (DocumentDB) "
+        "and graph (Neptune) databases. This does not establish their absence."
+    ),
+    "data.inventory.pointers": (
+        "See 7.3 for keys, 7.6 for secrets and parameters, 7.9 for backups, "
+        "and 2.6 and 2.9 for public exposure."
+    ),
+    "data.inventory.tags": (
+        "Limit: classification tags are not available in this inventory. "
+        "Name hints are not classifications or findings."
+    ),
+    "data.inventory.declare": (
+        "Ask a 7.1 client question about sensitivity for the exact store type, identifier and "
+        "region. Record the client answer with who provided it or the communication it came from. "
+        "The logbook records this as an auditor declaration, not collected evidence."
+    ),
+    "data.inventory.sensitivity_counts": "Declared sensitivity (matching stores): {counts}.",
+    "data.inventory.sensitivity_limit": (
+        "Only structured, sourced answers count; legacy prose answers do not count. "
+        "No declaration does not mean the store is not sensitive."
+    ),
+    "data.inventory.sensitivity_incomplete": (
+        "Limit: some logbook records could not be read; sensitivity declarations may be incomplete."
+    ),
+    "data.inventory.sensitivity_ref": " (logbook #{seq})",
+    "data.sensitivity.label": "Declared sensitivity: {status}",
+    "data.sensitivity.yes": "yes",
+    "data.sensitivity.no": "no",
+    "data.sensitivity.unresolved": "unresolved",
+    "data.sensitivity.none": "none",
+    "data.inventory.scope": "Enabled regional coverage: {status}.",
+    "data.enabled_region_coverage": "Enabled regional coverage: {status}.",
+    "data.inventory.scope_detail": "Regional inventory coverage: {status}.",
+    "data.no_derived_facts": "Limit: no derived facts declared for this item.",
+    "data.encryption.rest.summary": (
+        "Summary: {count} stores | encrypted={on}; unencrypted={off}; unknown={unknown}."
+    ),
+    "data.encryption.transit.summary": (
+        "Summary: {count} stores | required={on}; not required={off}; unknown={unknown}."
+    ),
+    "data.encryption.filters": (
+        "Filters: region (including unknown), resource_type (store type code), and resources "
+        "(saved identifiers), matched exactly. Coverage and limits are account-wide."
+    ),
+    "data.encryption.rest.limits": (
+        "S3 and DynamoDB always encrypt at rest; an absent setting does not establish a key "
+        "or a finding. Configuration describes storage, not historical objects or application "
+        "encryption. Review key lifecycle in 7.3 and secrets and parameters in 7.6."
+    ),
+    "data.encryption.transit.limits": (
+        "Limit: only direct S3 bucket policy enforcement and saved, applied PostgreSQL and "
+        "MySQL-family RDS parameters are assessed. Partial or conditional denials and missing, "
+        "unapplied or conflicting settings do not establish enforcement. A certificate does not "
+        "prove TLS is required. No connection tests, alternate access routes or effective "
+        "permissions are evaluated. DynamoDB, SQS, SNS, EFS and EBS transit is not assessed."
+    ),
+    "data.encryption.outside": (
+        "Outside the inventory: Redshift, OpenSearch, ElastiCache, Kinesis, MSK, DocumentDB "
+        "and Neptune. See 2.6 and 2.9 for public exposure."
+    ),
+    "data.encryption.rest.provisional": (
+        "Only verified unencrypted stores are proposed (high, provisional); disabled regional "
+        "EBS defaults are context, not findings."
+    ),
+    "data.encryption.transit.provisional": (
+        "Only verified settings that do not require encrypted connections are proposed "
+        "(medium, provisional). This is not proof of reachable plaintext access."
+    ),
+    "data.encryption.gaps": "Limit: incomplete evidence ({counts}); affected sources: {sources}.",
+    "data.encryption.unknown": (
+        "Limit: {count} stores have unknown encryption status; {regions} bucket locations are "
+        "unknown. Missing, unreadable or conflicting settings do not mean clean."
+    ),
+    "data.encryption.unknown_keys": (
+        "Limit: {count} store settings or regional defaults have an unknown key or key manager."
+    ),
+    "data.encryption.unknown_certs": (
+        "Limit: saved certificate authority or expiry is incomplete for {count} database rows."
+    ),
+    "data.encryption.not_applicable": (
+        "Proposed not applicable: verified account-wide absence of stores reviewed by this item."
+    ),
+    "data.encryption.no_rows": "No matching stores in the saved evidence.",
+    "data.encryption.coverage": "Coverage | {source} | {region} | {status}",
+    "data.encryption.row": "Store | {kind} | {region} | {resource} | {state}",
+    "data.encryption.default": "EBS regional default | {region} | {state} | {key}",
+    "data.encryption.default.on": "enabled",
+    "data.encryption.default.off": "disabled",
+    "data.encryption.page_start": "Page out of range; numbering starts at 1.",
+    "data.encryption.key": "Key: {key} ({manager})",
+    "data.encryption.manager.aws": "AWS-managed KMS",
+    "data.encryption.manager.owned": "AWS-owned",
+    "data.encryption.manager.customer": "customer-managed KMS",
+    "data.encryption.manager.unknown": "unknown key or manager",
+    "data.encryption.certificate": "Certificate authority: {ca}; expiry: {expiry}",
+    "data.encryption.rest.on": "encrypted",
+    "data.encryption.rest.off": "unencrypted",
+    "data.encryption.rest.unknown": "unknown",
+    "data.encryption.transit.on": "required",
+    "data.encryption.transit.off": "not required",
+    "data.encryption.transit.unknown": "unknown",
+    "data.encryption.rest.finding_title": "Data stores without encryption at rest",
+    "data.encryption.rest.finding_hint": (
+        "Provisional high severity: saved settings show unencrypted storage for:"
+    ),
+    "data.encryption.transit.finding_title": "Data stores not requiring encrypted connections",
+    "data.encryption.transit.finding_hint": (
+        "Provisional medium severity: saved store settings do not require encrypted connections. "
+        "This does not establish that a plaintext client can reach the store:"
+    ),
+    "data.encryption.withheld": "Encryption evidence withheld by the privacy gate.",
+    "data.encryption.unavailable": "Saved encryption evidence unavailable; coverage is unknown.",
+    "data.inventory.withheld": "Inventory withheld by the privacy gate.",
+    "data.retention.summary": "Retention rows: {count} | By type: {counts} | Regions: {regions}",
+    "data.retention.filters": (
+        "Filters: region, resource_type (type code), resources (exact identifiers or displayed "
+        "log references). Log names masked for privacy can be checked in the cited evidence."
+    ),
+    "data.retention.limits": (
+        "Limits: Ask the client about application-dependent retention and per-item TTL timestamps; "
+        "settings do not prove deletion. S3 filters can cover only part of a bucket; current and "
+        "noncurrent expiry differ. RDS backup retention and unlinked AWS Backup plans do not "
+        "establish primary data expiry. Log delivery destinations and other log systems are not "
+        "checked. Log groups and backup plans are status-only; typed sensitivity covers 7.1 stores."
+    ),
+    "data.retention.no_findings": (
+        "No findings proposed from the selected rows; gaps are not clean results."
+    ),
+    "data.retention.proposals": "Proposed findings: {count} (low, provisional).",
+    "data.retention.not_applicable": (
+        "Proposed not applicable: verified account-wide absence of reviewed stores and log groups."
+    ),
+    "data.retention.no_rows": "No saved retention rows match the selection.",
+    "data.retention.details": "Complete cited details: pages 2–{total}.",
+    "data.retention.withheld": "Retention settings withheld by the privacy gate.",
+    "data.retention.unavailable": "Saved retention settings unavailable; retention is unknown.",
+    "data.retention.finding_title": "Declared-sensitive store without configured expiry",
+    "data.retention.finding_description": (
+        "{row}. Ask the client what defines retention and deletion."
+    ),
+    "data.retention.value.unknown": "Unknown",
+    "data.retention.value.application": "Application-dependent; not verified",
+    "data.retention.value.days": "{amount} days",
+    "data.retention.value.never": "Never expires",
+    "data.retention.value.no_lifecycle": "No enabled S3 lifecycle rules",
+    "data.retention.value.whole_current": "Current S3 object expiry: whole-bucket rule",
+    "data.retention.value.filtered_current": (
+        "Current S3 object expiry: filtered rules only in saved evidence"
+    ),
+    "data.retention.value.current_unknown": "Current S3 object expiry not established",
+    "data.retention.value.rule_enabled": "Enabled",
+    "data.retention.value.rule_disabled": "Disabled",
+    "data.retention.value.whole_bucket": "Whole bucket",
+    "data.retention.value.filtered": "Filtered",
+    "data.retention.value.expiry_days": "Current objects: {amount} days",
+    "data.retention.value.expiry_date": "Current objects: {amount}",
+    "data.retention.value.noncurrent_days": "Noncurrent versions: {amount} days",
+    "data.retention.value.retain_versions": "Keep {amount} newer noncurrent versions",
+    "data.retention.value.delete_marker": "Expired delete-marker cleanup",
+    "data.retention.value.ttl_enabled": "TTL enabled; timestamp set per item",
+    "data.retention.value.ttl_disabled": "TTL disabled",
+    "data.retention.value.ttl_enabling": "TTL enabling",
+    "data.retention.value.ttl_disabling": "TTL disabling",
+    "data.retention.value.sqs_seconds": "Message retention: {amount} seconds",
+    "data.retention.value.sns_days": "FIFO archive retention: {amount} days",
+    "data.retention.value.sns_standard": "Standard topic; no FIFO archive",
+    "data.retention.value.sns_disabled": "FIFO archive not configured",
+    "data.retention.value.rds_days": (
+        "Automated backup retention: {amount} days (not database data expiry)"
+    ),
+    "data.retention.value.backup_plan": "Backup plan; see rule and copy retention below",
+    "data.retention.value.backup_after_copy": "Delete after copy",
+    "data.retention.rule.lifecycle_rule": "Lifecycle rule {index}",
+    "data.retention.rule.backup_rule": "Backup rule {index}",
+    "data.retention.rule.backup_copy": "Backup copy {index}",
+    "data.recovery.summary": "Recovery rows: {count}",
+    "data.recovery.by_type": "By store type: {counts}",
+    "data.recovery.by_region": "By region: {counts}",
+    "data.recovery.declared": (
+        "Declared sensitive (matching stores): {counts}. Only a sourced, typed yes in the "
+        "logbook scopes proposals; prose answers do not count."
+    ),
+    "data.recovery.filters": (
+        "Filters: exact region (including unknown), saved identifier and/or store type code."
+    ),
+    "data.recovery.limits": (
+        "Limits: missing, failed, old or partial evidence is unknown, never clean. AWS Backup "
+        "lists previously backed-up resources in the store's region; listing or omission does "
+        "not prove ongoing protection or rule out other recovery paths. Plan assignments, "
+        "copies in other regions/accounts, standalone snapshots (including EBS/DLM), S3 "
+        "per-object retention holds and restore tests are not verified. S3 deletion protection "
+        "reports Object Lock configuration, not protection of every object. RDS backup retention "
+        "indicates configured PITR, not an available restore point. DynamoDB continuous backup "
+        "status is separate from the PITR setting. Queue/topic retention is in 7.10; only "
+        "inventoried store types are covered (see 7.1). A dash marks an inapplicable control."
+    ),
+    "data.recovery.gaps": "Limit: {evidence} | {counts}.",
+    "data.recovery.compact_gaps": "Limits by evidence: {evidence}. By status: {counts}.",
+    "data.recovery.coverage": "Coverage | {evidence} | {region} | {status}",
+    "data.recovery.row": (
+        "{kind} | {region} | {resource} | Versioning: {versioning} | Deletion protection: "
+        "{deletable} | Backups: {backups} | PITR: {pitr} | Backtrack: {backtrack} | "
+        "AWS Backup: {service}"
+    ),
+    "data.recovery.proposal_summary": (
+        "Proposed finding scope: {count} matching declared-sensitive store(s) with an "
+        "explicit configuration gap. Medium severity, provisional."
+    ),
+    "data.recovery.no_rows": "No saved recovery rows match the selection.",
+    "data.recovery.no_findings": (
+        "No findings proposed from these rows; this is not a clean result."
+    ),
+    "data.recovery.no_stores": "No saved stores in the current inventory; recovery is unknown.",
+    "data.recovery.details": "Detail rows (complete, cited) on pages 2-{total}.",
+    "data.recovery.not_applicable": (
+        "Not applicable: verified account-wide absence of inventoried stores."
+    ),
+    "data.recovery.withheld": "Recovery settings withheld by the privacy gate.",
+    "data.recovery.unavailable": "Saved recovery settings unavailable; recovery is unknown.",
+    "data.recovery.finding_title": (
+        "Recovery control gap on a declared-sensitive store (provisional medium)"
+    ),
+    "data.recovery.status.collected": "Collected",
+    "data.recovery.status.collected_empty": "Collected, empty",
+    "data.recovery.status.not_collected": "Not collected",
+    "data.recovery.status.access_denied": "Access denied",
+    "data.recovery.status.error": "Collection error",
+    "data.recovery.status.malformed": "Malformed evidence",
+    "data.recovery.status.partial": "Partial evidence",
+    "data.recovery.status.service_disabled": "Service disabled",
+    "data.recovery.status.unverified_source": "Unverified source",
+    "data.recovery.status.unknown": "unknown",
+    "data.recovery.versioning.enabled": "Enabled",
+    "data.recovery.versioning.suspended": "Suspended",
+    "data.recovery.versioning.never_configured": "Never configured",
+    "data.recovery.versioning.disabled": "Disabled",
+    "data.recovery.versioning.not_applicable": "—",
+    "data.recovery.versioning.unknown": "Unknown",
+    "data.recovery.deletable.protected": "Protected",
+    "data.recovery.deletable.unprotected": "Not protected",
+    "data.recovery.deletable.not_applicable": "—",
+    "data.recovery.deletable.unknown": "Unknown",
+    "data.recovery.backups.enabled": "Enabled",
+    "data.recovery.backups.disabled": "Disabled",
+    "data.recovery.backups.not_configured": "Not configured",
+    "data.recovery.backups.not_applicable": "—",
+    "data.recovery.backups.unknown": "Unknown",
+    "data.recovery.pitr.enabled": "Enabled",
+    "data.recovery.pitr.disabled": "Disabled",
+    "data.recovery.pitr.not_applicable": "—",
+    "data.recovery.pitr.unknown": "Unknown",
+    "data.recovery.service.recovery_point_saved": (
+        "Listed in AWS Backup with a saved recovery point ARN"
+    ),
+    "data.recovery.service.not_in_backup": "Not in the saved AWS Backup listing",
+    "data.recovery.service.declared_no_recovery_point": (
+        "Listed in AWS Backup without a saved recovery point"
+    ),
+    "data.recovery.service.not_applicable": "—",
+    "data.recovery.service.unknown": "Unknown",
+    "data.inventory.unavailable": "Saved inventory unavailable; coverage is unknown.",
+    "data.inventory.bucket_region": (
+        "Limit: bucket region not verified for {count} inventoried buckets; shown as unknown."
+    ),
+    "data.inventory.bucket_mismatch": (
+        "Limit: saved location evidence lists {count} buckets missing from the inventory; "
+        "the captures disagree."
+    ),
+    "data.inventory.coverage": "Inventory coverage | {kind} | {region} | {status}",
+    "data.inventory.gaps": "Inventory gaps for {kind} (region counts): {counts}",
+    "data.inventory.not_applicable": (
+        "Proposed not applicable for 7.1: verified empty inventory for all covered types "
+        "across the enabled regions and globally."
+    ),
+    "data.inventory.row": "Store | {kind} | {region} | {resource}",
+    "data.inventory.name_hint": "Name hint: {hints}",
+    "data.inventory.details": (
+        "Details: pages 2–{total} include all matching rows and the evidence coverage."
+    ),
     "compute.access.summary": (
         "Observed: {instances} instances; {keys} EC2 key pairs; {old} old key pairs."
     ),
@@ -1631,6 +2500,1191 @@ _EN = {
 }
 
 _ES = {
+    "data.credentials.summary": "Resumen: {count} marcadores coinciden con los filtros.",
+    "data.credentials.summary_one": "Resumen: 1 marcador coincide con los filtros.",
+    "data.credentials.complete": "Cobertura completa.",
+    "data.credentials.incomplete": (
+        "Cobertura incompleta: {unread} de {total} pares fuente-región no se leyeron por completo."
+    ),
+    "data.credentials.scope_unverified": (
+        "No se verificaron las regiones habilitadas; solo se cuenta el alcance conocido."
+    ),
+    "data.credentials.ordinals": "Los marcadores guardados iguales se cuentan por ordinal.",
+    "data.credentials.filters": (
+        "Filtros: región exacta o resource_type (código de fuente indicado abajo), o ambos. "
+        "Los filtros solo afectan a los marcadores; la cobertura describe toda la cuenta."
+    ),
+    "data.credentials.privacy": (
+        "La auditoría lee en memoria los valores de parámetros en texto claro (String y "
+        "StringList) y no guarda ninguno. Nunca sigue referencias a valores de secretos "
+        "administrados ni lee esos valores. Solo se muestran la fuente, el tipo, la longitud "
+        "y el recurso, el campo y la ruta estructural validados."
+    ),
+    "data.credentials.outside": (
+        "Fuentes fuera de alcance: plataformas de aplicaciones, etapas de API, definiciones de "
+        "orquestación, argumentos de Glue, etiquetas y descripciones."
+    ),
+    "data.credentials.never": "No se inspeccionan código, archivos estáticos ni capas de imágenes.",
+    "data.credentials.read_limits": (
+        "Límites: se omiten los valores de más de 16 384 caracteres, los datos de arranque "
+        "demasiado grandes y los nombres reservados de SSM que empiezan por aws o ssm después de "
+        "la barra inicial (cobertura parcial). No se pueden leer los datos de arranque no "
+        "compatibles ni los parámetros NoEcho enmascarados de CloudFormation. No se buscan "
+        "codificaciones incrustadas, como el contenido de archivos en base64 en cloud-init."
+    ),
+    "data.credentials.signals": (
+        "Los marcadores sugieren credenciales expuestas, pero no lo prueban (gravedad alta "
+        "provisional). Un recuento de cero no demuestra que la configuración esté libre de "
+        "credenciales ni que el punto no sea aplicable. Descarte los falsos positivos con un "
+        "motivo, sin citar ningún valor."
+    ),
+    "data.credentials.scope": "Evidencia de regiones habilitadas: {status}.",
+    "data.credentials.manager.present": (
+        "AWS Secrets Manager está en uso según el inventario guardado. Confirme que esté "
+        "aprobado para la carga de trabajo y use referencias administradas en lugar de texto claro."
+    ),
+    "data.credentials.manager.empty": (
+        "AWS Secrets Manager: no se enumeraron secretos administrados. Pregunte cuál es el "
+        "gestor aprobado; la evidencia guardada no permite saber si se usa otro."
+    ),
+    "data.credentials.manager.unknown": (
+        "El uso de AWS Secrets Manager no se pudo determinar. Pregunte cuál es el gestor "
+        "aprobado y no deduzca su ausencia de una cobertura incompleta."
+    ),
+    "data.credentials.manager_gaps": "Límites del inventario de AWS Secrets Manager: {counts}.",
+    "data.credentials.coverage_summary": (
+        "Regiones por fuente: Leídas / Parciales / No leídas. "
+        "La evidencia no recopilada incluye capturas antiguas sin marcadores."
+    ),
+    "data.credentials.by_source": (
+        "{code}: {read} / {partial} / {unread}; marcadores coincidentes: {matched}"
+    ),
+    "data.credentials.gaps": "Límites de cobertura por fuente y región (totales): {counts}.",
+    "data.credentials.partial": (
+        "Se omitieron: {oversized_values} valores o datos de arranque demasiado grandes; "
+        "{reserved_parameter_names} nombres reservados."
+    ),
+    "data.credentials.review_limits": (
+        "Límite de revisión: {cap} marcadores guardados por fuente y región. Solo se muestran "
+        "nombres de formato restringido (campos de hasta 64 caracteres, rutas de SSM de hasta "
+        "255); se ocultan los nombres que parecen tokens."
+    ),
+    "data.credentials.markers_omitted": (
+        "{count} marcadores omitidos por superar el límite de revisión de {cap} "
+        "por fuente y región."
+    ),
+    "data.credentials.marker_omitted": (
+        "1 marcador omitido por superar el límite de revisión de {cap} por fuente y región."
+    ),
+    "data.credentials.key_repair": (
+        "7.7: Repare el archivo de clave .credential-marker-key para proponer hallazgos de "
+        "credenciales. Si ya hay propuestas, restaure la clave original."
+    ),
+    "data.credentials.key_lost": (
+        "7.7: Las decisiones no son estables tras perder la clave. Se suspenden las propuestas "
+        "de credenciales; restaure el archivo original .credential-marker-key. No se creó otro."
+    ),
+    "data.credentials.details": "Vista previa abajo. Detalle citado en las páginas 2–{total}.",
+    "data.credentials.coverage": "Cobertura | {source} | {region} | {status}",
+    "data.credentials.marker": (
+        "Marcador | {location} | {kind} | {length} caracteres | "
+        "Recurso: {resource} | Campo: {field} | Ruta: {path}"
+    ),
+    "data.credentials.marker_preview": ("Marcador | {location} | {kind} | {length} caracteres"),
+    "data.credentials.location_unavailable": "[no disponible]",
+    "data.credentials.finding_title": "Credencial en texto claro en la configuración (marcador)",
+    "data.credentials.finding_description": (
+        "Gravedad alta provisional: verifique este marcador sin compartir ningún valor. "
+        "Si es un falso positivo, descarte la propuesta con un motivo."
+    ),
+    "data.credentials.withheld": "Revisión de marcadores oculta por motivos de privacidad.",
+    "data.credentials.unavailable": "Marcadores no disponibles; se desconoce la cobertura.",
+    "data.credentials.source.lambda": "Variables de entorno de Lambda",
+    "data.credentials.source.ec2_instance": "Datos de arranque de instancias EC2",
+    "data.credentials.source.ec2_template": "Datos de arranque de plantillas de lanzamiento EC2",
+    "data.credentials.source.ecs": "Variables de definiciones de tareas de ECS",
+    "data.credentials.source.batch": "Variables y parámetros de definiciones de trabajos de Batch",
+    "data.credentials.source.codebuild": "Variables en texto claro de CodeBuild",
+    "data.credentials.source.cloudformation": "Parámetros de pilas de CloudFormation",
+    "data.credentials.source.ssm": "Parámetros en texto claro de SSM",
+    "data.credentials.source.regions": "Inventario de regiones habilitadas",
+    "data.credentials.source.secretsmanager": "Inventario de AWS Secrets Manager",
+    "data.credentials.kind.AWS access key ID": "ID de clave de acceso de AWS",
+    "data.credentials.kind.AWS secret access key": "Clave de acceso secreta de AWS",
+    "data.credentials.kind.AWS session token": "Token de sesión de AWS",
+    "data.credentials.kind.Anthropic API key": "Clave de API de Anthropic",
+    "data.credentials.kind.GitHub token": "Token de GitHub",
+    "data.credentials.kind.GitLab token": "Token de GitLab",
+    "data.credentials.kind.Google API key": "Clave de API de Google",
+    "data.credentials.kind.JWT": "JWT",
+    "data.credentials.kind.PEM private key": "Clave privada PEM",
+    "data.credentials.kind.Slack token": "Token de Slack",
+    "data.credentials.kind.Stripe key": "Clave de Stripe",
+    "data.credentials.kind.URL userinfo": "Credencial de usuario en URL",
+    "data.credentials.kind.authorization value": "Valor de autorización",
+    "data.credentials.kind.bearer token": "Token de portador",
+    "data.credentials.kind.credential-like field": "Campo que parece contener una credencial",
+    "data.credentials.kind.high-randomness string": "Cadena de alta aleatoriedad",
+    "data.credentials.kind.long base64 token": "Token largo en base64",
+    "data.credentials.kind.secret field": "Campo de secreto",
+    "data.credentials.kind.session token": "Token de sesión",
+    "data.secrets.summary": (
+        "Resumen: {secrets} secretos; {parameters} parámetros ({plain} de texto, "
+        "{secure} SecureString)."
+    ),
+    "data.secrets.signals": (
+        "Propuestas de severidad provisional (número de secretos): políticas abiertas {public}; "
+        "cuentas externas por confirmar {external}; rotación desactivada o vencida {rotation}."
+    ),
+    "data.secrets.filters": (
+        "Filtros: región exacta, resource_type (secret o parameter), resources (nombre, ID "
+        "mostrado, ARN o referencia KMS). Los límites no se filtran."
+    ),
+    "data.secrets.privacy": (
+        "Límites: la evidencia antigua puede contener texto que este punto no muestra. Este punto "
+        "no muestra valores de parámetros; nunca se leen valores de secretos. El tipo de parámetro "
+        "no indica sensibilidad."
+    ),
+    "data.secrets.access_limit": (
+        "Las políticas muestran declaraciones, no acceso efectivo. Revise las condiciones y "
+        "confirme las cuentas nombradas; la evidencia de la organización solo acredita su cuenta "
+        "de administración. Las claves son contexto, no hallazgos."
+    ),
+    "data.secrets.rotation_limit": (
+        "La rotación se evalúa a fecha de captura. Las fechas ausentes y las programaciones no "
+        "compatibles se consideran desconocidas. No se evalúa la rotación de réplicas, secretos "
+        "administrados por servicios ni pendientes de eliminación. El ARN de una función no "
+        "prueba su ejecución."
+    ),
+    "data.secrets.usage_limit": (
+        "Un acceso registrado hace 90 días o más es una señal para revisar, no prueba de desuso. "
+        "Una fecha ausente no implica que nunca se accedió."
+    ),
+    "data.secrets.scope": "Cobertura de regiones habilitadas: {status}.",
+    "data.secrets.gaps": "Límites para {key}: {counts}.",
+    "data.secrets.unknowns": (
+        "Límites (secretos): rotación sin evaluar {rotation}, función no visible con rotación "
+        "activa {functions}, clave desconocida {keys}, fecha de acceso desconocida {accesses}, "
+        "alcance de política incierto {policies}."
+    ),
+    "data.secrets.not_applicable": (
+        "Propuesta de no aplicabilidad: los listados regionales verificados no contienen secretos "
+        "ni parámetros."
+    ),
+    "data.secrets.no_rows": "No hay secretos ni parámetros que coincidan en la evidencia guardada.",
+    "data.secrets.details": "Vista previa abajo. Detalles citados en las páginas 2–{total}.",
+    "data.secrets.coverage": "Cobertura de evidencia | {key} | {region} | {status}",
+    "data.secrets.secret": (
+        "Secreto | {region} | {name} | Rotación: {rotation} ({age}); intervalo {interval}; "
+        "última rotación {last} | KMS: {key} | Último acceso: {access} ({usage})"
+    ),
+    "data.secrets.function": "Función de rotación | {region} | {name} | {function}",
+    "data.secrets.function_missing": "DescribeSecret no devolvió un ARN",
+    "data.secrets.policy": (
+        "Política de recurso | {region} | {name} | {status} | Abierta: {public} | "
+        "Cuentas externas por confirmar: {external} | {review}"
+    ),
+    "data.secrets.external_account": "Cuenta externa por confirmar | {region} | {name} | {account}",
+    "data.secrets.declaration": (
+        "Declaración | {region} | {name} | N.º {statement} | {effect} | {field}: {value}"
+    ),
+    "data.secrets.detail_status": "Cobertura del detalle | {region} | {name} | {status}",
+    "data.secrets.parameter": "Parámetro | {region} | {name} | {kind} | KMS: {key}",
+    "data.secrets.type.String": "String (texto sin cifrar)",
+    "data.secrets.type.StringList": "StringList (texto sin cifrar)",
+    "data.secrets.type.SecureString": "SecureString (cifrado)",
+    "data.secrets.type.unknown": "Tipo desconocido",
+    "data.secrets.age.not_checked": "no evaluada para este secreto",
+    "data.secrets.age.unknown": "vigencia desconocida",
+    "data.secrets.age.current": "dentro del intervalo",
+    "data.secrets.age.overdue": "vencida",
+    "data.secrets.age.off": "sin configurar",
+    "data.secrets.on": "habilitada",
+    "data.secrets.off": "desactivada",
+    "data.secrets.unknown": "desconocido",
+    "data.secrets.default_key": "Predeterminada administrada por AWS",
+    "data.secrets.key_default": "{key} (predeterminada administrada por AWS)",
+    "data.secrets.key_external": "{key} (clave de la cuenta externa {account}; solo configuración)",
+    "data.secrets.days": "{days} días",
+    "data.secrets.unused": "sin acceso reciente",
+    "data.secrets.recent": "acceso reciente registrado",
+    "data.secrets.absent": "Ausencia confirmada",
+    "data.secrets.not_found": "Secreto no encontrado durante la captura",
+    "data.secrets.pending_deletion": "Recopilación bloqueada por eliminación pendiente",
+    "data.secrets.parse_error": "Documento de política no válido",
+    "data.secrets.shown": "declarada",
+    "data.secrets.not_shown": "no demostrada",
+    "data.secrets.manual": "requiere revisión manual",
+    "data.secrets.effect.Allow": "Permitir",
+    "data.secrets.effect.Deny": "Denegar",
+    "data.secrets.selector.Principal": "Principal",
+    "data.secrets.selector.NotPrincipal": "Principal excluido",
+    "data.secrets.selector.Action": "Acción",
+    "data.secrets.selector.NotAction": "Acción excluida",
+    "data.secrets.finding.public.title": "Política de secreto abierta a cualquier principal",
+    "data.secrets.finding.public.description": (
+        "La política guardada declara un permiso abierto sobre este secreto. Esto no demuestra "
+        "acceso efectivo. La severidad es provisional."
+    ),
+    "data.secrets.finding.external.title": "Secreto compartido con cuenta externa por verificar",
+    "data.secrets.finding.external.description": (
+        "La política guardada declara acceso para la cuenta {account}, sin relación conocida en "
+        "la evidencia. Confirme la relación antes de aceptar esta propuesta provisional."
+    ),
+    "data.secrets.finding.rotation.title": "Rotación de secretos desactivada o vencida",
+    "data.secrets.finding.rotation.description": (
+        "Al capturar la evidencia, la rotación estaba desactivada o no había ocurrido dentro del "
+        "intervalo configurado para este secreto. La severidad es provisional."
+    ),
+    "data.secrets.withheld": "Revisión de secretos omitida por el control de privacidad.",
+    "data.secrets.unavailable": "Metadatos de secretos no disponibles; se desconoce la cobertura.",
+    "data.routes.summary": (
+        "Resumen: {stores} almacenes; {signals} señales; {identities} identidades de IAM."
+    ),
+    "data.routes.counts": (
+        "Señales: directa (direct)={direct}; administrativa "
+        "(administrative)={administrative}; indirecta (indirect)={indirect}."
+    ),
+    "data.routes.filters": (
+        "Filtros exactos: resources (identificadores guardados), identity (nombre, tipo/nombre, "
+        "ARN o principal), route (direct, administrative, indirect), region, resource_type."
+    ),
+    "data.routes.scope": (
+        "Alcance: todos los almacenes inventariados; no hay declaraciones afirmativas. "
+        "Los indicios y el texto libre no seleccionan almacenes."
+    ),
+    "data.routes.sensitive_scope": (
+        "Alcance: solo almacenes declarados sensibles (con coincidencia={count}; "
+        "sin coincidencia={unmatched}). Solo se incluyen declaraciones estructuradas afirmativas; "
+        "no se incluyen las negativas ni las que están sin resolver."
+    ),
+    "data.routes.signal_limit": (
+        "Límites: una ruta es una señal declarada y no demuestra acceso efectivo. Que no haya "
+        "señales no demuestra que nadie pueda leer o descifrar. Los comodines y principales "
+        "de cuenta no se expanden a identidades."
+    ),
+    "data.routes.selector_limit": (
+        "5.10: solo se cotejan selectores positivos; no se resuelven NotAction, NotResource, "
+        "NotPrincipal ni variables. Condiciones, Deny, confianza, límites de permisos, SCP, "
+        "políticas de sesión y otras capas no se combinan en una decisión de acceso."
+    ),
+    "data.routes.store_limit": (
+        "El repertorio de 5.10 cubre S3, DynamoDB y la API de datos de RDS. No se evalúan inicios "
+        "de sesión en bases de datos, ACL, puntos de acceso ni otras lecturas. Las claves, los "
+        "secretos y los parámetros no son almacenes (7.3, 7.4, 7.6)."
+    ),
+    "data.routes.key_limit": (
+        "El descifrado cruza referencias locales explícitas a KMS y alias guardados, sin inferir "
+        "claves predeterminadas, externas, históricas o por objeto ni su uso por el servicio."
+    ),
+    "data.routes.workload_limit": (
+        "6.4: cruza permisos observados con el rol de la aplicación. Límites de permisos, SCP, "
+        "contexto de solicitud y PassRole pueden limitar la cobertura. No se infieren roles del "
+        "agente de ECS, servicios ni despliegues desde ECR, ni se prueban sesiones o ejecución."
+    ),
+    "data.routes.catalog": (
+        "Repertorio mínimo de administración ({path}): {actions}. "
+        "Cero señales administrativas no demuestra que no existan. "
+        "No se atribuyen a buckets las acciones sobre puntos de acceso."
+    ),
+    "data.routes.gaps": "Carencias de evidencia (cobertura desconocida o parcial): {counts}.",
+    "data.routes.gap_groups": (
+        "Carencias: inventario={inventory}; IAM={iam}; referencias a claves={keys}; "
+        "políticas/concesiones={policies}."
+    ),
+    "data.routes.bucket_limit": (
+        "Inventario de buckets: ubicaciones desconocidas={unknown}; solo en ubicaciones={mismatch}."
+    ),
+    "data.routes.workload_coverage": "Carencias de evidencia de cargas de 6.4: {counts}.",
+    "data.routes.workload_gaps": "Límites de 6.4 observados: {limits}.",
+    "data.routes.workload_gap_detail": "Límite de 6.4 | {description} | {count}",
+    "data.routes.limit.boundaries": "Límites de permisos",
+    "data.routes.limit.scps": "SCP",
+    "data.routes.limit.identity": "asignaciones o decisiones de IAM",
+    "data.routes.limit.passrole": "asociaciones de roles o PassRole",
+    "data.routes.limit.repositories": "políticas de repositorios",
+    "data.routes.limit.request": "contexto de solicitud o selectores",
+    "data.routes.limit.workload": "destinos, asociaciones o documentos de carga de trabajo",
+    "data.routes.store": "Almacén | {kind} | {region} | {resource} | {count} señales coincidentes",
+    "data.routes.row": (
+        "Señal declarada | {kind} | {region} | {resource} | {route} | {identity} | "
+        "{action} | {target} | {declaration}"
+    ),
+    "data.routes.assigned": "Política asignada",
+    "data.routes.resource_policy": "Política de recurso",
+    "data.routes.grant": "Concesión de KMS",
+    "data.routes.workload": "Permiso de cambio de carga de trabajo",
+    "data.routes.statement": "Declaración {number}",
+    "data.routes.guarded": "Condición o restricción declarada; no evaluada",
+    "data.routes.selector.objects": "Alcance de objetos, no una concesión sobre el bucket",
+    "data.routes.selector.object_subset": "Alcance de objeto o prefijo; vea la política citada",
+    "data.routes.selector.index_subset": "Alcance de índice; consulte la política citada",
+    "data.routes.account_delegation": "Delegación a IAM, no una concesión a identidades concretas",
+    "data.routes.via": "A través de {workload} | {role} | {action}",
+    "data.routes.admin": "Declaraciones administrativas",
+    "data.routes.coverage": "Carencia de evidencia | {key} | {region} | {status}",
+    "data.routes.status.unavailable": "No disponible",
+    "data.routes.status.external_key": "Clave externa no cruzada",
+    "data.routes.status.outside confirmed regions": "Fuera de las regiones confirmadas",
+    "data.routes.status.missing": "Falta evidencia",
+    "data.routes.status.denied": "Acceso denegado",
+    "data.routes.status.not readable from the audited account": "No legible desde la cuenta",
+    "data.routes.status.unreadable": "No legible",
+    "data.routes.status.absent": "Ausente",
+    "data.routes.status.not_found": "No encontrada",
+    "data.routes.status.parse_error": "Política no legible",
+    "data.routes.status.pending_deletion": "Pendiente de eliminación",
+    "data.routes.status.unsupported": "No compatible",
+    "data.routes.status.region_disabled": "Región deshabilitada",
+    "data.routes.details": "Páginas 2–{total}: almacenes y rutas coincidentes, y límites.",
+    "data.routes.not_applicable": (
+        "Propuesta de no aplicabilidad: inventario verificado sin almacenes de los tipos cubiertos."
+    ),
+    "data.routes.page_start": "Página fuera de rango; la numeración empieza en 1.",
+    "data.routes.filter_only": "El filtro route solo es compatible con el punto 7.5.",
+    "data.routes.withheld": "El control de privacidad ha retenido las rutas de acceso.",
+    "data.routes.unavailable": "Evidencia guardada no disponible; la cobertura se desconoce.",
+    "data.objective": (
+        "Localizar los almacenes de datos de la cuenta y revisar cómo se protegen los datos y "
+        "las credenciales, cómo se accede a ellos y cómo se recuperan."
+    ),
+    "data.milestone": (
+        "Inventariar los almacenes y pedir al cliente que confirme la sensibilidad y la "
+        "retención de la aplicación. Documentar la protección, el acceso, la recuperación "
+        "y los límites de visibilidad."
+    ),
+    "data.limits": (
+        "Alcance: esta fase no lee el contenido de objetos, filas de bases de datos ni valores "
+        "de secretos. Consulte 2.6 y 2.9 para la exposición pública, las fases 4 y 5 para los "
+        "permisos y la fase 9 para el registro de accesos. La falta de evidencia es un límite, "
+        "no un resultado limpio."
+        " El estado de la cobertura regional habilitada compara el inventario guardado con "
+        "el alcance regional de la captura completa; no verifica cada lectura."
+    ),
+    "data.inventory.summary": (
+        "Resumen: {count} almacenes inventariados coinciden. El recuento refleja la evidencia "
+        "guardada."
+    ),
+    "data.inventory.by_type": "Por tipo (códigos de filtro): {counts}",
+    "data.sharing.summary": (
+        "Resumen: {routes} vías, {resources} recursos y {accounts} cuentas externas en las filas "
+        "guardadas que coinciden."
+    ),
+    "data.sharing.filters": (
+        "Filtros: región exacta, resource_type (código del tipo), resources (identificador o ARN) "
+        "e identity (ID de cuenta o principal identificado)."
+    ),
+    "data.sharing.public": "Exposición pública: consulte la fase 2, apartados 2.6 y 2.9.",
+    "data.sharing.limits": (
+        "Estas vías no demuestran acceso efectivo. No se evalúan condiciones, denegaciones ni "
+        "selectores negados, de organizaciones o de principales con comodines. No se deducen "
+        "cuentas sin identificar. Las capturas antiguas pueden carecer de evidencia. "
+        "No se identifican las demás cuentas de la organización. "
+        "No se evalúa el alcance de rutas, prefijos ni índices de los recursos, por lo que "
+        "una vía mostrada puede parecer más amplia de lo que declara la política."
+    ),
+    "data.sharing.out_of_scope": (
+        "Las políticas de puntos de acceso se vinculan a buckets si consta su titularidad. "
+        "La cobertura de Access Analyzer depende de su zona de confianza y de los analizadores "
+        "activos. No se revisan de forma independiente otros tipos de recursos, las cuentas "
+        "asociadas a las ACL, las AMI compartidas con organizaciones ni las políticas de bóvedas "
+        "de copias de seguridad."
+    ),
+    "data.sharing.findings": (
+        "Confirme con el cliente la relación y la finalidad. Solo las claves o los secretos sin "
+        "relación conocida pueden dar lugar a hallazgos provisionales de gravedad media; los de "
+        "políticas de claves se registran en 7.4."
+    ),
+    "data.sharing.kinds": "Por tipo (códigos de filtro): {counts}.",
+    "data.sharing.scope": "Límite: no se verificó todo el alcance regional habilitado.",
+    "data.sharing.destination_unknown": (
+        "Límite: no se verificó la cuenta propietaria del destino para {count} reglas de "
+        "replicación activas."
+    ),
+    "data.sharing.gaps": "Límites de cobertura por estado (capturas): {counts}.",
+    "data.sharing.affected": "Fuentes afectadas (capturas): {keys}.",
+    "data.sharing.not_applicable": (
+        "Se propone no aplicable solo para las fuentes revisadas: no se hallaron recursos en "
+        "ellas. Esto no abarca volúmenes EBS, bases de datos RDS, sistemas de archivos EFS, "
+        "repositorios ECR, colas SQS, temas SNS, parámetros SSM ni bóvedas de AWS Backup."
+    ),
+    "data.sharing.zero_routes": (
+        "Que no se muestren vías no demuestra que no se compartan recursos."
+    ),
+    "data.sharing.deny_withheld": (
+        "No se propuso un hallazgo por esta política porque contiene declaraciones Deny"
+    ),
+    "data.sharing.row": (
+        "Ruta | {region} | {kind} | {resource} | cuenta externa: {account} | {route} | "
+        "{relationship}"
+    ),
+    "data.sharing.details": (
+        "Detalles: las páginas 2–{total} muestran todas las vías coincidentes y la cobertura "
+        "guardada."
+    ),
+    "data.sharing.coverage": "Cobertura | {key} | {region} | {status}",
+    "data.sharing.principal": "Principal: {value}",
+    "data.sharing.target": "Destino: {value}",
+    "data.sharing.bucket": "Bucket asociado: {value}",
+    "data.sharing.known": "cuenta de administración de la organización conocida",
+    "data.sharing.confirm": "confirmar la relación",
+    "data.sharing.snapshot_permission": "permiso para crear un volumen desde la instantánea",
+    "data.sharing.image_permission": "permiso para iniciar instancias desde la imagen",
+    "data.sharing.restore_permission": "permiso para restaurar la instantánea",
+    "data.sharing.resource_policy": "declaración en la política del recurso",
+    "data.sharing.key_policy": "declaración en la política de la clave",
+    "data.sharing.access_point_policy": "declaración en la política del punto de acceso",
+    "data.sharing.replication": "regla de replicación de bucket habilitada",
+    "data.sharing.analyzer": "señal activa de Access Analyzer",
+    "data.sharing.finding_title": "Claves o secretos compartidos con cuentas externas",
+    "data.sharing.finding_description": (
+        "La evidencia guardada identifica cuentas externas sin una relación verificada: "
+        "{resources}. Confirme la relación y la finalidad con el cliente. Gravedad provisional."
+    ),
+    "data.sharing.withheld": "La revisión de uso compartido se omitió por privacidad.",
+    "data.sharing.unavailable": "No hay evidencia de uso compartido; la cobertura se desconoce.",
+    "data.key_policies.summary": (
+        "Resumen: {keys} claves; {policies} filas de política y principal; {grants} concesiones; "
+        "{overlaps} coincidencias exactas de funciones; {stale} filas posiblemente obsoletas."
+    ),
+    "data.key_policies.filters": (
+        "Filtros: región exacta; resources (ID o ARN de clave); identity (identificador "
+        "del principal o ID de cuenta externa); resource_type (policy o grant)."
+    ),
+    "data.key_policies.declarations": (
+        "Límites: son declaraciones, no acceso efectivo. Solo se comparan funciones de "
+        "principales identificados e idénticos; no se expanden roles, delegaciones de cuenta "
+        "ni comodines de principal. Revise IAM, condiciones, exclusiones y posibles conflictos "
+        "con Deny. Los patrones de acción se muestran como acciones conocidas de KMS que "
+        "coinciden. Los ID locales ausentes en IAM pueden estar obsoletos, no necesariamente "
+        "eliminados. Confirme los propietarios y las restricciones de concesiones con el cliente."
+    ),
+    "data.key_policies.legacy": (
+        "Límites: la evidencia antigua puede contener texto que esta revisión no muestra. "
+        "Se omiten el texto de políticas, los valores de condiciones y el contenido de las "
+        "restricciones de concesiones. Una lectura parcial o ausente no demuestra ausencia; "
+        "el formato antiguo no permite verificar la forma de cada página."
+    ),
+    "data.key_policies.findings": (
+        "Solo se proponen hallazgos provisionales para políticas abiertas a cualquier "
+        "principal y acceso compartido con cuentas externas sin una relación documentada. "
+        "Confirme las relaciones externas; aquí la evidencia de la organización solo identifica "
+        "su cuenta de administración."
+    ),
+    "data.key_policies.scope": "Estado de la cobertura regional habilitada: {status}.",
+    "data.key_policies.gaps": "Límites para {key} (recuento de capturas): {counts}.",
+    "data.key_policies.key_gaps": "Límites en lecturas por clave: {counts}.",
+    "data.key_policies.not_applicable": (
+        "Propuesta de no aplicabilidad: ausencia verificada de claves KMS en toda la cuenta."
+    ),
+    "data.key_policies.coverage": "Cobertura de evidencia | {key} | {region} | {status}",
+    "data.key_policies.details": (
+        "Detalles: las páginas 2–{total} muestran todas las filas coincidentes y la cobertura."
+    ),
+    "data.key_policies.key": (
+        "Clave | {region} | {key} | Estado: {state} | Políticas: {policies} | "
+        "Concesiones: {grants} | {separation}{imported}"
+    ),
+    "data.key_policies.policy": (
+        "Política | {region} | {key} | Política {policy}, declaración {statement}: {effect} | "
+        "{principal_selector}: {principal} | {action_selector}: {actions}"
+    ),
+    "data.key_policies.grant": "Concesión | {region} | {key} | {grant} | {principal} | {actions}",
+    "data.key_policies.overlap": "Coincidencia exacta de funciones observada",
+    "data.key_policies.no_overlap": "Sin coincidencia exacta en estas filas",
+    "data.key_policies.overlap_row": "Funciones combinadas | {key} | {principal}",
+    "data.key_policies.retiring": "Principal que puede retirar la concesión: {value}",
+    "data.key_policies.issuing": "Cuenta emisora: {value}",
+    "data.key_policies.date": "Fecha de creación: {value}",
+    "data.key_policies.constraints": "Tipos de restricción: {value}",
+    "data.key_policies.constraints_present": "restricciones registradas",
+    "data.key_policies.imported": " | Revisar material importado",
+    "data.key_policies.admin": "administración declarada",
+    "data.key_policies.use": "uso declarado de la clave",
+    "data.key_policies.destructive": "revisar permisos destructivos",
+    "data.key_policies.imported_delete": "revisar la eliminación de material importado",
+    "data.key_policies.unrestricted_admin": "revisar administración sin condiciones",
+    "data.key_policies.sensitive": "revisar operaciones sensibles",
+    "data.key_policies.unconstrained": "revisar delegación de concesiones sin restricciones",
+    "data.key_policies.check_delegation": "revisar delegación aunque tenga restricciones",
+    "data.key_policies.account_delegation": (
+        "delegación a la cuenta local; no es una identidad individual"
+    ),
+    "data.key_policies.wildcard_review": "declaración con comodín pendiente de revisión",
+    "data.key_policies.open": "declaración abierta con comodín",
+    "data.key_policies.external_account": "cuenta externa; confirmar relación",
+    "data.key_policies.management_account": (
+        "cuenta de administración de la organización; confirmar el uso compartido previsto"
+    ),
+    "data.key_policies.different_partition": "otra partición; confirmar selector",
+    "data.key_policies.identity_unknown": "identidad local no verificada",
+    "data.key_policies.identity_saved": "identidad local guardada",
+    "data.key_policies.possibly_stale": "posiblemente obsoleto; no figura en IAM local guardado",
+    "data.key_policies.transport_only": "solo hay una condición de transporte",
+    "data.key_policies.conditional": "hay una condición; efecto indeterminado",
+    "data.key_policies.malformed": "condición no válida",
+    "data.key_policies.selector_gap": "selector o campos sin revisar por completo",
+    "data.key_policies.unknown": "Desconocido",
+    "data.key_policies.parse_error": "No se pudo interpretar la política",
+    "data.key_policies.not_found": "No se encontró durante la recopilación",
+    "data.key_policies.open_title": "Políticas de claves KMS abiertas a cualquier principal",
+    "data.key_policies.open_description": (
+        "Crítico provisional: una declaración Allow guardada designa a cualquier principal "
+        "para estas claves, sin una restricción de principal observada ni un Deny que pueda "
+        "afectar a al menos una acción: {keys}. No es una prueba de acceso efectivo."
+    ),
+    "data.key_policies.external_title": "Claves KMS compartidas con cuentas externas",
+    "data.key_policies.external_description": (
+        "Medio provisional: las políticas o concesiones guardadas nombran cuentas cuya "
+        "relación no se verifica en la evidencia: {keys}. Confirme la relación y la intención "
+        "con el cliente antes de aceptar el hallazgo."
+    ),
+    "data.key_policies.withheld": "Revisión de políticas omitida por el control de privacidad.",
+    "data.key_policies.unavailable": "Evidencia de políticas no disponible; cobertura desconocida.",
+    "data.keys.summary": (
+        "Resumen: {keys} claves, {aliases} alias, {dependencies} referencias configuradas."
+    ),
+    "data.keys.counts": (
+        "Deshabilitadas: {disabled}; pendientes de eliminación: {pending}; claves en regiones con "
+        "solo recursos predeterminados: {empty}; rotación automática desactivada: {rotation} "
+        "(media, revisión provisional); referencias a claves deshabilitadas o pendientes de "
+        "eliminación: {affected}; externas: {external}."
+    ),
+    "data.keys.filters": (
+        "Filtros: región exacta de la clave (la del almacén para referencias simples sin "
+        "resolver), ID, ARN o alias (resources) y tipo de dependencia (resource_type: s3_bucket, "
+        "dynamodb_table, sqs_queue, sns_topic, secret)."
+    ),
+    "data.keys.outside": (
+        "Límites: no se revisa la configuración de dependencias de RDS, EBS, EFS ni AWS Backup "
+        "ni la de otros servicios no recopilados."
+    ),
+    "data.keys.references_limit": (
+        "Las referencias proceden de la configuración guardada y no demuestran el uso de una "
+        "clave. No se infieren claves predeterminadas, históricas ni de objetos. Los ID y alias "
+        "simples se buscan en la cuenta y región del almacén con los alias guardados; no se "
+        "inspeccionan claves externas."
+    ),
+    "data.keys.usage_limit": (
+        "Una región sin recursos no predeterminados en el inventario regional guardado es una "
+        "pista, no una prueba de que la clave o la región no se usen."
+    ),
+    "data.keys.rotation_limit": (
+        "Solo se evalúa la rotación automática de las claves simétricas AWS_KMS habilitadas "
+        "y administradas por el cliente. No se revisan las demás; las lecturas ausentes o "
+        "fallidas quedan como desconocidas. No se evalúa el historial de rotación manual."
+    ),
+    "data.keys.scope": "Estado de la cobertura regional habilitada: {status}.",
+    "data.keys.unresolved_limit": (
+        "Límites: no se pudieron resolver {count} referencias a claves locales."
+    ),
+    "data.keys.usage_gap": (
+        "Límites: se desconoce la actividad regional en {count} regiones del inventario guardado."
+    ),
+    "data.keys.gaps": "Límites para {key} (recuento de regiones): {counts}.",
+    "data.keys.details": (
+        "Detalles en las páginas 2–{total}: claves, alias, dependencias, actividad regional y "
+        "cobertura de evidencia."
+    ),
+    "data.keys.not_applicable": (
+        "Propuesta de no aplicabilidad: el inventario verificado de claves está vacío en las "
+        "regiones habilitadas; consulte la cobertura de las lecturas guardadas."
+    ),
+    "data.keys.key": (
+        "Clave | {region} | {arn} | Alias: {alias} | Estado: {state} | Administración: "
+        "{manager} | Origen: {origin} | Rotación: {rotation} | {usage}"
+    ),
+    "data.keys.alias": "Alias | {region} | {name} | Destino: {target}",
+    "data.keys.no_alias": "Ninguno guardado",
+    "data.keys.more_aliases": " (+{count}; consulte las filas de alias)",
+    "data.keys.no_target": "Sin destino guardado",
+    "data.keys.dependency": "Dependencia | {kind} | {region} | {resource} | {reference} | {result}",
+    "data.keys.resolved": "{arn} ({state})",
+    "data.keys.external": "Clave externa; estado desconocido",
+    "data.keys.unresolved": "Sin resolver; estado desconocido",
+    "data.keys.usage_row": "Actividad regional | {region} | {status}",
+    "data.keys.usage_observed": "Recursos observados",
+    "data.keys.usage_empty": "Sin recursos no predeterminados en el inventario regional guardado",
+    "data.keys.usage_unknown": "Actividad regional desconocida",
+    "data.keys.coverage": "Cobertura de evidencia | {key} | {region} | {status}",
+    "data.keys.unknown": "Desconocida",
+    "data.keys.not_checked": "No evaluada",
+    "data.keys.on": "Habilitada",
+    "data.keys.off": "Desactivada",
+    "data.keys.period": " ({days} días)",
+    "data.keys.AWS": "Administrada por AWS",
+    "data.keys.CUSTOMER": "Administrada por el cliente",
+    "data.keys.finding_title": (
+        "Claves simétricas administradas por el cliente sin rotación automática"
+    ),
+    "data.keys.finding_description": (
+        "Los metadatos y el estado de rotación guardados muestran que la rotación automática "
+        "está desactivada en estas claves habilitadas: {keys}. La gravedad es provisional hasta "
+        "la validación en una cuenta de prueba."
+    ),
+    "data.keys.withheld": "Inventario de claves omitido por el control de privacidad.",
+    "data.keys.unavailable": "Inventario de claves guardado no disponible; cobertura desconocida.",
+    "data.inventory.by_region": "Por región: {counts}",
+    "data.inventory.filters": (
+        "Filtros: region (o unknown para ubicaciones de buckets sin verificar), resource_type, "
+        "resources; solo coincidencias exactas."
+    ),
+    "data.inventory.outside": (
+        "Límite: el inventario no abarca almacenes analíticos (Redshift), servicios de búsqueda "
+        "(OpenSearch), cachés (ElastiCache), flujos (Kinesis), intermediarios de flujos (MSK) "
+        "ni bases documentales (DocumentDB) o de grafos (Neptune). Esto no demuestra su ausencia."
+    ),
+    "data.inventory.pointers": (
+        "Consulte 7.3 para claves, 7.6 para secretos y parámetros, 7.9 para copias de seguridad "
+        "y 2.6 y 2.9 para exposición pública."
+    ),
+    "data.inventory.tags": (
+        "Límite: no hay etiquetas de clasificación disponibles en este inventario. "
+        "Los indicios por nombre no son clasificaciones ni hallazgos."
+    ),
+    "data.inventory.declare": (
+        "Registre en 7.1 una pregunta al cliente sobre la sensibilidad del almacén, indicando "
+        "su tipo, identificador y región exactos. Registre la respuesta del cliente con quién "
+        "la dio o de qué "
+        "comunicación procede. La bitácora la guarda como declaración del auditor, no como "
+        "evidencia recopilada."
+    ),
+    "data.inventory.sensitivity_counts": (
+        "Sensibilidad declarada (almacenes coincidentes): {counts}."
+    ),
+    "data.inventory.sensitivity_limit": (
+        "Solo cuentan las respuestas estructuradas con fuente; las respuestas antiguas en "
+        "texto libre no cuentan. No tener una declaración no implica que el almacén "
+        "no sea sensible."
+    ),
+    "data.inventory.sensitivity_incomplete": (
+        "Límite: no se pudieron leer algunos registros de la bitácora; "
+        "las declaraciones de sensibilidad podrían estar incompletas."
+    ),
+    "data.inventory.sensitivity_ref": " (bitácora #{seq})",
+    "data.sensitivity.label": "Sensibilidad declarada: {status}",
+    "data.sensitivity.yes": "sí",
+    "data.sensitivity.no": "no",
+    "data.sensitivity.unresolved": "sin resolver",
+    "data.sensitivity.none": "sin declaración",
+    "data.inventory.scope": "Cobertura regional de las regiones habilitadas: {status}.",
+    "data.enabled_region_coverage": "Estado de la cobertura regional habilitada: {status}.",
+    "data.inventory.scope_detail": "Cobertura regional del inventario: {status}.",
+    "data.no_derived_facts": "Límite: no se han definido hechos derivados para este apartado.",
+    "data.encryption.rest.summary": (
+        "Resumen: {count} almacenes | cifrados={on}; sin cifrar={off}; desconocidos={unknown}."
+    ),
+    "data.encryption.transit.summary": (
+        "Resumen: {count} almacenes | exigido={on}; no exigido={off}; desconocido={unknown}."
+    ),
+    "data.encryption.filters": (
+        "Filtros: coincidencia exacta de region (incluida unknown), resource_type (código del "
+        "tipo) y resources (identificadores guardados). La cobertura y los límites son de toda "
+        "la cuenta."
+    ),
+    "data.encryption.rest.limits": (
+        "S3 y DynamoDB siempre cifran en reposo; la ausencia de configuración no identifica "
+        "la clave ni constituye un hallazgo. La configuración describe el almacenamiento, no "
+        "los objetos históricos ni el cifrado de la aplicación. Consulte el ciclo de vida de "
+        "las claves en 7.3 y los secretos y parámetros en 7.6."
+    ),
+    "data.encryption.transit.limits": (
+        "Límite: solo se evalúan las políticas de acceso directo a buckets S3 y los parámetros "
+        "guardados y aplicados de PostgreSQL y de la familia MySQL en RDS. Las denegaciones "
+        "parciales o condicionales y los parámetros ausentes, pendientes o contradictorios no "
+        "demuestran que se exija el cifrado. Un certificado no demuestra que se exija TLS. No se "
+        "prueban conexiones, vías alternativas ni permisos efectivos. No se evalúa el tránsito "
+        "de DynamoDB, SQS, SNS, EFS ni EBS."
+    ),
+    "data.encryption.outside": (
+        "Fuera del inventario: Redshift, OpenSearch, ElastiCache, Kinesis, MSK, DocumentDB y "
+        "Neptune. Consulte 2.6 y 2.9 para la exposición pública."
+    ),
+    "data.encryption.rest.provisional": (
+        "Solo se proponen almacenes con ausencia de cifrado verificada (gravedad alta "
+        "provisional); los valores predeterminados regionales de EBS desactivados no constituyen "
+        "hallazgos."
+    ),
+    "data.encryption.transit.provisional": (
+        "Solo se proponen configuraciones que de forma verificada no exigen conexiones cifradas "
+        "(gravedad media provisional). Esto no demuestra acceso alcanzable en texto claro."
+    ),
+    "data.encryption.gaps": (
+        "Límite: evidencia incompleta ({counts}); fuentes afectadas: {sources}."
+    ),
+    "data.encryption.unknown": (
+        "Límite: {count} almacenes con estado de cifrado desconocido; {regions} buckets con "
+        "ubicación desconocida. Los ajustes ausentes, ilegibles o contradictorios no indican "
+        "que todo esté en orden."
+    ),
+    "data.encryption.unknown_keys": (
+        "Límite: {count} configuraciones de almacenes o valores regionales tienen una clave "
+        "desconocida o no identifican quién la administra."
+    ),
+    "data.encryption.unknown_certs": (
+        "Límite: faltan la autoridad certificadora o su caducidad en {count} filas de bases "
+        "de datos."
+    ),
+    "data.encryption.not_applicable": (
+        "Propuesta de no aplicabilidad: ausencia verificada en toda la cuenta de los almacenes "
+        "que revisa este punto."
+    ),
+    "data.encryption.no_rows": "No hay almacenes que coincidan en la evidencia guardada.",
+    "data.encryption.coverage": "Cobertura | {source} | {region} | {status}",
+    "data.encryption.row": "Almacén | {kind} | {region} | {resource} | {state}",
+    "data.encryption.default": "Valor predeterminado regional de EBS | {region} | {state} | {key}",
+    "data.encryption.default.on": "habilitado",
+    "data.encryption.default.off": "deshabilitado",
+    "data.encryption.page_start": "Página fuera de rango; la numeración empieza en 1.",
+    "data.encryption.key": "Clave: {key} ({manager})",
+    "data.encryption.manager.aws": "KMS administrada por AWS",
+    "data.encryption.manager.owned": "propiedad de AWS",
+    "data.encryption.manager.customer": "KMS administrada por el cliente",
+    "data.encryption.manager.unknown": "clave desconocida o sin administrador identificado",
+    "data.encryption.certificate": "Autoridad del certificado: {ca}; caducidad: {expiry}",
+    "data.encryption.rest.on": "cifrado",
+    "data.encryption.rest.off": "sin cifrar",
+    "data.encryption.rest.unknown": "desconocido",
+    "data.encryption.transit.on": "exigido",
+    "data.encryption.transit.off": "no exigido",
+    "data.encryption.transit.unknown": "desconocido",
+    "data.encryption.rest.finding_title": "Almacenes de datos sin cifrado en reposo",
+    "data.encryption.rest.finding_hint": (
+        "Gravedad alta provisional: la configuración guardada muestra almacenamiento sin cifrar en:"
+    ),
+    "data.encryption.transit.finding_title": "Almacenes de datos que no exigen conexiones cifradas",
+    "data.encryption.transit.finding_hint": (
+        "Gravedad media provisional: los almacenes no exigen conexiones cifradas según la "
+        "configuración guardada. Esto no demuestra que un cliente pueda acceder en texto claro:"
+    ),
+    "data.encryption.withheld": "Evidencia de cifrado omitida por el control de privacidad.",
+    "data.encryption.unavailable": (
+        "Evidencia de cifrado guardada no disponible; cobertura desconocida."
+    ),
+    "data.inventory.withheld": "Inventario omitido por el control de privacidad.",
+    "data.retention.summary": (
+        "Filas de retención: {count} | Por tipo: {counts} | Regiones: {regions}"
+    ),
+    "data.retention.filters": (
+        "Filtros: region, resource_type (código del tipo), resources (identificadores exactos o "
+        "referencias de registros mostradas). Consulte los nombres ocultos por privacidad en la "
+        "evidencia citada."
+    ),
+    "data.retention.limits": (
+        "Límites: Pregunte al cliente por la retención que depende de la aplicación y las fechas "
+        "TTL de cada elemento; la configuración no demuestra que los datos se borren. Los filtros "
+        "de S3 pueden cubrir solo parte de un bucket; la caducidad de las versiones actuales y "
+        "anteriores es distinta. La retención de copias de RDS y los planes de AWS Backup sin "
+        "vincular no establecen la caducidad de los datos primarios. No se verifican destinos de "
+        "entrega ni otros sistemas de registros. Los grupos de registros y planes solo muestran "
+        "estado; la declaración estructurada de sensibilidad se aplica a los almacenes de 7.1."
+    ),
+    "data.retention.no_findings": (
+        "Sin hallazgos propuestos en la selección; una falta de evidencia no demuestra conformidad."
+    ),
+    "data.retention.proposals": "Hallazgos propuestos: {count} (gravedad baja, provisional).",
+    "data.retention.not_applicable": (
+        "Propuesta de no aplicabilidad: ausencia verificada en la cuenta de almacenes revisados "
+        "y grupos de registros."
+    ),
+    "data.retention.no_rows": "No hay filas de retención guardadas que coincidan con la selección.",
+    "data.retention.details": "Detalles completos con citas: páginas 2–{total}.",
+    "data.retention.withheld": "Configuración de retención retenida por el control de privacidad.",
+    "data.retention.unavailable": (
+        "Configuración de retención guardada no disponible; la retención es desconocida."
+    ),
+    "data.retention.finding_title": "Almacén declarado sensible sin caducidad configurada",
+    "data.retention.finding_description": (
+        "{row}. Pregunte al cliente qué define la retención y el borrado."
+    ),
+    "data.retention.value.unknown": "Desconocido",
+    "data.retention.value.application": "Depende de la aplicación; sin verificar",
+    "data.retention.value.days": "{amount} días",
+    "data.retention.value.never": "No caduca",
+    "data.retention.value.no_lifecycle": "Sin reglas de ciclo de vida de S3 habilitadas",
+    "data.retention.value.whole_current": (
+        "Caducidad de objetos actuales en S3: regla para todo el bucket"
+    ),
+    "data.retention.value.filtered_current": (
+        "Caducidad de objetos actuales en S3: solo reglas filtradas en la evidencia guardada"
+    ),
+    "data.retention.value.current_unknown": (
+        "No se pudo establecer la caducidad de los objetos actuales en S3"
+    ),
+    "data.retention.value.rule_enabled": "Habilitada",
+    "data.retention.value.rule_disabled": "Deshabilitada",
+    "data.retention.value.whole_bucket": "Todo el bucket",
+    "data.retention.value.filtered": "Filtrada",
+    "data.retention.value.expiry_days": "Objetos actuales: {amount} días",
+    "data.retention.value.expiry_date": "Objetos actuales: {amount}",
+    "data.retention.value.noncurrent_days": "Versiones anteriores: {amount} días",
+    "data.retention.value.retain_versions": (
+        "Conserva {amount} de las versiones anteriores más recientes"
+    ),
+    "data.retention.value.delete_marker": "Limpieza de marcadores de borrado caducados",
+    "data.retention.value.ttl_enabled": "TTL habilitado; la fecha se define en cada elemento",
+    "data.retention.value.ttl_disabled": "TTL deshabilitado",
+    "data.retention.value.ttl_enabling": "TTL en proceso de habilitación",
+    "data.retention.value.ttl_disabling": "TTL en proceso de deshabilitación",
+    "data.retention.value.sqs_seconds": "Retención de mensajes: {amount} segundos",
+    "data.retention.value.sns_days": "Retención del archivo FIFO: {amount} días",
+    "data.retention.value.sns_standard": "Tema estándar; sin archivo FIFO",
+    "data.retention.value.sns_disabled": "Archivo FIFO sin configurar",
+    "data.retention.value.rds_days": (
+        "Retención de copias automáticas: {amount} días (no indica la caducidad de datos)"
+    ),
+    "data.retention.value.backup_plan": (
+        "Plan de copias de seguridad; consulte la retención por regla y copia"
+    ),
+    "data.retention.value.backup_after_copy": "Borrar después de copiar",
+    "data.retention.rule.lifecycle_rule": "Regla de ciclo de vida {index}",
+    "data.retention.rule.backup_rule": "Regla de copia de seguridad {index}",
+    "data.retention.rule.backup_copy": "Copia de respaldo {index}",
+    "data.recovery.summary": "Filas de recuperación: {count}",
+    "data.recovery.by_type": "Por tipo de almacén: {counts}",
+    "data.recovery.by_region": "Por región: {counts}",
+    "data.recovery.declared": (
+        "Declarados sensibles (almacenes seleccionados): {counts}. Solo un sí tipado y con "
+        "fuente en el libro diario permite proponer hallazgos; las respuestas en texto libre "
+        "no cuentan."
+    ),
+    "data.recovery.filters": (
+        "Filtros: región exacta (incluida unknown), identificador guardado y/o código de tipo "
+        "de almacén."
+    ),
+    "data.recovery.limits": (
+        "Límites: la evidencia ausente, fallida, antigua o parcial implica un estado desconocido, "
+        "no un resultado limpio. AWS Backup enumera recursos respaldados anteriormente en la "
+        "región del almacén; su presencia o ausencia no demuestra protección vigente ni "
+        "descarta otras vías. No se verifican asignaciones de planes, copias en otras regiones "
+        "o cuentas, instantáneas independientes (incluidas las de EBS/DLM), retenciones por objeto "
+        "en S3 ni pruebas de restauración. En S3 se muestra la configuración de Object Lock, "
+        "no la protección de cada objeto. La retención de copias de RDS indica la configuración "
+        "de PITR, no un punto de restauración disponible. En DynamoDB el estado de las copias "
+        "continuas es distinto del de PITR. La retención de colas y temas está en 7.10; solo "
+        "se cubren tipos inventariados (véase 7.1). Un guion indica un control no aplicable."
+    ),
+    "data.recovery.gaps": "Límite: {evidence} | {counts}.",
+    "data.recovery.compact_gaps": "Límites por evidencia: {evidence}. Por estado: {counts}.",
+    "data.recovery.coverage": "Cobertura | {evidence} | {region} | {status}",
+    "data.recovery.row": (
+        "{kind} | {region} | {resource} | Versionado: {versioning} | Protección contra borrado: "
+        "{deletable} | Copias: {backups} | PITR: {pitr} | Retroceso: {backtrack} | "
+        "AWS Backup: {service}"
+    ),
+    "data.recovery.proposal_summary": (
+        "Hallazgo propuesto para {count} almacén(es) seleccionado(s) declarado(s) sensible(s) "
+        "con una brecha explícita de configuración. Severidad media, provisional."
+    ),
+    "data.recovery.no_rows": (
+        "No hay filas de recuperación guardadas que coincidan con la selección."
+    ),
+    "data.recovery.no_findings": (
+        "Sin hallazgos propuestos para estas filas; no es un resultado limpio."
+    ),
+    "data.recovery.no_stores": (
+        "No hay almacenes guardados en el inventario actual; la recuperación es desconocida."
+    ),
+    "data.recovery.details": ("Filas de detalle (completas, con citas) en las páginas 2-{total}."),
+    "data.recovery.not_applicable": (
+        "No aplicable: ausencia verificada en toda la cuenta de almacenes inventariados."
+    ),
+    "data.recovery.withheld": (
+        "Configuración de recuperación omitida por el control de privacidad."
+    ),
+    "data.recovery.unavailable": (
+        "Configuración de recuperación guardada no disponible; recuperación desconocida."
+    ),
+    "data.recovery.finding_title": (
+        "Brecha de recuperación en un almacén declarado sensible (media provisional)"
+    ),
+    "data.recovery.status.collected": "Recopilada",
+    "data.recovery.status.collected_empty": "Recopilada, sin recursos",
+    "data.recovery.status.not_collected": "Sin recopilar",
+    "data.recovery.status.access_denied": "Acceso denegado",
+    "data.recovery.status.error": "Error de recopilación",
+    "data.recovery.status.malformed": "Evidencia malformada",
+    "data.recovery.status.partial": "Parcial",
+    "data.recovery.status.service_disabled": "Servicio deshabilitado",
+    "data.recovery.status.unverified_source": "Fuente no verificada",
+    "data.recovery.status.unknown": "desconocido",
+    "data.recovery.versioning.enabled": "Habilitado",
+    "data.recovery.versioning.suspended": "Suspendido",
+    "data.recovery.versioning.never_configured": "Nunca configurado",
+    "data.recovery.versioning.disabled": "Deshabilitado",
+    "data.recovery.versioning.not_applicable": "—",
+    "data.recovery.versioning.unknown": "Desconocido",
+    "data.recovery.deletable.protected": "Protegido",
+    "data.recovery.deletable.unprotected": "No protegido",
+    "data.recovery.deletable.not_applicable": "—",
+    "data.recovery.deletable.unknown": "Desconocido",
+    "data.recovery.backups.enabled": "Habilitadas",
+    "data.recovery.backups.disabled": "Deshabilitadas",
+    "data.recovery.backups.not_configured": "No configuradas",
+    "data.recovery.backups.not_applicable": "—",
+    "data.recovery.backups.unknown": "Desconocido",
+    "data.recovery.pitr.enabled": "Habilitada",
+    "data.recovery.pitr.disabled": "Deshabilitada",
+    "data.recovery.pitr.not_applicable": "—",
+    "data.recovery.pitr.unknown": "Desconocida",
+    "data.recovery.service.recovery_point_saved": (
+        "Incluido en AWS Backup con un ARN de punto guardado"
+    ),
+    "data.recovery.service.not_in_backup": "Fuera de la lista guardada de AWS Backup",
+    "data.recovery.service.declared_no_recovery_point": (
+        "Incluido en AWS Backup sin punto de recuperación guardado"
+    ),
+    "data.recovery.service.not_applicable": "—",
+    "data.recovery.service.unknown": "Desconocido",
+    "data.inventory.unavailable": "Inventario guardado no disponible; cobertura desconocida.",
+    "data.inventory.bucket_region": (
+        "Límite: no se ha verificado la región del bucket para {count} buckets inventariados; "
+        "se indica como unknown (desconocida)."
+    ),
+    "data.inventory.bucket_mismatch": (
+        "Límite: la evidencia de ubicación incluye {count} buckets que no constan en el "
+        "inventario; las instantáneas no coinciden."
+    ),
+    "data.inventory.coverage": "Cobertura de inventario | {kind} | {region} | {status}",
+    "data.inventory.gaps": "Brechas de inventario para {kind} (recuento de regiones): {counts}",
+    "data.inventory.not_applicable": (
+        "Propuesta de no aplicabilidad para 7.1: inventario vacío verificado para todos los "
+        "tipos cubiertos en las regiones habilitadas y a nivel global."
+    ),
+    "data.inventory.row": "Almacén | {kind} | {region} | {resource}",
+    "data.inventory.name_hint": "Indicio por nombre: {hints}",
+    "data.inventory.details": (
+        "Detalles: las páginas 2–{total} incluyen todas las filas que coinciden y la cobertura "
+        "de la evidencia."
+    ),
+    "data.script.7.1.question": (
+        "¿Qué almacenes de datos aparecen en el inventario guardado, en qué regiones y cuáles "
+        "podrían contener datos sensibles?"
+    ),
+    "data.script.7.1.why": (
+        "El auditor necesita saber dónde pueden estar los datos antes de evaluar su protección, "
+        "sin confundir la falta de inventario ni un indicio con una prueba."
+    ),
+    "data.script.7.1.background": (
+        "Use phase_facts para 7.1. Consulte recuentos, primeras filas y límites en la primera "
+        "página. Filtre por región, código de tipo o identificador guardado exactos; cada fila "
+        "de detalle cita su evidencia. La ubicación de un bucket procede solo de evidencia de "
+        "ubicación de S3; de lo contrario, su región es desconocida. Aquí no se recopilan "
+        "etiquetas de clasificación. Los nombres son indicios, no declaraciones. Pregunte al "
+        "cliente por la sensibilidad del almacén indicando su tipo, identificador y región "
+        "exactos. Registre la respuesta del cliente con quién la dio o de qué comunicación "
+        "procede, como declaración del auditor en la bitácora. Consulte 7.3 para las claves y "
+        "7.6 para los secretos y parámetros. Solo proponga no aplicabilidad si se verifica la "
+        "ausencia de almacenes inventariados en toda la cuenta."
+        " Para una respuesta estructurada, registre la identidad exacta y si el almacén es "
+        "sensible (sí, no o sin resolver). La primera página muestra los recuentos por estado; "
+        "las respuestas antiguas en texto libre no cuentan."
+    ),
+    "data.script.7.2.question": (
+        "¿Qué almacenes están cifrados en reposo y quién administra sus claves?"
+    ),
+    "data.script.7.2.why": "El cifrado y el control del descifrado son protecciones distintas.",
+    "data.script.7.2.background": (
+        "Distinga las claves administradas por AWS de las administradas por el cliente y revise "
+        "los valores regionales por defecto de los nuevos volúmenes EBS. S3 y DynamoDB cifran "
+        "en reposo sin una configuración explícita. Declare como límite la configuración que "
+        "no pueda verificar."
+        " Use phase_facts para 7.2: revise los recuentos y límites en la primera página y las "
+        "citas en el detalle. Filtre por región, tipo o identificador exacto. Solo un almacén "
+        "sin cifrado verificado es un hallazgo (gravedad alta provisional); el valor "
+        "regional de EBS es contexto. Proponga no aplicabilidad solo ante una ausencia verificada."
+    ),
+    "data.script.7.3.question": (
+        "¿Qué claves existen, en qué estado están, cómo rotan y qué almacenes dependen de ellas?"
+    ),
+    "data.script.7.3.why": (
+        "Las claves deshabilitadas o pendientes de eliminación pueden afectar la lectura y "
+        "la recuperación."
+    ),
+    "data.script.7.3.background": (
+        "Use phase_facts para 7.3. Empiece por el resumen y los límites de la primera página. "
+        "Filtre por región, clave, alias o tipo de dependencia y consulte las filas con citas. "
+        "Revise las claves deshabilitadas o pendientes de eliminación, sus dependencias "
+        "guardadas y las regiones sin recursos no predeterminados. Trate las referencias externas "
+        "como tales, sin inferir el uso ni el estado de la clave. Solo la rotación automática "
+        "desactivada de una clave simétrica de cliente habilitada y compatible se propone como "
+        "hallazgo medio provisional."
+    ),
+    "data.script.7.4.question": (
+        "¿Quién figura como administrador o usuario de cada clave y mediante qué políticas "
+        "o concesiones?"
+    ),
+    "data.script.7.4.why": (
+        "La administración de claves y el descifrado no tienen por qué corresponder a las "
+        "mismas identidades."
+    ),
+    "data.script.7.4.background": (
+        "Use phase_facts para 7.4: empiece por el resumen y los límites y filtre por región, "
+        "clave, principal o tipo. Use las filas con citas, sin pedir el texto heredado. "
+        "Compare las declaraciones de administración y uso y confirme los principales "
+        "posiblemente obsoletos. Revise las operaciones sensibles, los permisos destructivos, "
+        "el material importado, la delegación y la administración sin restricciones. "
+        "No son hallazgos ni demuestran acceso efectivo. Solo se proponen políticas abiertas "
+        "a cualquier principal (crítico provisional) y acceso compartido con cuentas externas "
+        "sin relación conocida (medio provisional). Confirme la relación con el cliente."
+    ),
+    "data.script.7.5.question": (
+        "¿Qué identidades tienen vías declaradas de lectura o descifrado directas, "
+        "administrativas o indirectas?"
+    ),
+    "data.script.7.5.why": (
+        "Una política aislada puede ocultar vías administrativas o a través de cargas de trabajo."
+    ),
+    "data.script.7.5.background": (
+        "Use phase_facts en 7.5. Lea primero el resumen y los límites de la página 1. Cruce los "
+        "almacenes de 7.1 con la evidencia guardada de 5.10 y 6.4 y las declaraciones "
+        "administrativas del repertorio indicado. Revise las citas y filtre por almacén, identidad "
+        "o ruta (route). Si hay declaraciones estructuradas afirmativas de 7.1, revise solo esos "
+        "almacenes; si no, revise todos los inventariados. Las rutas son señales declaradas, "
+        "no acceso efectivo ni hallazgos."
+    ),
+    "data.script.7.6.question": "¿Cómo se almacenan, rotan y comparten los secretos y parámetros?",
+    "data.script.7.6.why": (
+        "Los secretos de larga duración y los parámetros sensibles guardados como texto pueden "
+        "exponer credenciales."
+    ),
+    "data.script.7.6.background": (
+        "Use phase_facts para 7.6: la primera página resume los recuentos, los filtros exactos "
+        "y los límites. Revise en las filas citadas la rotación, la función, la clave, el último "
+        "acceso y las declaraciones de las políticas. Distinga String y StringList de "
+        "SecureString. La clave de otra cuenta es solo contexto de configuración. Proponga como "
+        "crítico solo un permiso abierto a cualquier principal; como medio, cuentas externas sin "
+        "una relación conocida o rotación desactivada o vencida. En las propuestas provisionales, "
+        "confirme la relación con cada cuenta externa. No interprete datos ausentes como seguros. "
+        "Este punto no muestra valores de parámetros; nunca se leen valores de secretos."
+        " Consulte los límites de cobertura de cada fuente, identificada entre corchetes, "
+        "por separado del alcance regional de la captura completa."
+    ),
+    "data.script.7.7.question": (
+        "¿Dónde sugieren los marcadores guardados que hay credenciales en texto claro en la "
+        "configuración?"
+    ),
+    "data.script.7.7.why": (
+        "Quien puede leer la configuración podría ver credenciales que deberían estar en un "
+        "gestor de secretos."
+    ),
+    "data.script.7.7.background": (
+        "Use phase_facts para 7.7. Empiece por los recuentos, la cobertura por fuente y sus "
+        "límites. Filtre por región o código exacto de fuente y consulte el detalle citado. Se "
+        "muestran solo los recursos, campos y rutas estructurales validados, nunca valores. Los "
+        "marcadores se proponen como "
+        "hallazgos de gravedad alta provisional; confirme con el cliente antes de aceptarlos. "
+        "Compruebe el inventario de AWS Secrets Manager y confirme qué gestor está aprobado. "
+        "La auditoría lee en memoria los valores de parámetros en texto claro y no guarda ninguno. "
+        "Las referencias simples de shell, incluso en encabezados HTTP de scripts de arranque, "
+        "no son marcadores por sí solas. Tampoco lo es un valor con formato de identificador en "
+        "un campo nombrado como tal. Las formas conocidas de credenciales se siguen detectando. "
+        "Solo se reconocen sustituciones de comandos de lectura en formas limitadas. Los valores "
+        "con signo de dólar y letras minúsculas en variables de entorno y parámetros de texto "
+        "se siguen evaluando como posibles credenciales. Los tokens de webhooks y bots en las "
+        "rutas de URL, los sufijos de ARN con aspecto de credencial y las URL en campos con "
+        "nombres de secreto pueden generar marcadores. "
+        "Revise solo el tipo, la ubicación y la longitud del marcador, nunca el valor. Registre "
+        "los falsos positivos como decisiones sobre hallazgos. Declare las fuentes ilegibles y "
+        "fuera de alcance; no inspeccione código, archivos ni capas de imágenes. La cobertura "
+        "es parcial si se omiten valores de más de 16 384 caracteres o nombres de parámetros "
+        "de SSM que empiezan por aws o ssm después de la barra inicial. Los datos de arranque "
+        "binarios no compatibles y los parámetros enmascarados de CloudFormation no son legibles. "
+        "Nunca siga referencias a valores de secretos administrados. No se inspeccionan las "
+        "plataformas de aplicaciones, las etapas de API, la orquestación, los argumentos de Glue, "
+        "las etiquetas ni las descripciones. Se revisan hasta 500 marcadores por fuente y región; "
+        "si se omiten marcadores adicionales, la cobertura es parcial. Se ocultan los nombres "
+        "que parecen tokens o no tienen un formato conservador. Mantenga la clave local junto "
+        "al proyecto: si se pierde o queda inutilizable, restaure la original para conservar "
+        "las decisiones sobre las propuestas existentes."
+    ),
+    "data.script.7.8.question": "¿Qué almacenes exigen conexiones cifradas?",
+    "data.script.7.8.why": (
+        "Un cliente puede enviar texto claro si se admite el cifrado, pero no se exige."
+    ),
+    "data.script.7.8.background": (
+        "Revise los grupos de parámetros de las bases de datos, la configuración de "
+        "certificados y las condiciones de políticas de buckets que deniegan el transporte "
+        "no cifrado. Declare lo que no pueda verificar."
+        " Use phase_facts para 7.8: la primera página resume los recuentos y límites y el "
+        "detalle cita cada fila. Filtre por región, tipo o identificador exacto. Un certificado "
+        "no demuestra que se exija TLS, y los parámetros pendientes y las denegaciones parciales "
+        "no bastan. Una configuración verificada que no exige cifrado es un hallazgo de gravedad "
+        "media provisional, no una prueba de acceso efectivo. Proponga no aplicabilidad solo ante "
+        "una ausencia verificada de los almacenes revisados."
+    ),
+    "data.script.7.9.question": (
+        "¿Se pueden recuperar los datos tras un borrado accidental o malicioso?"
+    ),
+    "data.script.7.9.why": (
+        "Las copias de seguridad, la recuperación a un punto en el tiempo, la protección contra "
+        "borrado y el versionado cubren riesgos distintos."
+    ),
+    "data.script.7.9.background": (
+        "Lea el elemento 7.9 con phase_facts. Revise primero el resumen y los límites de la "
+        "página 1. Consulte las filas citadas de versionado, protección contra borrado, copias, "
+        "PITR y AWS Backup; filtre por región, identificador o tipo exactos. Registre la respuesta "
+        "tipada sobre sensibilidad en 7.1. Solo un sí permite proponer un hallazgo medio "
+        "provisional ante una brecha demostrada. No pruebe la restauración."
+    ),
+    "data.script.7.10.question": (
+        "¿Qué define cuánto tiempo se conservan los datos o cuándo caducan?"
+    ),
+    "data.script.7.10.why": (
+        "Sin una decisión de retención, los datos sensibles pueden conservarse más tiempo "
+        "del necesario."
+    ),
+    "data.script.7.10.background": (
+        "Lea el elemento 7.10 con phase_facts. Revise los recuentos y los límites de la primera "
+        "página; filtre por región, tipo o identificador exacto. Consulte las filas con citas del "
+        "ciclo de vida de S3, TTL de DynamoDB, retención de colas, archivo de temas y registros de "
+        "CloudWatch. Un listado vacío verificado no requiere consultas por recurso. "
+        "Separe la retención de copias de RDS y de reglas y copias de AWS Backup de la "
+        "caducidad de los datos primarios. Pregunte al cliente por la retención que depende de la "
+        "aplicación. Solo un sí en la declaración estructurada de 7.1 permite proponer un hallazgo "
+        "de gravedad baja y provisional ante una carencia demostrada. La evidencia ausente, "
+        "fallida o antigua es un límite."
+    ),
+    "data.script.7.11.question": (
+        "¿Qué almacenes, copias, instantáneas o claves se comparten con otras cuentas y "
+        "por qué vía?"
+    ),
+    "data.script.7.11.why": (
+        "Las cuentas externas pueden tener una vía de acceso que no depende de ninguna "
+        "identidad de esta cuenta."
+    ),
+    "data.script.7.11.background": (
+        "Use phase_facts para 7.11: empiece por el resumen, los filtros exactos y los límites "
+        "de la primera página. Cada vía cita la evidencia guardada e identifica la cuenta externa. "
+        "Compare permisos de instantáneas e imágenes, políticas de buckets, tablas, secretos y "
+        "claves, políticas de puntos de acceso, señales de Access Analyzer y replicación. No "
+        "solicite documentos de políticas heredados. Confirme la relación con el cliente; solo "
+        "las claves o los secretos sin relación conocida pueden dar lugar a hallazgos "
+        "provisionales de gravedad media. Remita a 2.6 y 2.9 para la exposición pública."
+    ),
+    "data.script.7.12.question": (
+        "¿Hay un servicio activo de descubrimiento de datos sensibles y qué trabajos de "
+        "clasificación existen?"
+    ),
+    "data.script.7.12.why": (
+        "La cobertura del descubrimiento muestra dónde ha buscado el cliente datos sensibles."
+    ),
+    "data.script.7.12.background": (
+        "Revise el estado del servicio y los trabajos de clasificación guardados. No deduzca "
+        "el contenido de los objetos."
+    ),
+    "data.script.7.13.question": (
+        "¿Qué recuentos de descubrimiento o marcadores de credenciales indican posibles datos "
+        "sensibles en ubicaciones inesperadas?"
+    ),
+    "data.script.7.13.why": (
+        "Las ubicaciones inesperadas merecen verificarse sin exponer los datos del cliente."
+    ),
+    "data.script.7.13.background": (
+        "Use los recuentos por tipo, gravedad y bucket, y los marcadores de 7.7. Nunca muestre "
+        "claves de objetos, muestras o el contenido de hallazgos. Declare el límite si el "
+        "servicio de descubrimiento está inactivo."
+    ),
     "compute.objective": (
         "Determinar qué ejecuta código en la cuenta, con qué identidad, sobre qué software "
         "y si se mantiene ese software."

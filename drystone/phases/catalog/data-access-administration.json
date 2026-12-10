@@ -1,0 +1,10 @@
+{
+  "s3_bucket": [
+    "s3:PutBucketPolicy", "s3:PutBucketAcl", "s3:DeleteBucketPolicy", "s3:PutBucketPublicAccessBlock"
+  ],
+  "s3_access_point": ["s3:PutAccessPointPolicy"],
+  "dynamodb_table": ["dynamodb:PutResourcePolicy", "dynamodb:DeleteResourcePolicy"],
+  "sqs_queue": ["sqs:SetQueueAttributes", "sqs:AddPermission", "sqs:RemovePermission"],
+  "sns_topic": ["sns:SetTopicAttributes", "sns:AddPermission", "sns:RemovePermission"],
+  "kms": ["kms:PutKeyPolicy", "kms:CreateGrant", "kms:RevokeGrant", "kms:RetireGrant"]
+}

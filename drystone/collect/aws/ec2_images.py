@@ -4,7 +4,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from itertools import batched
+from itertools import islice
 
 from drystone.audit.raw import _format_utc
 from drystone.collect.base import Collector, _build_entry
@@ -18,6 +18,13 @@ _ACTION = ("ec2:DescribeImages",)
 # small batches of the image-id filter so paging works and invisible IDs do
 # not turn otherwise successful batches into InvalidAMIID.NotFound errors.
 _BATCH_SIZE = 100
+
+
+def _batched(iterable, size):
+    # itertools.batched is 3.12+; the project supports 3.11.
+    iterator = iter(iterable)
+    while batch := tuple(islice(iterator, size)):
+        yield batch
 
 
 def _creation_date(value):
@@ -81,7 +88,7 @@ class _ImageArchive:
 
 def _read_images(client, ids):
     found = {}
-    for batch in batched(ids, _BATCH_SIZE):
+    for batch in _batched(ids, _BATCH_SIZE):
         expected = set(batch)
         tokens = set()
         for page in client.get_paginator("describe_images").paginate(

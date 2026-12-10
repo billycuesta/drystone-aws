@@ -18,6 +18,7 @@ from drystone.logbook.models import (
     LogbookError,
     Note,
     NoteBasis,
+    SensitivityAnswer,
     validate_external_reference_url,
 )
 from drystone.logbook.store import (
@@ -132,6 +133,7 @@ class ClientAnswer(Annotation):
     question_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     answer: str
     source: str
+    sensitivity: SensitivityAnswer | None = None
 
 
 class ScopeDecisionAnnotation(Annotation):
@@ -347,6 +349,10 @@ def clean(
             changes.update(question=_prose(annotation.question), reason=_prose(annotation.reason))
         case ClientAnswer():
             changes.update(answer=_prose(annotation.answer), source=_prose(annotation.source))
+            if annotation.sensitivity is not None:
+                identifier = annotation.sensitivity.store.identifier
+                if safe_text(identifier) != identifier:
+                    raise ValueError("unsafe annotation data")
         case ScopeDecisionAnnotation():
             if not annotation.explicit:
                 raise ValueError("scope decision must be explicit")
@@ -622,6 +628,7 @@ def write_annotation(
                     "turn_id": turn_id,
                     "client_request_id": annotation.question_id,
                     "client_answer_source": annotation.source,
+                    "sensitivity": annotation.sensitivity,
                     "depends_on": [annotation.question_id],
                 },
             )

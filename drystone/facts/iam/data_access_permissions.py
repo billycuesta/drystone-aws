@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Collection, Mapping
+from functools import partial
 
 from drystone.audit.data_access_archive import (
     CLUSTER_AUTH_KEY,
@@ -182,7 +183,7 @@ def _policy_review(record, actions):
     return result
 
 
-def _key_policies(record):
+def _key_policies(record, actions=ACTIONS_BY_FAMILY[DECRYPTION]):
     policies = record.get("Policies")
     if not isinstance(policies, (list, tuple)):
         return {"status": "malformed", "policies": []}
@@ -190,7 +191,7 @@ def _key_policies(record):
         return {"status": "verified absence", "policies": []}
     reviews = []
     for policy in policies:
-        review = _policy_review(policy, ACTIONS_BY_FAMILY[DECRYPTION])
+        review = _policy_review(policy, actions)
         if isinstance(policy, Mapping) and isinstance(name := policy.get("PolicyName"), str):
             review["policy"] = name
         reviews.append(review)
@@ -246,13 +247,21 @@ def _inventory(capture, key, identifier):
     return set(records), {"status": "malformed" if malformed else status, **_source(key, capture)}
 
 
-def _regional_review(region, captures, declarations, context):
+def _regional_review(region, captures, declarations, context, *, administration=None):
     coverage = {"region": region, "sources": {}}
     statuses = coverage["sources"]
     kms_keys, statuses[KEYS] = _inventory(captures.get(KEYS), KEYS, "KeyId")
     secrets, statuses[SECRETS] = _inventory(captures.get(SECRETS), SECRETS, "ARN")
     for key, group, expected, inventory, review in (
-        (KEY_POLICIES, "kms_key_policies", (list, tuple), kms_keys, _key_policies),
+        (
+            KEY_POLICIES,
+            "kms_key_policies",
+            (list, tuple),
+            kms_keys,
+            _key_policies
+            if administration is None
+            else partial(_key_policies, actions=administration["kms"]),
+        ),
         (GRANTS, "kms_grants", (list, tuple), kms_keys, _key_grants),
         (SECRET_POLICIES, "secrets_manager_policies", Mapping, secrets, _secret_policy),
     ):
@@ -283,7 +292,10 @@ def _regional_review(region, captures, declarations, context):
         if incomplete:
             statuses[key]["status"] = "partial"
     statuses[TABLE_POLICIES_KEY] = _table_policy_review(
-        region, captures.get(TABLE_POLICIES_KEY), declarations["dynamodb_resource_policies"]
+        region,
+        captures.get(TABLE_POLICIES_KEY),
+        declarations["dynamodb_resource_policies"],
+        actions=_DYNAMODB_READS if administration is None else administration["dynamodb_table"],
     )
     statuses[PARAMETERS_KEY] = _parameter_context(
         region, captures.get(PARAMETERS_KEY), context["secure_string_parameters"]
@@ -305,7 +317,7 @@ _DYNAMODB_READS = tuple(
 )
 
 
-def _table_policy_review(region, capture, declarations):
+def _table_policy_review(region, capture, declarations, *, actions):
     status, data = _capture_data(capture, Mapping)
     source = _source(TABLE_POLICIES_KEY, capture)
     if data is None:
@@ -317,7 +329,7 @@ def _table_policy_review(region, capture, declarations):
             continue
         state = row.get("status") if isinstance(row, Mapping) else None
         if state == "readable" and isinstance(document := row.get("Policy"), Mapping):
-            result = _policy_review({"Status": "collected", "Document": document}, _DYNAMODB_READS)
+            result = _policy_review({"Status": "collected", "Document": document}, actions)
             if result["status"] != state:
                 result["read_status"] = state
         else:
@@ -363,7 +375,7 @@ _OUTSIDE = "outside confirmed regions"
 _BUCKET_GAPS = {"denied", "missing", "malformed", "not readable from the audited account"}
 
 
-def _bucket_policy(row):
+def _bucket_policy(row, actions):
     location = row.get("location")
     location_status = location.get("status") if isinstance(location, Mapping) else None
     if location_status != "readable":
@@ -383,7 +395,7 @@ def _bucket_policy(row):
             # Keep collection coverage separate from unexpanded NotAction or review gaps.
             result = _policy_review(
                 {"Status": "collected", "Document": document},
-                ("s3:GetObject", "s3:GetObjectVersion"),
+                actions,
             )
             if result["status"] != status:
                 result["read_status"] = status
@@ -393,7 +405,7 @@ def _bucket_policy(row):
     return {"status": status, "declarations": []}
 
 
-def _bucket_review(capture, declarations):
+def _bucket_review(capture, declarations, *, actions):
     listing, data = _capture_data(capture, (list, tuple))
     source = _source(BUCKET_POLICIES_KEY, capture)
     if data is None:
@@ -402,7 +414,7 @@ def _bucket_review(capture, declarations):
     for bucket, rows in sorted(records.items()):
         if len(rows) == 1:
             row = rows[0]
-            result = _bucket_policy(row)
+            result = _bucket_policy(row, actions)
             if (region := bucket_region(row.get("region"))) is not None:
                 result["region"] = region
         else:
@@ -412,7 +424,7 @@ def _bucket_review(capture, declarations):
     return {"status": "partial" if incomplete else "complete", "listing": listing, **source}
 
 
-def _resource_context(sources):
+def _resource_context(sources, *, administration=None):
     by_region = defaultdict(dict)
     for key, captures in (sources or {}).items():
         if key in REGIONAL_KEYS:
@@ -427,12 +439,15 @@ def _resource_context(sources):
     }
     context = {"secure_string_parameters": [], "rds_iam_authentication_enabled": []}
     coverage = [
-        _regional_review(region, captures, declarations, context)
+        _regional_review(region, captures, declarations, context, administration=administration)
         for region, captures in sorted(by_region.items())
     ]
     s3 = _bucket_review(
         next(iter((sources or {}).get(BUCKET_POLICIES_KEY, ())), None),
         declarations["s3_bucket_policies"],
+        actions=("s3:GetObject", "s3:GetObjectVersion")
+        if administration is None
+        else administration["s3_bucket"],
     )
     return declarations, context, coverage, s3
 

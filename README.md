@@ -15,7 +15,7 @@ Interactive version with links to the source: [docs/diagrams/drystone-claude-cod
 - **Python engine**: read-only AWS collectors, phase scripts, an append-only logbook and secret masking. It does not depend on Claude Code.
 - **Scribe** (*Stop* hook): at the end of each turn it records what belongs in the logbook.
 - **Visual mod**: welcome logo, status band above the prompt, side pane and the `/phase`, `/pending` and `/summary` commands.
-- **Project on disk** (`~/.local/share/drystone/projects/<project>/`): snapshots, logbook and state. It is the single source of truth.
+- **Project on disk** (`~/.local/share/drystone/projects/<project>/`): snapshots, logbook and state. It is the single source of truth. Treat the project directory as private. Preserve `.credential-marker-key` in private project backups: item 7.7 uses it to retain finding decisions across captures. If the file is lost or unusable, restore the original; Drystone pauses new credential proposals rather than replacing the key when proposals already exist.
 
 The assistant replies in the language of each question. The interface uses the project's language (English or Spanish), while command names and the base phase catalog are in English.
 

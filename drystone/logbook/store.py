@@ -7,9 +7,10 @@ import json
 import os
 import stat
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -36,6 +37,8 @@ from .models import (
     LogEntry,
     Note,
     ProposedFinding,
+    SensitivityValue,
+    StoreKey,
 )
 
 LOCK_TIMEOUT_SECONDS = 10.0
@@ -92,6 +95,18 @@ class ClientQuestionState:
     @property
     def is_open(self) -> bool:
         return self.answer is None and not self.request.answer.strip()
+
+
+@dataclass(frozen=True)
+class SensitivityDeclaration:
+    sensitive: SensitivityValue
+    source: str
+    note_id: str
+    note_seq: int
+
+    @property
+    def is_sensitive(self) -> bool:
+        return self.sensitive == "yes"
 
 
 @dataclass(frozen=True)
@@ -153,6 +168,24 @@ class LogbookView:
                     questions[state.request.id] = ClientQuestionState(state.request, entry)
         return questions
 
+    def sensitivity_declarations(self) -> dict[StoreKey, SensitivityDeclaration]:
+        """Return the latest active typed answer per exact inventory identity.
+
+        Compare answer sequence numbers, not question order. An unknown bucket region is
+        literal, never a wildcard. Use ``is_sensitive`` for affirmative scope only.
+        """
+        declarations: dict[StoreKey, SensitivityDeclaration] = {}
+        for state in self.client_questions().values():
+            answer = state.answer
+            if answer is None or answer.sensitivity is None or answer.client_answer_source is None:
+                continue
+            key = answer.sensitivity.store.key
+            if key not in declarations or answer.seq > declarations[key].note_seq:
+                declarations[key] = SensitivityDeclaration(
+                    answer.sensitivity.sensitive, answer.client_answer_source, answer.id, answer.seq
+                )
+        return declarations
+
 
 def _mark_corrected_findings(
     view: LogbookView, findings: dict[str, FindingState]
@@ -193,17 +226,20 @@ def _same_scope(state: FindingState, finding: Finding) -> bool:
     return (proposal.phase_id, proposal.item_id) == (finding.phase_id, finding.item_id)
 
 
+def _last_finding_number(view: LogbookView) -> int:
+    # Count from historical rows, not pending proposals. Called under the append lock.
+    return max(
+        (int(entry.finding_id[2:]) for entry in view.entries if isinstance(entry, ProposedFinding)),
+        default=0,
+    )
+
+
 def _finding_metadata(view: LogbookView, payload: Mapping[str, object]) -> dict[str, object]:
     if payload.get("type") != "proposed_finding":
         return {}
     if "finding_id" in payload:
         raise LogbookError("proposed finding id is writer-owned")
-    # Count from historical rows, not pending proposals. Called under the append lock.
-    last = max(
-        (int(entry.finding_id[2:]) for entry in view.entries if isinstance(entry, ProposedFinding)),
-        default=0,
-    )
-    return {"finding_id": f"H-{last + 1}"}
+    return {"finding_id": f"H-{_last_finding_number(view) + 1}"}
 
 
 def _check_finding_link(view: LogbookView, entry: LogEntry) -> None:
@@ -365,7 +401,12 @@ def has_item_evidence(
     return has_collected_evidence(checks)
 
 
-def _check_payload(project_dir: Path, entry: LogEntry) -> None:
+def _check_payload(
+    project_dir: Path,
+    entry: LogEntry,
+    check: Callable[[Path, Citation], CitationCheck] | None = None,
+) -> None:
+    check = check or check_citation
     citations = getattr(entry, "citations", ())
     if isinstance(entry, Hypothesis):
         citations = tuple(c for indication in entry.indications for c in indication.citations)
@@ -373,7 +414,7 @@ def _check_payload(project_dir: Path, entry: LogEntry) -> None:
     for citation in citations:
         if not isinstance(citation, (SnapshotCitation, ArtefactCitation)):
             raise LogbookError("malformed citation")
-        result = check_citation(project_dir, citation)
+        result = check(project_dir, citation)
         if not result.exists:
             raise LogbookError("citation does not exist or is invalid")
         checks.append((citation, result))
@@ -438,6 +479,9 @@ def _amendment_problem(target: LogEntry, amendment: Amendment) -> str | None:
         return "amendment cannot change a tracked finding"
     if amendment.changes is not None:
         forbidden = IMMUTABLE_AMENDMENT_FIELDS.intersection(amendment.changes)
+        # Typed answers are assertions in their own right; retract and record a new answer.
+        if isinstance(target, Note) and "sensitivity" in amendment.changes:
+            forbidden |= {"sensitivity"}
         if isinstance(target, Finding) and "finding_id" in amendment.changes:
             forbidden |= {"finding_id"}
         if isinstance(target, Note):
@@ -614,6 +658,58 @@ def _acquire_lock(fd: int, operation: int) -> None:
     )
 
 
+def _append_records(
+    project_dir: Path,
+    build: Callable[[Path, LogbookView], tuple[LogEntry, ...]],
+) -> tuple[LogEntry, ...]:
+    directory = _directory(project_dir)
+    path = directory / "logbook.jsonl"
+    if path.is_symlink():
+        raise LogbookError("refusing symlink logbook")
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise LogbookError("logbook must be a regular file")
+        _acquire_lock(fd, fcntl.LOCK_EX)
+        os.fchmod(fd, 0o600)
+        os.chmod(directory, 0o700)
+        with os.fdopen(fd, "r+b") as stream:
+            fd = -1
+            stream.seek(0)
+            data = stream.read()
+            entries = build(directory, _parse(data))
+            if not entries:
+                return entries
+            rows = b"".join(
+                json.dumps(
+                    entry.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":")
+                ).encode()
+                + b"\n"
+                for entry in entries
+            )
+            try:
+                stream.write((b"\n" if data and not data.endswith(b"\n") else b"") + rows)
+                stream.flush()
+                os.fsync(stream.fileno())
+            except OSError:
+                # Preserve pre-existing bytes on a failed append.
+                stream.seek(0)
+                stream.truncate(len(data))
+                stream.flush()
+                raise
+        if not data:
+            parent_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(parent_fd)
+            finally:
+                os.close(parent_fd)
+        return entries
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def append(
     project_dir: Path,
     entry_without_seq_id_ts: Mapping[str, object] | Callable[[LogbookView], Mapping[str, object]],
@@ -627,104 +723,108 @@ def append(
     A callable builds the payload from the locked view when its contents depend on history.
     """
     guard_error: ValueError | None = None
+
+    def build(directory, view):
+        nonlocal guard_error
+        try:
+            if guard is not None:
+                guard(view)
+            payload = (
+                entry_without_seq_id_ts(view)
+                if callable(entry_without_seq_id_ts)
+                else entry_without_seq_id_ts
+            )
+        except ValueError as exc:
+            guard_error = exc
+            raise
+        if {"seq", "id", "ts"} & payload.keys():
+            raise LogbookError("sequence, id and timestamp are writer-owned")
+        seq = view.entries[-1].seq + 1 if view.entries else 1
+        entry = ENTRY_ADAPTER.validate_python(
+            {**payload, **metadata, **_finding_metadata(view, payload), "seq": seq}
+        )
+        _check_finding_link(view, entry)
+        if isinstance(entry, Note) and entry.client_request_id is not None:
+            question = view.client_questions().get(entry.client_request_id)
+            if question is None or not question.is_open:
+                raise LogbookError("client answer must link to an open question")
+        if isinstance(entry, Discrepancy) and entry.target_id is not None:
+            disputed = view.by_id(entry.target_id)
+            if disputed is None or disputed.retracted:
+                raise LogbookError("discrepancy target must exist and be active")
+        _check_payload(directory, entry)
+        if isinstance(entry, (Judgement, ProposedFinding)):
+            problem = _dependency_problem({item.entry.id: item for item in view.current}, entry)
+            if problem is not None:
+                raise LogbookError(problem)
+        if isinstance(entry, Amendment):
+            target = view.by_id(entry.target_id)
+            if target is None:
+                raise LogbookError("amendment target must exist and not be an amendment")
+            problem = _amendment_problem(target.entry, entry)
+            if problem is not None:
+                raise LogbookError(problem)
+            if entry.changes is not None:
+                changed = _amended_entry(target.entry, entry.changes)
+                _check_payload(directory, changed)
+        if any(old.id == entry.id for old in view.entries):
+            raise LogbookError("duplicate entry id")
+        return (entry,)
+
     try:
-        directory = _directory(project_dir)
-        path = directory / "logbook.jsonl"
-        if path.is_symlink():
-            raise LogbookError("refusing symlink logbook")
         if (
             not callable(entry_without_seq_id_ts)
             and {"seq", "id", "ts"} & entry_without_seq_id_ts.keys()
         ):
             raise LogbookError("sequence, id and timestamp are writer-owned")
         metadata = {"id": id_generator(), "ts": clock()}
-        flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(path, flags, 0o600)
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise LogbookError("logbook must be a regular file")
-            _acquire_lock(fd, fcntl.LOCK_EX)
-            os.fchmod(fd, 0o600)
-            os.chmod(directory, 0o700)
-            with os.fdopen(fd, "r+b") as stream:
-                fd = -1
-                stream.seek(0)
-                data = stream.read()
-                view = _parse(data)
-                try:
-                    if guard is not None:
-                        guard(view)
-                    payload = (
-                        entry_without_seq_id_ts(view)
-                        if callable(entry_without_seq_id_ts)
-                        else entry_without_seq_id_ts
-                    )
-                except ValueError as exc:
-                    guard_error = exc
-                    raise
-                if {"seq", "id", "ts"} & payload.keys():
-                    raise LogbookError("sequence, id and timestamp are writer-owned")
-                seq = view.entries[-1].seq + 1 if view.entries else 1
-                entry = ENTRY_ADAPTER.validate_python(
-                    {**payload, **metadata, **_finding_metadata(view, payload), "seq": seq}
-                )
-                _check_finding_link(view, entry)
-                if isinstance(entry, Note) and entry.client_request_id is not None:
-                    question = view.client_questions().get(entry.client_request_id)
-                    if question is None or not question.is_open:
-                        raise LogbookError("client answer must link to an open question")
-                if isinstance(entry, Discrepancy) and entry.target_id is not None:
-                    disputed = view.by_id(entry.target_id)
-                    if disputed is None or disputed.retracted:
-                        raise LogbookError("discrepancy target must exist and be active")
-                _check_payload(directory, entry)
-                if isinstance(entry, (Judgement, ProposedFinding)):
-                    problem = _dependency_problem(
-                        {item.entry.id: item for item in view.current}, entry
-                    )
-                    if problem is not None:
-                        raise LogbookError(problem)
-                if isinstance(entry, Amendment):
-                    target = view.by_id(entry.target_id)
-                    if target is None:
-                        raise LogbookError("amendment target must exist and not be an amendment")
-                    problem = _amendment_problem(target.entry, entry)
-                    if problem is not None:
-                        raise LogbookError(problem)
-                    if entry.changes is not None:
-                        changed = _amended_entry(target.entry, entry.changes)
-                        _check_payload(directory, changed)
-                if any(old.id == entry.id for old in view.entries):
-                    raise LogbookError("duplicate entry id")
-                row = (
-                    json.dumps(
-                        entry.model_dump(mode="json"), ensure_ascii=False, separators=(",", ":")
-                    ).encode()
-                    + b"\n"
-                )
-                try:
-                    if data and not data.endswith(b"\n"):
-                        stream.write(b"\n")
-                    stream.write(row)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                except OSError:
-                    # Keep failed appends invisible as records; preserve any pre-existing bytes.
-                    stream.seek(0)
-                    stream.truncate(len(data))
-                    stream.flush()
-                    raise
-            if len(data) == 0:
-                parent_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(parent_fd)
-                finally:
-                    os.close(parent_fd)
-            return entry
-        finally:
-            if fd >= 0:
-                os.close(fd)
+        return _append_records(project_dir, build)[0]
     except (OSError, ValidationError, ValueError) as exc:
         if isinstance(exc, LogbookError) or exc is guard_error:
             raise
         raise LogbookError(f"cannot append logbook entry: {exc}") from exc
+
+
+def append_proposals(
+    project_dir: Path,
+    proposals: Callable[[LogbookView], Iterable[Mapping[str, object]]],
+) -> None:
+    """Build and validate a proposal batch under one lock before appending any rows."""
+
+    def build(directory, view):
+        seq = view.entries[-1].seq if view.entries else 0
+        last = _last_finding_number(view)
+        current = {item.entry.id: item for item in view.current}
+        ids = {entry.id for entry in view.entries}
+        check = cache(check_citation)  # Share citation checks only within this batch.
+        entries = []
+        for offset, payload in enumerate(proposals(view), 1):
+            if payload.get("type") != "proposed_finding":
+                raise LogbookError("proposal batch requires proposed findings")
+            if {"seq", "id", "ts", "finding_id"} & payload.keys():
+                raise LogbookError("sequence, id, timestamp and finding id are writer-owned")
+            entry = ProposedFinding.model_validate(
+                {
+                    **payload,
+                    "seq": seq + offset,
+                    "id": uuid.uuid4().hex,
+                    "ts": datetime.now(UTC),
+                    "finding_id": f"H-{last + offset}",
+                }
+            )
+            _check_payload(directory, entry, check)
+            if (problem := _dependency_problem(current, entry)) is not None:
+                raise LogbookError(problem)
+            if entry.id in ids:
+                raise LogbookError("duplicate entry id")
+            current[entry.id] = CurrentEntry(entry)
+            ids.add(entry.id)
+            entries.append(entry)
+        return tuple(entries)
+
+    try:
+        _append_records(project_dir, build)
+    except (OSError, ValueError) as exc:
+        if isinstance(exc, LogbookError):
+            raise
+        raise LogbookError(f"cannot append logbook proposals: {exc}") from exc

@@ -296,3 +296,25 @@ _Avoid_: Outdated runtime, vulnerable runtime.
 The resources a vulnerability scanning service actually inspects, as opposed to whether the service is enabled. A result with no findings means something only for the resources covered.
 _Spanish UI_: Cobertura de escaneo
 _Avoid_: Scanner enabled, clean result.
+
+### Data and secrets
+
+**Data store**:
+A resource that holds customer data at rest: a bucket, database, table, queue, topic, file system or volume. Keys and secrets are not data stores; they have their own inventories.
+_Spanish UI_: Almacén de datos
+_Avoid_: Storage, repository, data lake.
+
+**Sensitivity declaration**:
+The auditor's statement, with its source, that a data store holds sensitive data. Without it no verdict on sensitivity is given. A hint taken from a name or a tag is not a declaration.
+_Spanish UI_: Declaración de sensibilidad
+_Avoid_: Classification, inferred sensitivity.
+
+**Access route**:
+One way an identity reaches a data store: direct, through administrative permissions, or indirect (by changing the code of a workload whose role has access). A route comes from saved declarations and is not proof of effective access.
+_Spanish UI_: Ruta de acceso
+_Avoid_: Effective access, confirmed access.
+
+**Credential marker**:
+The record that a configuration value matches a credential pattern: where it is, what kind it is and its length. It never contains the value.
+_Spanish UI_: Marca de credencial
+_Avoid_: Leaked secret, exposed credential.

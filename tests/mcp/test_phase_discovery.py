@@ -52,7 +52,7 @@ def test_start_accepts_phase_alias_and_saves_canonical_id(tmp_path, language, al
         ("es", ("Inventario", "IAM y gestión de usuarios", "Permisos", "Recursos de cómputo")),
     ],
 )
-@pytest.mark.parametrize("alias", ["phase-7", "unknown"])
+@pytest.mark.parametrize("alias", ["phase-8", "unknown"])
 def test_unknown_or_unavailable_phase_lists_valid_localized_ids_without_writes(
     tmp_path, language, titles, alias
 ):
@@ -68,7 +68,7 @@ def test_unknown_or_unavailable_phase_lists_valid_localized_ids_without_writes(
         output = call_text(server, tool, {"phase_id": alias}, callback=unexpected_question)
         for number, title in zip((1, 4, 5, 6), titles, strict=True):
             assert f"phase-{number}: {title}" in output
-        assert "phase-7:" not in output
+        assert "phase-8:" not in output
     assert read_logbook(directory) == before
     assert load_project(project.slug, base=tmp_path).active_phase is None
 
@@ -113,6 +113,7 @@ def test_ambiguous_normalized_title_lists_valid_ids_without_starting(tmp_path, m
                 "phase-4: IAM and user management — in progress",
                 "phase-5: Permissions — not started",
                 "phase-6: Compute resources — not started",
+                "phase-7: Data and secrets — not started",
             ),
         ),
         (
@@ -124,6 +125,7 @@ def test_ambiguous_normalized_title_lists_valid_ids_without_starting(tmp_path, m
                 "phase-4: IAM y gestión de usuarios — en curso",
                 "phase-5: Permisos — sin iniciar",
                 "phase-6: Recursos de cómputo — sin iniciar",
+                "phase-7: Datos y secretos — sin iniciar",
             ),
         ),
     ],

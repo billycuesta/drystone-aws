@@ -537,3 +537,210 @@ def test_inspector_coverage_snapshot_pages_without_retaining_resources(tmp_path,
         assert marker.encode() not in gzip.decompress(path.read_bytes()), path
     assert marker not in json.dumps(saved)
     assert verify_snapshot(root).ok
+
+
+def test_bucket_settings_raw_layout_preserves_only_verified_absence_and_selectors(tmp_path):
+    from tests.collect.aws.test_store_settings import MARKER, bucket_listing, capture, step
+
+    bucket = params("archive")
+
+    def absent(operation, code):
+        xml = f"<Error><Code>{code}</Code><Message>{MARKER}</Message></Error>"
+        return step(operation, xml, status=404, **bucket)
+
+    steps = [
+        step("ListBuckets", bucket_listing("archive"), **{"max-buckets": "1000"}),
+        step("GetBucketLocation", "<LocationConstraint/>", **bucket),
+        absent("GetBucketEncryption", "ServerSideEncryptionConfigurationNotFoundError"),
+        step("GetBucketVersioning", "<VersioningConfiguration/>", **bucket),
+        absent("GetObjectLockConfiguration", "ObjectLockConfigurationNotFoundError"),
+        absent("GetBucketLifecycleConfiguration", "NoSuchLifecycleConfiguration"),
+        absent("GetBucketTagging", "NoSuchTagSet"),
+    ]
+    root, raw = capture(tmp_path, "s3", steps)
+    assert [record["operation"] for record in raw] == [
+        "ListBuckets",
+        "GetBucketLocation",
+        "GetBucketEncryption",
+        "GetBucketVersioning",
+        "GetObjectLockConfiguration",
+        "GetBucketLifecycleConfiguration",
+        "GetBucketTagging",
+    ]
+    assert [record["params"] for record in raw] == [{}, *[bucket] * 6]
+    assert [record["response"] for record in raw] == [
+        {"Buckets": [{"Name": "archive"}]},
+        {"LocationConstraint": EAST},
+        {"Encryption": []},
+        {"Versioning": {"Configured": False}},
+        {"ObjectLock": {"Enabled": False}},
+        {"Lifecycle": []},
+        {"Tags": []},
+    ]
+    saved = json.loads((root / "evidence/s3/bucket_settings/global.json").read_text())
+    assert saved["status"] == "collected"
+    assert saved["data"] == [
+        {
+            "Bucket": "archive",
+            "Region": EAST,
+            **{key: value for record in raw[2:] for key, value in record["response"].items()},
+        },
+    ]
+
+
+def test_backup_store_settings_raw_layout_pins_all_pages_and_plan_details(tmp_path):
+    from tests.collect.aws.test_store_settings_part_2 import (
+        PLAN,
+        PLANS,
+        REGION,
+        VERSION,
+        backup_responses,
+        capture_storage,
+    )
+
+    session = boto3.Session(aws_access_key_id="stub", aws_secret_access_key="stub")
+    root, calls = capture_storage(
+        tmp_path, session, {PLANS}, {("backup", REGION): backup_responses}
+    )
+    expected = [
+        "ListBackupPlans",
+        "ListBackupPlans",
+        "GetBackupPlan",
+        "ListBackupVaults",
+        "ListBackupVaults",
+        "ListProtectedResources",
+        "ListProtectedResources",
+    ]
+    assert [op for _, _, op, _, _ in calls] == expected
+    index = json.loads((root / "raw/index.json").read_text())
+    assert [row["operation"] for row in index] == expected
+    assert [row["path"] for row in index] == [
+        f"raw/backup/{op}/{REGION}-{expected[: n + 1].count(op):04d}.json.gz"
+        for n, op in enumerate(expected)
+    ]
+    records = [json.loads(gzip.decompress((root / row["path"]).read_bytes())) for row in index]
+    assert [record["params"] for record in records] == [
+        {},
+        {},
+        {"BackupPlanId": PLAN, "VersionId": VERSION},
+        {},
+        {},
+        {},
+        {},
+    ]
+    assert all(record["response_metadata"] == {} for record in records)
+
+
+def test_kms_aliases_raw_layout_saves_each_page_without_opaque_fields(tmp_path):
+    from tests.collect.aws.test_kms_aliases import ALIAS, KEY_ID, MARKER, UNBOUND, capture
+
+    session = boto3.Session(aws_access_key_id="test", aws_secret_access_key="test")
+    root, _, saved = capture(tmp_path, session, "ok")
+    index = json.loads((root / "raw/index.json").read_text())
+    assert [row["path"] for row in index] == [
+        f"raw/kms/ListAliases/{EAST}-0001.json.gz",
+        f"raw/kms/ListAliases/{EAST}-0002.json.gz",
+    ]
+    raw = [json.loads(gzip.decompress((root / row["path"]).read_bytes())) for row in index]
+    assert [record["operation"] for record in raw] == ["ListAliases", "ListAliases"]
+    assert [record["params"] for record in raw] == [{}, {}]
+    assert [record["response"] for record in raw] == [
+        {"Aliases": [{"AliasName": ALIAS, "TargetKeyId": KEY_ID}]},
+        {"Aliases": [{"AliasName": UNBOUND}]},
+    ]
+    assert MARKER not in json.dumps([raw, saved])
+    assert verify_snapshot(root).ok
+
+
+@pytest.mark.parametrize("case", [0, 3, 7], ids=["lambda", "ecs", "ssm"])
+def test_credential_archive_keeps_projected_markers_in_actual_call_order(tmp_path, case):
+    from tests.collect.aws.test_credential_markers import CASES, snapshot
+
+    service, key, steps, markers = CASES[case]
+    _, raw = snapshot(tmp_path, service, key, steps)
+    operations = [request[1] for request, _, _ in steps]
+    relative = f"snapshots/*/raw/{service}"
+    assert [(r["service"], r["operation"], r["collector"]) for r in raw] == [
+        (service, operation, key.replace("/", "_")) for operation in operations
+    ]
+    assert len(list(tmp_path.glob(f"{relative}/*/{EAST}-*.json.gz"))) == len(operations)
+    values_operation = {
+        "lambda": "GetFunctionConfiguration",
+        "ecs": "DescribeTaskDefinition",
+        "ssm": "GetParameters",
+    }[service]
+    assert [r["response"] for r in raw] == [
+        {"markers": markers if operation == values_operation else []} for operation in operations
+    ]
+
+
+def test_bucket_replication_raw_layout_pins_pages_and_owner_scoped_reads(tmp_path):
+    from tests.collect.aws.test_bucket_replication import capture
+    from tests.collect.aws.test_store_settings import ACCOUNT, WEST
+
+    root, saved = capture(tmp_path, "ok")
+    index = json.loads((root / "raw/index.json").read_text())
+    assert [row["path"] for row in index] == [
+        f"raw/s3/ListBuckets/{EAST}-0001.json.gz",
+        f"raw/s3/ListBuckets/{EAST}-0002.json.gz",
+        f"raw/s3/GetBucketLocation/{EAST}-0001.json.gz",
+        f"raw/s3/GetBucketReplication/{WEST}-0001.json.gz",
+        f"raw/s3/GetBucketLocation/{EAST}-0002.json.gz",
+        f"raw/s3/GetBucketReplication/{WEST}-0002.json.gz",
+    ]
+    raw = [json.loads(gzip.decompress((root / row["path"]).read_bytes())) for row in index]
+    assert [record["params"] for record in raw] == [
+        {},
+        {},
+        *([{"Bucket": "example-one", "ExpectedBucketOwner": ACCOUNT}] * 2),
+        *([{"Bucket": "example-two", "ExpectedBucketOwner": ACCOUNT}] * 2),
+    ]
+    for index, row in zip((3, 5), saved["data"], strict=True):
+        assert raw[index]["response"] == {"Rules": row["Rules"]}
+        assert raw[index]["status"] == "success"
+        assert raw[index]["response_metadata"] == {}
+
+
+def test_access_point_sharing_raw_layout_pins_pages_and_omits_policy_text(tmp_path):
+    from tests.collect.aws.test_access_point_sharing import capture
+    from tests.collect.aws.test_s3_destinations import ACCOUNT
+
+    root, _ = capture(tmp_path, "ok")
+    index = json.loads((root / "raw/index.json").read_text())
+    assert [row["path"] for row in index] == [
+        f"raw/s3control/ListAccessPoints/{EAST}-0001.json.gz",
+        f"raw/s3control/ListAccessPoints/{EAST}-0002.json.gz",
+        f"raw/s3control/GetAccessPointPolicy/{EAST}-0001.json.gz",
+    ]
+    raw = [json.loads(gzip.decompress((root / row["path"]).read_bytes())) for row in index]
+    assert [record["params"] for record in raw] == [
+        {"AccountId": ACCOUNT},
+        {"AccountId": ACCOUNT},
+        {"AccountId": ACCOUNT, "Name": "example-point"},
+    ]
+    assert raw[-1]["response"] == {"PolicyPresent": True}
+    assert all(record["response_metadata"] == {} for record in raw)
+
+
+def test_log_retention_raw_layout_keeps_only_closed_paginated_evidence(tmp_path):
+    from tests.collect.aws.test_log_retention import OP, OTHER, REGION, capture
+
+    session = boto3.Session(aws_access_key_id="stub", aws_secret_access_key="stub")
+    root, _, _, raw = capture(tmp_path, session, "ok")
+    index = json.loads((root / "raw/index.json").read_text())
+    assert [(row["operation"], row["path"]) for row in index] == [
+        (OP, f"raw/logs/{OP}/{REGION}-0001.json.gz"),
+        (OP, f"raw/logs/{OP}/{REGION}-0002.json.gz"),
+        (OP, f"raw/logs/{OP}/{OTHER}-0001.json.gz"),
+    ]
+    assert [row["response"] for row in raw] == [
+        {"logGroups": [{"LogGroupName": "/example/finite", "RetentionDays": 30}]},
+        {
+            "logGroups": [
+                {"LogGroupName": "/example/forever", "NeverExpires": True},
+                {"LogGroupName": "/example/delivery", "RetentionDays": 1},
+                {"LogGroupName": "/example/invalid"},
+                {"LogGroupName": "/example/unknown"},
+            ]
+        },
+    ]

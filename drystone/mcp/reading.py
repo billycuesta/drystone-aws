@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import replace
 from difflib import get_close_matches
+from hashlib import sha256
 from itertools import chain, pairwise
 from pathlib import Path
 from typing import NamedTuple
@@ -30,14 +31,36 @@ from drystone.ai.safety import CredentialLeakError, untrusted_block
 from drystone.audit.deployment_chain_archive import PIPELINES, PROJECTS
 from drystone.audit.ecs_archive import ECS_DEFINITIONS_KEY, ECS_TASKS_KEY
 from drystone.audit.eks_clusters_archive import KEY as EKS_CLUSTERS_KEY
+from drystone.audit.public_storage_archive import BUCKET_ACCESS as DATA_STORE_LOCATIONS
+from drystone.audit.store_settings_archive import BUCKETS as DATA_STORE_BUCKET_SETTINGS
+from drystone.collect.aws.backup_store_settings import (
+    PROTECTED_RESOURCES as BACKUP_PROTECTED,
+)
 from drystone.collect.aws.inspector_coverage import COVERAGE_KEY as SCAN_COVERAGE_KEY
 from drystone.collect.aws.inspector_coverage import STATUS_KEY as INSPECTOR_STATUS_KEY
 from drystone.collect.aws.inspector_findings import FINDINGS_KEY as VULNERABILITIES_KEY
+from drystone.collect.aws.inventory import REGIONAL_TYPES as KMS_ACTIVITY_INVENTORY
 from drystone.core.evidence import SnapshotManifest
+from drystone.facts import key_inventory as kms_inventory
+from drystone.facts import key_policies as kms_policy
+from drystone.facts import managed_secrets as managed
+from drystone.facts import plaintext_credentials as credentials
+from drystone.facts import retention_expiry as retention
+from drystone.facts import shared_accounts as sharing
+from drystone.facts import store_access_routes as data_routes
+from drystone.facts.backups_recovery import BACKUPS_KEYS as RECOVERY_KEYS
+from drystone.facts.backups_recovery import CATEGORY as RECOVERY_CATEGORY
+from drystone.facts.backups_recovery import READABLE as RECOVERY_READABLE
+from drystone.facts.backups_recovery import backups_recovery
 from drystone.facts.certificates import GLOBAL_KEYS as GLOBAL_CERTIFICATE_KEYS
 from drystone.facts.containers import CATEGORY as CONTAINERS_CATEGORY
 from drystone.facts.containers import FACT as CONTAINERS_FACT
 from drystone.facts.containers import containers
+from drystone.facts.data_store_inventory import BUCKETS as DATA_STORE_BUCKETS
+from drystone.facts.data_store_inventory import FACT as DATA_STORE_INVENTORY_FACT
+from drystone.facts.data_store_inventory import REGIONAL_STORES as REGIONAL_DATA_STORES
+from drystone.facts.data_store_inventory import REGIONS as DATA_STORE_REGIONS
+from drystone.facts.data_store_inventory import data_store_inventory, enabled_region_coverage
 from drystone.facts.deployment_chain import FACT as DEPLOYMENT_CHAIN_FACT
 from drystone.facts.deployment_chain import deployment_chain
 from drystone.facts.edge_protection import GLOBAL_KEYS as GLOBAL_EDGE_KEYS
@@ -141,6 +164,19 @@ from drystone.facts.segmentation_security_groups import (
 )
 from drystone.facts.segmentation_sensitive import INVENTORY_TYPES as SENSITIVE_INVENTORY
 from drystone.facts.segmentation_services import BUCKETS, ENDPOINT_INVENTORY
+from drystone.facts.store_encryption import (
+    EXTRA_KEYS as ENCRYPTION_EXTRA_KEYS,
+)
+from drystone.facts.store_encryption import (
+    GAPS as ENCRYPTION_GAPS,
+)
+from drystone.facts.store_encryption import (
+    REST,
+    SETTINGS,
+    TRANSIT,
+    TRANSIT_SETTINGS,
+    store_encryption,
+)
 from drystone.facts.tables import EvidenceTable, Origin, _sources, render_text, tables_for_point
 from drystone.facts.workload_code_changes import FACT as WORKLOAD_CODE_CHANGES_FACT
 from drystone.facts.workload_code_changes import (
@@ -178,7 +214,7 @@ from drystone.logbook.models import (
     ProposedFinding,
     SnapshotCollected,
 )
-from drystone.logbook.store import LogbookView, append, read_logbook
+from drystone.logbook.store import LogbookView, append, append_proposals, read_logbook
 from drystone.mcp.audit_identity import (
     NO_RECORDED_IDENTITY,
     AuditIdentityCitation,
@@ -219,10 +255,17 @@ from drystone.phases.progress import (
 from drystone.phases.progress import phase_status as phase_lifecycle_status
 from drystone.privacy.gate import PrivacyLeakError, mask_for_model, model_gate
 from drystone.privacy.redact import neutralize_untrusted
+from drystone.project.credential_key import (
+    clean_stale_credential_keys,
+    create_credential_marker_key,
+    read_credential_marker_key,
+)
 from drystone.project.models import ProjectLanguage, ProjectModel, resolve_project_language
 from drystone.project.snapshots import (
     RegionalCaptureEvidence,
     SnapshotView,
+    current_account_inventory_sources,
+    current_full_capture_regions,
     current_full_collected_global_sources,
     current_full_regional_sources,
     current_linked_inventory,
@@ -1464,18 +1507,7 @@ def _workload_role_sharing_pages(directory, item, project, page, *, region, role
     )
 
 
-def _workload_code_change_pages(directory, item, project, page, *, region, identity, resources):
-    language = resolve_project_language(project.language)
-
-    def text(key, **values):
-        return engine_text(f"compute.change.{key}", language, **values)
-
-    def inventory_text(key, **values):
-        return engine_text(f"compute.inventory.{key}", language, **values)
-
-    def kind_label(kind):
-        return text("repository") if kind == "ecr" else inventory_text(kind)
-
+def _workload_code_change_review(directory, project, *, region=None, identity=None, resources=None):
     scope = {"account_id": project.account_id, "partition": project.partition}
     inventory = current_linked_inventory(directory, LAMBDA_KEY, **scope)
     ec2_inventory = current_linked_inventory(directory, EC2_KEY, **scope)
@@ -1524,6 +1556,24 @@ def _workload_code_change_pages(directory, item, project, page, *, region, ident
         region=region,
         identity=identity,
         resources=resources,
+    )
+    return result, iam, assignments["reason"] or reason
+
+
+def _workload_code_change_pages(directory, item, project, page, *, region, identity, resources):
+    language = resolve_project_language(project.language)
+
+    def text(key, **values):
+        return engine_text(f"compute.change.{key}", language, **values)
+
+    def inventory_text(key, **values):
+        return engine_text(f"compute.inventory.{key}", language, **values)
+
+    def kind_label(kind):
+        return text("repository") if kind == "ecr" else inventory_text(kind)
+
+    result, _, snapshot_reason = _workload_code_change_review(
+        directory, project, region=region, identity=identity, resources=resources
     )
     heading = f"{item.id} | {get_item_title(item.id, language)}"
 
@@ -1630,7 +1680,7 @@ def _workload_code_change_pages(directory, item, project, page, *, region, ident
         "No inventory is linked to the current full snapshot.": "no_link",
         "Linked inventory could not be verified.": "unverified_inventory",
     }
-    if snapshot_reason := assignments["reason"] or reason:
+    if snapshot_reason:
         summary.append(
             _FactRow(engine_text(f"compute.roles.{snapshot_reasons[snapshot_reason]}", language))
         )
@@ -2856,6 +2906,2540 @@ def _deployment_chain_pages(directory, item, project, page, *, region, resources
     return _render_item_page(
         item, [summary, *details], page, project.account_id, heading=heading, language=language
     )
+
+
+def _phase7_scope_row(directory, project, language):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    _, inventory = current_account_inventory_sources(
+        directory, **scope, global_keys=(DATA_STORE_REGIONS,), regional_keys=()
+    )
+    source = inventory.get(
+        (DATA_STORE_REGIONS, "global"), RegionalCaptureEvidence("global", "not_collected")
+    )
+    _, status = enabled_region_coverage(source, current_full_capture_regions(directory, **scope))
+    label = engine_text(f"compute.inventory.status.{status}", language)
+    body = engine_text("data.enabled_region_coverage", language, status=label)
+    tokens = (
+        _citation_footer((Origin(source.snapshot, DATA_STORE_REGIONS, source.region),)).split()
+        if source.snapshot and source.entry
+        else []
+    )
+    return _FactRow(" | ".join([body, *tokens]), emitted=frozenset(tokens))
+
+
+def _recovery_review(directory, project, declarations):
+    """Saved recovery sources, the joined rows and the logbook declarations they join."""
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    regions, sources = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+        regional_keys=REGIONAL_DATA_STORES,
+    )
+    locations, _ = current_full_regional_sources(
+        directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+    )
+    settings = {}
+    for key in (*RECOVERY_KEYS, BACKUP_PROTECTED):
+        listed, _ = current_full_regional_sources(
+            directory, key, **scope, global_key=key == DATA_STORE_BUCKET_SETTINGS
+        )
+        settings.update({(key, source.region): source for source in listed})
+    return backups_recovery(
+        regions, sources, next(iter(locations), None), settings, declarations=declarations, **scope
+    )
+
+
+def _recovery_pages(directory, item, project, page, *, region, resource_type, resources):
+    language = resolve_project_language(project.language)
+
+    def text(key, **values):
+        return engine_text(f"data.recovery.{key}", language, **values)
+
+    def status(name):
+        return text(f"status.{name}")
+
+    def sensitivity(name):
+        return engine_text(f"data.sensitivity.{name}", language)
+
+    def cited(body, *sources):
+        tokens = _citation_footer(
+            Origin(source.snapshot, source.entry.key, source.region)
+            for source in sources
+            if source and source.snapshot and source.entry
+        ).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    view = read_logbook(directory)
+    declarations = view.sensitivity_declarations()
+    result = _recovery_review(directory, project, declarations)
+    selected = None if resources is None else frozenset(resources)
+    visible = [
+        row
+        for row in result.stores
+        if region in (None, row.region)
+        and resource_type in (None, row.kind)
+        and (selected is None or row.resource in selected)
+    ]
+    states = Counter(row.declaration.sensitive if row.declaration else "none" for row in visible)
+    gaps = defaultdict(Counter)
+    for audit in result.coverage:
+        if audit.status not in RECOVERY_READABLE:
+            gaps[audit.key][audit.status] += 1
+
+    def counts(values):
+        return ", ".join(f"{value_}={count}" for value_, count in sorted(values.items())) or "—"
+
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = [
+        _FactRow(text("summary", count=len(visible))),
+        _FactRow(text("by_type", counts=counts(Counter(row.kind for row in visible)))),
+        _FactRow(text("by_region", counts=counts(Counter(row.region for row in visible)))),
+        _FactRow(
+            text(
+                "declared",
+                counts="; ".join(
+                    f"{sensitivity(state)}={states[state]}"
+                    for state in ("yes", "no", "unresolved", "none")
+                ),
+            )
+        ),
+        *(_FactRow(text(key)) for key in ("filters", "limits")),
+        _phase7_scope_row(directory, project, language),
+    ]
+    if view.problems:
+        summary.append(_FactRow(engine_text("data.inventory.sensitivity_incomplete", language)))
+    for key, count in (
+        ("bucket_region", result.unknown_bucket_regions),
+        ("bucket_mismatch", result.unlisted_buckets),
+    ):
+        if count:
+            summary.append(_FactRow(engine_text(f"data.inventory.{key}", language, count=count)))
+
+    proposals = tuple(row for row in visible if row.proposal)
+    if proposals and not view.problems:
+        summary.append(_FactRow(text("proposal_summary", count=len(proposals))))
+    else:
+        summary.append(_FactRow(text("no_findings")))
+    if result.not_applicable and region is resource_type is resources is None:
+        summary.append(_FactRow(text("not_applicable")))
+    elif not result.stores:
+        summary.append(_FactRow(text("no_stores")))
+    if not visible:
+        summary.append(_FactRow(text("no_rows")))
+
+    store_rows = [
+        cited(
+            _recovery_store_line(row, language)
+            + " | "
+            + engine_text(
+                "data.sensitivity.label",
+                language,
+                status=sensitivity(row.declaration.sensitive if row.declaration else "none"),
+            )
+            + (
+                engine_text(
+                    "data.inventory.sensitivity_ref", language, seq=row.declaration.note_seq
+                )
+                if row.declaration
+                else ""
+            ),
+            *row.sources,
+        )
+        for row in visible
+    ]
+    coverage_rows = [
+        cited(
+            text(
+                "coverage",
+                evidence=audit.key,
+                region=audit.source.region,
+                status=status(audit.status),
+            ),
+            audit.source,
+        )
+        for audit in result.coverage
+        if audit.status not in RECOVERY_READABLE or result.not_applicable
+    ]
+    details = _pack_item_facts(
+        item, chain(store_rows, coverage_rows), heading=heading, compact=True
+    )
+    summary.append(_FactRow(text("details", total=1 + len(details))))
+
+    def size(rows):
+        return len(heading) + sum(len(line.body) + 1 for line in rows)
+
+    limit_rows = [
+        _FactRow(
+            text("gaps", evidence=key, counts=counts({status(k): v for k, v in states_.items()}))
+        )
+        for key, states_ in sorted(gaps.items())
+    ]
+    if size([*summary, *limit_rows]) > _EVIDENCE_PAGE_PAYLOAD:
+        # Bounded by evidence types and status classes, not by the number of regions or stores.
+        all_states = sum(gaps.values(), Counter())
+        limit_rows = [
+            _FactRow(
+                text(
+                    "compact_gaps",
+                    evidence=counts({key: sum(states_.values()) for key, states_ in gaps.items()}),
+                    counts=counts({status(k): v for k, v in all_states.items()}),
+                )
+            )
+        ]
+    summary.extend(limit_rows)
+    for row in store_rows[:2]:
+        if size([*summary, row]) > _EVIDENCE_PAGE_PAYLOAD:
+            break
+        summary.append(row)
+    rendered = _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+    if 1 <= page <= 1 + len(details) and not view.problems:
+        _propose_recovery_findings(directory, view, declarations, proposals, language)
+    return rendered
+
+
+def _recovery_store_line(row, language):
+    def value(field, name):
+        return engine_text(f"data.recovery.{field}.{name}", language)
+
+    return engine_text(
+        "data.recovery.row",
+        language,
+        kind=row.kind,
+        region=row.region,
+        resource=row.resource,
+        versioning=value("versioning", row.controls.versioning),
+        deletable=value("deletable", row.controls.deletable),
+        backups=value("backups", row.controls.backups),
+        pitr=value("pitr", row.controls.pitr),
+        backtrack=value("versioning", row.controls.backtrack),
+        service=value("service", row.backup_service),
+    )
+
+
+def _propose_recovery_findings(directory, initial, declarations, rows, language):
+    """Propose once per affirmative declaration; later stores are not suppressed."""
+
+    class SkipProposal(ValueError):
+        pass
+
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    def prior(view):
+        return {
+            note_id
+            for entry in view.entries
+            if isinstance(entry, ProposedFinding)
+            and entry.item_id == "7.9"
+            and entry.category == RECOVERY_CATEGORY
+            for note_id in entry.depends_on
+        }
+
+    expected = captures(initial)
+    recorded = prior(initial)
+    for row in rows:
+        note_id = row.declaration.note_id
+        if note_id in recorded:
+            continue
+
+        def guard(view, dependency=note_id):
+            if (
+                view.problems
+                or captures(view) != expected
+                or view.sensitivity_declarations() != declarations
+                or dependency in prior(view)
+            ):
+                raise SkipProposal
+
+        with suppress(SkipProposal):
+            append(
+                directory,
+                {
+                    "type": "proposed_finding",
+                    "origin": "engine_proposed",
+                    "category": RECOVERY_CATEGORY,
+                    "phase_id": "phase-7",
+                    "item_id": "7.9",
+                    "severity": "medium",
+                    "title": engine_text("data.recovery.finding_title", language),
+                    "description": _recovery_store_line(row, language),
+                    "depends_on": (note_id,),
+                    "citations": tuple(
+                        dict.fromkeys(
+                            SnapshotCitation(
+                                snapshot=source.snapshot, key=source.entry.key, region=source.region
+                            )
+                            for source in row.sources
+                            if source.snapshot and source.entry
+                        )
+                    ),
+                },
+                guard=guard,
+            )
+
+
+def _retention_pages(directory, item, project, page, *, region, resource_type, resources):
+    language = resolve_project_language(project.language)
+
+    def text(key, **values):
+        return engine_text(f"data.retention.{key}", language, **values)
+
+    def shared(key, **values):
+        return engine_text(f"data.recovery.{key}", language, **values)
+
+    def status(code):
+        return shared(f"status.{code}")
+
+    def value(observation):
+        return text(f"value.{observation.code}", amount=observation.amount)
+
+    def cited(body, *sources):
+        tokens = _citation_footer(
+            Origin(source.snapshot, source.entry.key, source.region)
+            for source in sources
+            if source.snapshot and source.entry
+        ).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    view = read_logbook(directory)
+    declarations = view.sensitivity_declarations()
+    regions, inventory = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+        regional_keys=REGIONAL_DATA_STORES,
+    )
+    locations, _ = current_full_regional_sources(
+        directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+    )
+    settings = {}
+    for key in retention.SETTINGS_KEYS:
+        sources, _ = current_full_regional_sources(
+            directory, key, **scope, global_key=key == DATA_STORE_BUCKET_SETTINGS
+        )
+        settings.update({(key, source.region): source for source in sources})
+    result = retention.retention_expiry(
+        regions,
+        inventory,
+        next(iter(locations), None),
+        settings,
+        declarations=declarations,
+    )
+
+    def display_id(row):
+        if row.kind == "log_group" and _safe_text(row.resource) != row.resource:
+            digest = sha256(f"{row.region}:{row.resource}".encode()).hexdigest()[:20]
+            return f"log-ref-{digest}"
+        return row.resource
+
+    selected = None if resources is None else frozenset(resources)
+    visible = [
+        row
+        for row in result.rows
+        if region in (None, row.region)
+        and resource_type in (None, row.kind)
+        and (selected is None or row.resource in selected or display_id(row) in selected)
+    ]
+    proposals = [row for row in visible if row.proposal and not view.problems]
+    states = Counter(
+        row.declaration.sensitive if row.declaration else "none"
+        for row in visible
+        if row.kind not in ("log_group", "backup_plan")
+    )
+
+    def counts(values):
+        return ", ".join(f"{key}={count}" for key, count in sorted(values.items())) or "—"
+
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                count=len(visible),
+                counts=counts(Counter(row.kind for row in visible)),
+                regions=len({row.region for row in visible}),
+            )
+        ),
+        _FactRow(
+            shared(
+                "declared",
+                counts="; ".join(
+                    f"{engine_text(f'data.sensitivity.{state}', language)}={states[state]}"
+                    for state in ("yes", "no", "unresolved", "none")
+                ),
+            )
+        ),
+        _FactRow(text("filters")),
+        _FactRow(text("limits")),
+        _phase7_scope_row(directory, project, language),
+        _FactRow(text("proposals", count=len(proposals)) if proposals else text("no_findings")),
+    ]
+    if view.problems:
+        summary.append(_FactRow(engine_text("data.inventory.sensitivity_incomplete", language)))
+    for key, count in (
+        ("bucket_region", result.unknown_bucket_regions),
+        ("bucket_mismatch", result.unlisted_buckets),
+    ):
+        if count:
+            summary.append(_FactRow(engine_text(f"data.inventory.{key}", language, count=count)))
+    if result.not_applicable and region is resource_type is resources is None:
+        summary.append(_FactRow(text("not_applicable")))
+    if not visible:
+        summary.append(_FactRow(text("no_rows")))
+
+    preview, details = [], []
+    for row in visible:
+        prefix = f"{row.kind} | {row.region} | {display_id(row)}"
+        body = f"{prefix} | {value(row.value)}"
+        if row.kind not in ("log_group", "backup_plan"):
+            state = row.declaration.sensitive if row.declaration else "none"
+            body += " | " + engine_text(
+                "data.sensitivity.label",
+                language,
+                status=engine_text(f"data.sensitivity.{state}", language),
+            )
+            if row.declaration:
+                body += engine_text(
+                    "data.inventory.sensitivity_ref", language, seq=row.declaration.note_seq
+                )
+        fact_row = cited(body, *row.sources)
+        details.append(fact_row)
+        if len(preview) < 2:
+            preview.append(fact_row)
+        for rule in row.rules:
+            label = text(f"rule.{rule.code}", index=rule.index)
+            settings_ = "; ".join(value(setting) for setting in rule.values)
+            details.append(cited(f"{label} | {prefix} | {settings_}", *row.sources))
+
+    gaps = defaultdict(Counter)
+    for audit in result.coverage:
+        gap = audit.status not in retention.READABLE
+        if gap:
+            gaps[audit.key][status(audit.status)] += 1
+        if gap or result.not_applicable:
+            details.append(
+                cited(
+                    shared(
+                        "coverage",
+                        evidence=audit.key,
+                        region=audit.source.region,
+                        status=status(audit.status),
+                    ),
+                    audit.source,
+                )
+            )
+    detail_pages = _pack_item_facts(item, details, heading=heading, compact=True) if details else []
+    if detail_pages:
+        summary.append(_FactRow(text("details", total=1 + len(detail_pages))))
+
+    def size(rows):
+        return len(heading) + sum(len(row.body) + 1 for row in rows)
+
+    limit_rows = [
+        _FactRow(shared("gaps", evidence=key, counts=counts(states_)))
+        for key, states_ in sorted(gaps.items())
+    ]
+    if size([*summary, *limit_rows]) > _EVIDENCE_PAGE_PAYLOAD:
+        limit_rows = [
+            _FactRow(
+                shared(
+                    "compact_gaps",
+                    evidence=counts({key: sum(states_.values()) for key, states_ in gaps.items()}),
+                    counts=counts(sum(gaps.values(), Counter())),
+                )
+            )
+        ]
+    summary.extend(limit_rows)
+    for row in preview:
+        if size([*summary, row]) > _EVIDENCE_PAGE_PAYLOAD:
+            break
+        summary.append(row)
+    rendered = _render_item_page(
+        item, [summary, *detail_pages], page, project.account_id, heading=heading, language=language
+    )
+    if proposals and 1 <= page <= 1 + len(detail_pages):
+        _propose_retention_findings(directory, view, declarations, proposals, language)
+    return rendered
+
+
+def _propose_retention_findings(directory, initial, declarations, rows, language):
+    class SkipProposal(ValueError):
+        pass
+
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    def prior(view):
+        return {
+            note
+            for entry in view.entries
+            if isinstance(entry, ProposedFinding)
+            and entry.item_id == retention.ITEM
+            and entry.category == retention.CATEGORY
+            for note in entry.depends_on
+        }
+
+    expected, recorded = captures(initial), prior(initial)
+    for row in rows:
+        note_id = row.declaration.note_id
+        if note_id in recorded:
+            continue
+
+        def guard(view, dependency=note_id):
+            if (
+                view.problems
+                or captures(view) != expected
+                or view.sensitivity_declarations() != declarations
+                or dependency in prior(view)
+            ):
+                raise SkipProposal
+
+        observed = engine_text(f"data.retention.value.{row.value.code}", language)
+        with suppress(SkipProposal):
+            append(
+                directory,
+                {
+                    "type": "proposed_finding",
+                    "origin": "engine_proposed",
+                    "category": retention.CATEGORY,
+                    "phase_id": "phase-7",
+                    "item_id": retention.ITEM,
+                    "severity": "low",
+                    "title": engine_text("data.retention.finding_title", language),
+                    "description": engine_text(
+                        "data.retention.finding_description",
+                        language,
+                        row=f"{row.kind} | {row.region} | {row.resource} | {observed}",
+                    ),
+                    "depends_on": (note_id,),
+                    "citations": tuple(
+                        dict.fromkeys(
+                            SnapshotCitation(
+                                snapshot=source.snapshot, key=source.entry.key, region=source.region
+                            )
+                            for source in row.sources
+                            if source.snapshot and source.entry
+                        )
+                    ),
+                },
+                guard=guard,
+            )
+
+
+def _data_store_inventory_pages(
+    directory, item, project, page, *, region, resource_type, resources
+):
+    language = resolve_project_language(project.language)
+
+    def text(key, **values):
+        return engine_text(f"data.inventory.{key}", language, **values)
+
+    def cited(body, *sources):
+        tokens = _citation_footer(
+            Origin(source.snapshot, source.entry.key, source.region)
+            for source in sources
+            if source and source.snapshot and source.entry
+        ).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    def status(value):
+        return engine_text(f"compute.inventory.status.{value}", language)
+
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    regions, sources = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+        regional_keys=REGIONAL_DATA_STORES,
+    )
+    locations, _ = current_full_regional_sources(
+        directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+    )
+    inventory = data_store_inventory(regions, sources, next(iter(locations), None))
+    selected = None if resources is None else frozenset(resources)
+    visible = [
+        row
+        for row in inventory.stores
+        if region in (None, row.region)
+        and resource_type in (None, row.kind)
+        and (selected is None or row.resource in selected)
+    ]
+
+    def counts(values):
+        return (
+            ", ".join(f"{value}={count}" for value, count in sorted(Counter(values).items())) or "—"
+        )
+
+    logbook = read_logbook(directory)
+    declarations = logbook.sensitivity_declarations()
+
+    def declaration(row):
+        return declarations.get((row.kind, row.region, row.resource))
+
+    def sensitivity_status(value):
+        return engine_text(f"data.sensitivity.{value}", language)
+
+    def sensitivity_line(row):
+        declared = declaration(row)
+        status = sensitivity_status(declared.sensitive if declared else "none")
+        ref = text("sensitivity_ref", seq=declared.note_seq) if declared else ""
+        return engine_text("data.sensitivity.label", language, status=status) + ref
+
+    sensitivity_counts = Counter(
+        declared.sensitive if (declared := declaration(row)) else "none" for row in visible
+    )
+
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = [
+        _FactRow(text("summary", count=len(visible))),
+        _FactRow(text("by_type", counts=counts(row.kind for row in visible))),
+        _FactRow(text("by_region", counts=counts(row.region for row in visible))),
+        _FactRow(
+            text(
+                "sensitivity_counts",
+                counts="; ".join(
+                    f"{sensitivity_status(value)}={sensitivity_counts[value]}"
+                    for value in ("yes", "no", "unresolved", "none")
+                ),
+            )
+        ),
+        *(_FactRow(text(key)) for key in ("filters", "outside", "pointers", "tags", "declare")),
+        _FactRow(text("sensitivity_limit")),
+    ]
+    if logbook.problems:
+        summary.append(_FactRow(text("sensitivity_incomplete")))
+    summary.append(_phase7_scope_row(directory, project, language))
+    regional_scope = inventory.scope
+    scope_row = cited(
+        text("scope_detail", status=status(regional_scope.status)), regional_scope.source
+    )
+    if regional_scope.status != "collected":
+        summary.append(scope_row)
+    if inventory.unknown_bucket_regions:
+        summary.append(
+            cited(
+                text("bucket_region", count=inventory.unknown_bucket_regions), inventory.locations
+            )
+        )
+    if inventory.unlisted_buckets:
+        summary.append(
+            cited(text("bucket_mismatch", count=inventory.unlisted_buckets), inventory.locations)
+        )
+
+    gaps = defaultdict(Counter)
+    detail = [scope_row]
+    for row in inventory.coverage:
+        detail.append(
+            cited(
+                text(
+                    "coverage", kind=row.kind, region=row.source.region, status=status(row.status)
+                ),
+                row.source,
+            )
+        )
+        if row.status not in ("collected", "collected_empty"):
+            gaps[row.kind][row.status] += 1
+    for kind, statuses in gaps.items():
+        states = ", ".join(f"{status(state)}={count}" for state, count in sorted(statuses.items()))
+        summary.append(_FactRow(text("gaps", kind=kind, counts=states)))
+
+    if inventory.not_applicable and all(
+        value is None for value in (region, resource_type, resources)
+    ):
+        summary.append(
+            cited(
+                text("not_applicable"),
+                regional_scope.source,
+                sources.get((DATA_STORE_BUCKETS, "global")),
+            )
+        )
+
+    store_rows = [
+        cited(
+            text("row", kind=row.kind, region=row.region, resource=row.resource)
+            + " | "
+            + sensitivity_line(row)
+            + (
+                " | " + text("name_hint", hints=", ".join(row.name_hints)) if row.name_hints else ""
+            ),
+            *row.sources,
+        )
+        for row in visible
+    ]
+    details = _pack_item_facts(item, chain(store_rows, detail), heading=heading)
+    summary.append(_FactRow(text("details", total=1 + len(details))))
+    for row in store_rows[:2]:
+        if sum(len(line.body) + 1 for line in (*summary, row)) > _EVIDENCE_PAGE_PAYLOAD:
+            break
+        summary.append(row)
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _shared_account_sources(directory, project):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    full = {}
+    for key in (*sharing.GLOBAL_KEYS, *sharing.REGIONAL_KEYS, kms_policy.ORG):
+        captures, _ = current_full_regional_sources(
+            directory, key, **scope, global_key=key in (*sharing.GLOBAL_KEYS, kms_policy.ORG)
+        )
+        full.update(((key, source.region), source) for source in captures)
+    regions = {region for key, region in full if key in sharing.REGIONAL_KEYS}
+    return sharing.shared_accounts(
+        full, _key_policy_sources(directory, project), full_regions=regions, **scope
+    )
+
+
+def _shared_account_pages(
+    directory,
+    item,
+    project,
+    page,
+    *,
+    region=None,
+    resource_type=None,
+    resources=None,
+    identity=None,
+):
+    language = resolve_project_language(project.language)
+
+    def text(label, **values):
+        return engine_text(f"data.sharing.{label}", language, **values)
+
+    def status(value):
+        prefix = (
+            "data.key_policies"
+            if value in ("parse_error", "not_found")
+            else "compute.inventory.status"
+        )
+        return engine_text(f"{prefix}.{value}", language)
+
+    def cited(body, *sources):
+        tokens = _citation_footer(
+            Origin(source.snapshot, source.key, source.region)
+            for source in sources
+            if source.snapshot
+        ).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    review = _shared_account_sources(directory, project)
+    visible = [
+        row
+        for row in review.rows
+        if region in (None, row.region)
+        and resource_type in (None, row.kind)
+        and (identity is None or identity and identity in (row.account, row.principal))
+        and (resources is None or any(value and value in resources for value in row.selectors))
+    ]
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    kinds = Counter(row.kind for row in visible)
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                routes=len(visible),
+                resources=len({(r.kind, r.region, r.resource) for r in visible}),
+                accounts=len({r.account for r in visible}),
+            )
+        ),
+        *(
+            _FactRow(text(label))
+            for label in ("filters", "public", "limits", "out_of_scope", "findings")
+        ),
+    ]
+    if kinds:
+        # Put the count first so the literal filter code does not look like a secret field.
+        summary.append(
+            _FactRow(
+                text(
+                    "kinds",
+                    counts=", ".join(f"{count} × {kind}" for kind, count in sorted(kinds.items())),
+                )
+            )
+        )
+    else:
+        summary.append(_FactRow(text("zero_routes")))
+    summary.append(_phase7_scope_row(directory, project, language))
+    if review.destination_unknown:
+        summary.append(_FactRow(text("destination_unknown", count=review.destination_unknown)))
+    gaps = [entry for entry in review.coverage if entry.gap]
+    if gaps:
+        states = Counter(entry.status for entry in gaps)
+        affected = Counter(entry.source.key for entry in gaps)
+        summary.extend(
+            (
+                _FactRow(
+                    text(
+                        "gaps",
+                        counts=", ".join(
+                            f"{status(state)}={count}" for state, count in sorted(states.items())
+                        ),
+                    )
+                ),
+                _FactRow(
+                    text(
+                        "affected",
+                        keys=", ".join(f"{key}={count}" for key, count in sorted(affected.items())),
+                    )
+                ),
+            )
+        )
+    if review.not_applicable and all(
+        value is None for value in (region, resource_type, resources, identity)
+    ):
+        scope = next(
+            entry.source for entry in review.coverage if entry.source.key == DATA_STORE_REGIONS
+        )
+        summary.append(cited(text("not_applicable"), scope))
+
+    detail_rows = []
+    for row in visible:
+        body = text(
+            "row",
+            region=row.region,
+            kind=row.kind,
+            resource=row.display_resource,
+            account=row.account,
+            route=text(row.route),
+            relationship=text("known" if row.known_relationship else "confirm"),
+        )
+        if row.proposal_withheld_deny:
+            body += " | " + text("deny_withheld")
+        if row.principal and row.principal != row.account:
+            body += " | " + text("principal", value=row.principal)
+        if row.related_resource:
+            body += " | " + text(
+                "target" if row.route == "replication" else "bucket", value=row.related_resource
+            )
+        detail_rows.append(cited(body, *row.sources))
+    provenance = (
+        cited(
+            text(
+                "coverage",
+                key=entry.source.key,
+                region=entry.source.region,
+                status=status(entry.status),
+            ),
+            entry.source,
+        )
+        for entry in review.coverage
+        if entry.source.snapshot
+    )
+    details = _pack_item_facts(item, chain(detail_rows, provenance), heading=heading)
+    summary.append(_FactRow(text("details", total=1 + len(details))))
+    for row in detail_rows[:2]:
+        if (
+            len(heading) + sum(len(line.body) + 1 for line in (*summary, row))
+            > _EVIDENCE_PAGE_PAYLOAD
+        ):
+            break
+        summary.append(row)
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _propose_shared_account_findings(directory, project):
+    class SkipProposal(ValueError):
+        pass
+
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    expected = captures(read_logbook(directory))
+    rows = [row for row in _shared_account_sources(directory, project).rows if row.propose]
+    if not rows:
+        return
+    category = "data_shared_with_external_account"
+    citations = tuple(
+        dict.fromkeys(
+            SnapshotCitation(snapshot=source.snapshot, key=source.key, region=source.region)
+            for row in rows
+            for source in row.sources
+            if source.snapshot
+        )
+    )
+    subjects = sorted({f"{row.display_resource} ({row.region}, {row.account})" for row in rows})
+    language = resolve_project_language(project.language)
+
+    def guard(view):
+        if captures(view) != expected or any(
+            isinstance(entry, ProposedFinding)
+            and entry.phase_id == "phase-7"
+            and entry.category == category
+            for entry in view.entries
+        ):
+            raise SkipProposal
+
+    with suppress(SkipProposal):
+        append(
+            directory,
+            {
+                "type": "proposed_finding",
+                "origin": "engine_proposed",
+                "category": category,
+                "phase_id": "phase-7",
+                "item_id": "7.11",
+                "severity": "medium",
+                "title": engine_text("data.sharing.finding_title", language),
+                "description": engine_text(
+                    "data.sharing.finding_description", language, resources=", ".join(subjects)
+                ),
+                "citations": citations,
+            },
+            guard=guard,
+        )
+
+
+def _key_policy_sources(directory, project):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    _, inventory = current_account_inventory_sources(
+        directory, **scope, global_keys=(DATA_STORE_REGIONS,), regional_keys=()
+    )
+    full = {}
+    for key in kms_policy.ACTIONS:
+        rows, _ = current_full_regional_sources(
+            directory, key, **scope, global_key=key in (kms_policy.AUTH, kms_policy.ORG)
+        )
+        full.update(((key, source.region), source) for source in rows)
+    regions = tuple(region for key, region in full if key == kms_policy.KEYS)
+    capture = inventory.get(
+        (DATA_STORE_REGIONS, "global"), RegionalCaptureEvidence("global", "not_collected")
+    )
+    return kms_policy.key_policies(regions, full, capture, **scope)
+
+
+def _key_policy_pages(
+    directory, item, project, page, *, region, resource_type, resources, identity
+):
+    language = resolve_project_language(project.language)
+
+    def text(label, **values):
+        return engine_text(f"data.key_policies.{label}", language, **values)
+
+    def status(value):
+        if value in ("parse_error", "not_found"):
+            return text(value)
+        return engine_text(f"compute.inventory.status.{value}", language)
+
+    def cited(body, *sources):
+        tokens = _citation_footer(
+            Origin(source.snapshot, source.key, source.region)
+            for source in sources
+            if source.snapshot
+        ).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    review = _key_policy_sources(directory, project)
+    keys = {
+        k.arn: k
+        for k in review.keys
+        if region in (None, k.region)
+        and (resources is None or k.arn in resources or k.id in resources)
+    }
+    declarations = [
+        row
+        for row in review.declarations
+        if row.arn in keys
+        and resource_type in (None, row.kind)
+        and (
+            identity is None
+            or (identity and identity in (row.principal, row.retiring, row.issuing, row.account))
+        )
+    ]
+    if identity is not None or resource_type is not None:
+        matching = {row.arn for row in declarations}
+        keys = {arn: k for arn, k in keys.items() if arn in matching}
+    duty_sources = defaultdict(lambda: defaultdict(set))
+    for row in declarations:
+        if row.principal == "*":
+            continue
+        for duty in ("admin", "use"):
+            if duty in row.flags:
+                duty_sources[row.arn, row.principal][duty].add(row.source)
+    overlaps = {
+        pair: set.union(*duties.values())
+        for pair, duties in duty_sources.items()
+        if len(duties) == 2
+    }
+    overlap_keys = {arn for arn, _ in overlaps}
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                keys=len(keys),
+                policies=sum(row.kind == "policy" for row in declarations),
+                grants=sum(row.kind == "grant" for row in declarations),
+                overlaps=len(overlaps),
+                stale=sum("possibly_stale" in row.flags for row in declarations),
+            )
+        ),
+        *(_FactRow(text(label)) for label in ("filters", "declarations", "legacy", "findings")),
+        _phase7_scope_row(directory, project, language),
+    ]
+    gaps = defaultdict(Counter)
+    for coverage in review.coverage:
+        if coverage.gap:
+            gaps[coverage.source.key][coverage.status] += 1
+    for key, states in sorted(gaps.items()):
+        counts = ", ".join(f"{status(state)}={count}" for state, count in sorted(states.items()))
+        summary.append(_FactRow(text("gaps", key=key, counts=counts)))
+    read_gaps = Counter(
+        (read.source.key, read.status)
+        for k in review.keys
+        for read in (k.inventory, k.policies, k.grants)
+        if read.gap
+    )
+    if read_gaps:
+        counts = ", ".join(
+            f"{key}: {status(state)}={count}" for (key, state), count in sorted(read_gaps.items())
+        )
+        summary.append(_FactRow(text("key_gaps", counts=counts)))
+    if review.not_applicable and all(
+        value is None for value in (region, resource_type, resources, identity)
+    ):
+        summary.append(cited(text("not_applicable"), review.scope.source))
+
+    def key_row(k):
+        return cited(
+            text(
+                "key",
+                region=k.region,
+                key=k.arn,
+                state=k.state or text("unknown"),
+                policies=status(k.policies.status),
+                grants=status(k.grants.status),
+                imported=text("imported") if k.imported else "",
+                separation=text("overlap" if k.arn in overlap_keys else "no_overlap"),
+            ),
+            k.inventory.source,
+            k.policies.source,
+            k.grants.source,
+        )
+
+    def declaration_row(row):
+        details = []
+        if row.kind == "grant":
+            details.extend(
+                text(label, value=value)
+                for label, value in (
+                    ("retiring", row.retiring),
+                    ("issuing", row.issuing),
+                    ("date", row.date),
+                    ("constraints", ", ".join(row.constraints)),
+                )
+                if value
+            )
+        details.extend(text(flag) for flag in row.flags)
+        body = text(
+            row.kind,
+            region=row.source.region,
+            key=row.arn,
+            principal=row.principal,
+            actions=", ".join(row.actions),
+            grant=row.grant,
+            policy=row.policy,
+            statement=row.statement,
+            effect=row.effect,
+            principal_selector=row.principal_selector,
+            action_selector=row.action_selector,
+        )
+        return cited(" | ".join((body, *details)), *row.sources)
+
+    key_rows = [key_row(k) for k in keys.values()]
+    declaration_rows = [declaration_row(row) for row in declarations]
+    duties = (
+        cited(
+            text("overlap_row", key=arn, principal=principal),
+            *sorted(sources, key=lambda source: (source.key, source.region, source.snapshot or "")),
+        )
+        for (arn, principal), sources in overlaps.items()
+    )
+    coverage_rows = (
+        cited(
+            text(
+                "coverage", key=row.source.key, region=row.source.region, status=status(row.status)
+            ),
+            row.source,
+        )
+        for row in review.coverage
+        if row.source.snapshot and region in (None, row.source.region)
+    )
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    details = _pack_item_facts(
+        item, chain(key_rows, declaration_rows, duties, coverage_rows), heading=heading
+    )
+    summary.append(_FactRow(text("details", total=1 + len(details))))
+    for preview in (*key_rows[:1], *declaration_rows[:1]):
+        if (
+            len(heading) + sum(len(row.body) + 1 for row in (*summary, preview))
+            <= _EVIDENCE_PAGE_PAYLOAD
+        ):
+            summary.append(preview)
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _propose_key_policy_findings(directory, project):
+    class SkipProposal(ValueError):
+        pass
+
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    expected = captures(read_logbook(directory))
+    review = _key_policy_sources(directory, project)
+    inventory = {key.arn: key.inventory.source for key in review.keys}
+    language = resolve_project_language(project.language)
+    for label, category, severity in (
+        ("open", "kms_policy_open_to_any_principal", "critical"),
+        ("external", "kms_key_shared_with_external_account", "medium"),
+    ):
+        rows = [
+            row
+            for row in review.declarations
+            if ("open" in row.flags if label == "open" else row.external_account is not None)
+        ]
+        if not rows:
+            continue
+        citations = tuple(
+            dict.fromkeys(
+                SnapshotCitation(snapshot=source.snapshot, key=source.key, region=source.region)
+                for row in rows
+                for source in (inventory[row.arn], row.source)
+                if source.snapshot
+            )
+        )
+        subjects = sorted(
+            {row.arn if label == "open" else f"{row.arn} ({row.external_account})" for row in rows}
+        )
+
+        def guard(view, category=category):
+            if captures(view) != expected or any(
+                isinstance(entry, ProposedFinding)
+                and entry.phase_id == "phase-7"
+                and entry.category == category
+                for entry in view.entries
+            ):
+                raise SkipProposal
+
+        with suppress(SkipProposal):
+            append(
+                directory,
+                {
+                    "type": "proposed_finding",
+                    "origin": "engine_proposed",
+                    "category": category,
+                    "phase_id": "phase-7",
+                    "item_id": "7.4",
+                    "severity": severity,
+                    "title": engine_text(f"data.key_policies.{label}_title", language),
+                    "description": engine_text(
+                        f"data.key_policies.{label}_description", language, keys=", ".join(subjects)
+                    ),
+                    "citations": citations,
+                },
+                guard=guard,
+            )
+
+
+def _store_access_routes_pages(
+    directory, item, project, page, *, region, resource_type, resources, identity, route
+):
+    language = resolve_project_language(project.language)
+
+    def text(label, **values):
+        return engine_text(f"data.routes.{label}", language, **values)
+
+    if page < 1:
+        return _wrapped(_FACT_SOURCE, text("page_start"))
+    if route is not None and route not in data_routes.ROUTES:
+        return _wrapped(_FACT_SOURCE, text("filters"))
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    captured, sources = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+        regional_keys=REGIONAL_DATA_STORES,
+    )
+    locations, _ = current_full_regional_sources(
+        directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+    )
+    inventory = data_store_inventory(captured, sources, next(iter(locations), None))
+    logbook = read_logbook(directory)
+    declarations = logbook.sensitivity_declarations()
+    sensitive = {
+        key: declaration for key, declaration in declarations.items() if declaration.is_sensitive
+    }
+    # The inventory identity includes the store type and location, including literal unknown.
+    scoped_stores = tuple(
+        row for row in inventory.stores if not sensitive or data_routes.store_key(row) in sensitive
+    )
+    stores = [
+        row
+        for row in scoped_stores
+        if region in (None, row.region)
+        and resource_type in (None, row.kind)
+        and (resources is None or row.resource in resources)
+    ]
+    changes, iam, workload_reason = _workload_code_change_review(directory, project)
+    settings = {}
+    for key, global_key in [
+        *((key, kind == "s3_bucket") for kind, (key, _) in SETTINGS.items()),
+        (kms_inventory.ALIASES, False),
+    ]:
+        reads, _ = current_full_regional_sources(directory, key, global_key=global_key, **scope)
+        settings.update({(key, row.region): row for row in reads})
+    evidence = _data_access_sources(directory, project)
+    review = data_routes.store_access_routes(
+        stores, iam, evidence["data_access_sources"], settings, changes, **scope
+    )
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+
+    def cited(body, *origins):
+        tokens = _citation_footer(origins).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    def status(value):
+        if value in {
+            "unavailable",
+            "external_key",
+            "outside confirmed regions",
+            "missing",
+            "denied",
+            "not readable from the audited account",
+            "unreadable",
+            "absent",
+            "not_found",
+            "parse_error",
+            "pending_deletion",
+            "unsupported",
+            "region_disabled",
+        }:
+            return text(f"status.{value}")
+        return engine_text(f"compute.inventory.status.{value}", language)
+
+    route_rows, detail = [], []
+    counts, matched_identities = Counter(), set()
+    for store in stores:
+        store_origins = data_routes.capture_origins(*store.sources)
+        key = data_routes.store_key(store)
+        signals = [
+            s
+            for s in review.routes[key]
+            if route in (None, s.route)
+            and data_routes.identity_matches(identity, s.identity, review.identities)
+        ]
+        store_line = text(
+            "store",
+            kind=store.kind,
+            region=store.region,
+            resource=store.resource,
+            count=len(signals),
+        )
+        if declaration := sensitive.get(key):
+            store_line += engine_text(
+                "data.inventory.sensitivity_ref", language, seq=declaration.note_seq
+            )
+        detail.append(cited(store_line, *store_origins))
+        for signal in sorted(
+            signals,
+            key=lambda s: (data_routes.ROUTES.index(s.route), s.identity, s.action, s.target),
+        ):
+            counts[signal.route] += 1
+            name = review.identities.get(signal.identity, signal.identity)
+            if data_routes.iam_identity(name):
+                matched_identities.add(name)
+            body = text(
+                "row",
+                kind=store.kind,
+                region=store.region,
+                resource=store.resource,
+                route=signal.route,
+                identity=signal.identity,
+                action=signal.action,
+                target=signal.target,
+                declaration=text(signal.declaration),
+            )
+            if signal.reference:
+                body += " | " + signal.reference
+            if signal.statement is not None:
+                body += " | " + text("statement", number=signal.statement)
+            if signal.guarded:
+                body += " | " + text("guarded")
+            if signal.selector_scope and signal.selector_scope != "resource":
+                body += " | " + text(f"selector.{signal.selector_scope}")
+            if signal.kms_account_delegation:
+                body += " | " + text("account_delegation")
+            if signal.workload:
+                body += " | " + text(
+                    "via", workload=signal.workload, role=signal.role, action=signal.via
+                )
+            rendered = cited(body, *store_origins, *signal.origins)
+            route_rows.append(rendered)
+            detail.append(rendered)
+
+    gaps = list(review.gaps)
+    inventory_gap_count = 0
+    for row in (inventory.scope, *inventory.coverage):
+        if row.status not in ("collected", "collected_empty"):
+            inventory_gap_count += 1
+            gaps.append(
+                data_routes.Gap(
+                    row.kind, row.source.region, row.status, data_routes.capture_origins(row.source)
+                )
+            )
+    workload_statuses = Counter()
+    for kind, selected_region, state, observations in changes.coverage:
+        if state in changes.limits:
+            localized = engine_text(f"compute.change.limit.{state}", language)
+        else:
+            localized = status(state)
+            workload_statuses[localized] += 1
+        detail.append(
+            cited(
+                text("coverage", key=f"6.4/{kind}", region=selected_region, status=localized),
+                *data_routes.change_origins(observations),
+            )
+        )
+    for gap in gaps:
+        detail.append(
+            cited(
+                text(
+                    "coverage",
+                    key=text("admin") if gap.key == "admin" else gap.key,
+                    region=gap.region,
+                    status=status(gap.status),
+                ),
+                *gap.origins,
+            )
+        )
+
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                stores=len(stores),
+                signals=sum(counts.values()),
+                identities=len(matched_identities),
+            )
+        ),
+        _FactRow(text("counts", **{label: counts[label] for label in data_routes.ROUTES})),
+        _phase7_scope_row(directory, project, language),
+        _FactRow(
+            text(
+                "sensitive_scope",
+                count=len(scoped_stores),
+                unmatched=len(sensitive) - len(scoped_stores),
+            )
+            if sensitive
+            else text("scope")
+        ),
+        *(
+            _FactRow(text(key))
+            for key in (
+                "filters",
+                "signal_limit",
+                "selector_limit",
+                "store_limit",
+                "key_limit",
+                "workload_limit",
+            )
+        ),
+        _FactRow(engine_text("data.inventory.outside", language)),
+        _FactRow(
+            text(
+                "catalog",
+                path=data_routes.ADMIN_CATALOG,
+                actions=", ".join(
+                    chain.from_iterable(data_routes.administration_actions().values())
+                ),
+            )
+        ),
+    ]
+    if logbook.problems:
+        summary.append(_FactRow(engine_text("data.inventory.sensitivity_incomplete", language)))
+    if gaps:
+        gap_statuses = Counter(status(gap.status) for gap in gaps)
+        settings_keys = {key for key, _ in SETTINGS.values()} | {kms_inventory.ALIASES}
+        iam_gaps = sum(gap.key in ("5.10", "admin") for gap in review.gaps)
+        key_gaps = sum(gap.key in settings_keys for gap in review.gaps)
+        summary.append(
+            _FactRow(
+                text(
+                    "gap_groups",
+                    inventory=inventory_gap_count,
+                    iam=iam_gaps,
+                    keys=key_gaps,
+                    policies=len(review.gaps) - iam_gaps - key_gaps,
+                )
+            )
+        )
+        summary.append(
+            _FactRow(
+                text(
+                    "gaps",
+                    counts=", ".join(f"{state}={n}" for state, n in sorted(gap_statuses.items())),
+                )
+            )
+        )
+    if inventory.unknown_bucket_regions or inventory.unlisted_buckets:
+        summary.append(
+            cited(
+                text(
+                    "bucket_limit",
+                    unknown=inventory.unknown_bucket_regions,
+                    mismatch=inventory.unlisted_buckets,
+                ),
+                *data_routes.capture_origins(inventory.locations),
+            )
+        )
+    if workload_reason:
+        reason_keys = {
+            "No current full snapshot.": "no_snapshot",
+            "Current full snapshot scope could not be verified.": "unverified_snapshot",
+            "No inventory is linked to the current full snapshot.": "no_link",
+            "Linked inventory could not be verified.": "unverified_inventory",
+        }
+        summary.append(
+            _FactRow(engine_text(f"compute.roles.{reason_keys[workload_reason]}", language))
+        )
+    if workload_statuses:
+        summary.append(
+            _FactRow(
+                text(
+                    "workload_coverage",
+                    counts=", ".join(
+                        f"{state}={n}" for state, n in sorted(workload_statuses.items())
+                    ),
+                )
+            )
+        )
+    if changes.limits:
+        limit_groups = data_routes.workload_limit_groups(changes.limits)
+        summary.append(
+            _FactRow(
+                text(
+                    "workload_gaps",
+                    limits="; ".join(text(f"limit.{label}") for label in limit_groups),
+                )
+            )
+        )
+        for kind, count in sorted(changes.limits.items()):
+            description = engine_text(f"compute.change.limit.{kind}", language)
+            detail.append(
+                cited(
+                    text("workload_gap_detail", description=description, count=count),
+                    *data_routes.change_origins(changes.iam_sources),
+                )
+            )
+    if inventory.not_applicable and all(
+        value is None for value in (region, resource_type, resources, identity, route)
+    ):
+        summary.append(
+            cited(text("not_applicable"), *data_routes.capture_origins(inventory.scope.source))
+        )
+    details = _pack_item_facts(item, detail, heading=heading) if detail else []
+    if details:
+        summary.append(_FactRow(text("details", total=len(details) + 1)))
+        previews = route_rows or detail
+        for row in previews[:2]:
+            if (
+                len(heading) + sum(len(line.body) + 1 for line in (*summary, row))
+                > _EVIDENCE_PAGE_PAYLOAD
+            ):
+                break
+            summary.append(row)
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _key_inventory_sources(directory, project):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    _, inventory = current_account_inventory_sources(
+        directory, **scope, global_keys=(DATA_STORE_REGIONS,), regional_keys=KMS_ACTIVITY_INVENTORY
+    )
+    full = {}
+    for key in (*kms_inventory.ACTIONS, *kms_inventory.SETTINGS):
+        rows, _ = current_full_regional_sources(
+            directory, key, **scope, global_key=key == kms_inventory.BUCKETS
+        )
+        full.update(((key, source.region), source) for source in rows)
+    regions = tuple(region for key, region in full if key == kms_inventory.KEYS)
+    return kms_inventory.key_inventory(regions, full, inventory, **scope)
+
+
+def _key_inventory_pages(directory, item, project, page, *, region, resource_type, resources):
+    language = resolve_project_language(project.language)
+
+    def text(label, **values):
+        return engine_text(f"data.keys.{label}", language, **values)
+
+    def cited(body, *sources):
+        tokens = _citation_footer(
+            Origin(source.snapshot, source.entry.key, source.region)
+            for source in sources
+            if source.snapshot and source.entry
+        ).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    def status(value):
+        return engine_text(f"compute.inventory.status.{value}", language)
+
+    inventory = _key_inventory_sources(directory, project)
+    keys, aliases, dependencies = kms_inventory.select(
+        inventory, region=region, resource_type=resource_type, resources=resources
+    )
+    scope = inventory.scope
+    scope_row = _phase7_scope_row(directory, project, language)
+    affected = sum(bool(dep.key and dep.key.at_risk) for dep in dependencies)
+    external = sum(dep.external for dep in dependencies)
+    unresolved = sum(not dep.external and dep.key is None for dep in inventory.dependencies)
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = [
+        _FactRow(
+            text("summary", keys=len(keys), aliases=len(aliases), dependencies=len(dependencies))
+        ),
+        _FactRow(
+            text(
+                "counts",
+                disabled=sum(row.state == "Disabled" for row in keys),
+                pending=sum(row.state in kms_inventory.PENDING for row in keys),
+                empty=sum(row.usage.status == "empty" for row in keys),
+                rotation=sum(row.rotation == "off" for row in keys),
+                affected=affected,
+                external=external,
+            )
+        ),
+        *(
+            _FactRow(text(label))
+            for label in ("filters", "outside", "references_limit", "usage_limit", "rotation_limit")
+        ),
+    ]
+    summary.append(scope_row)
+    if unresolved:
+        summary.append(_FactRow(text("unresolved_limit", count=unresolved)))
+    usage_unknown = sum(row.status == "unknown" for row in inventory.usage)
+    if usage_unknown:
+        summary.append(_FactRow(text("usage_gap", count=usage_unknown)))
+
+    gaps = defaultdict(Counter)
+    for row in inventory.coverage:
+        if row.gap:
+            gaps[row.key][row.status] += 1
+    for key, states in sorted(gaps.items()):
+        counts = ", ".join(f"{status(state)}={count}" for state, count in sorted(states.items()))
+        summary.append(_FactRow(text("gaps", key=key, counts=counts)))
+    if inventory.not_applicable and all(
+        value is None for value in (region, resource_type, resources)
+    ):
+        summary.append(cited(text("not_applicable"), scope.source))
+
+    alias_sources = {
+        row.source.region: row.source
+        for row in inventory.coverage
+        if row.key == kms_inventory.ALIASES
+    }
+    key_aliases = defaultdict(list)
+    for alias in aliases:
+        key_aliases[alias.target].append(alias.name)
+
+    def alias_preview(arn):
+        names = key_aliases[arn]
+        if not names:
+            return text("no_alias")
+        return names[0] + (text("more_aliases", count=len(names) - 1) if len(names) > 1 else "")
+
+    key_rows = [
+        cited(
+            text(
+                "key",
+                region=row.region,
+                arn=row.arn,
+                alias=alias_preview(row.arn),
+                state=row.state or text("unknown"),
+                manager=text(row.manager) if row.manager else text("unknown"),
+                origin=row.origin or text("unknown"),
+                rotation=text(row.rotation)
+                + (text("period", days=row.period) if row.period else ""),
+                usage=text(f"usage_{row.usage.status}"),
+            ),
+            row.source,
+            alias_sources[row.region],
+            row.rotation_source,
+        )
+        for row in keys
+    ]
+    alias_rows = [
+        cited(
+            text(
+                "alias",
+                region=row.source.region,
+                name=row.name,
+                target=row.target or text("no_target"),
+            ),
+            row.source,
+        )
+        for row in aliases
+    ]
+    dep_rows = [
+        cited(
+            text(
+                "dependency",
+                kind=row.kind,
+                region=row.region,
+                # The ARN's ':secret:' resource type looks like a credential field to
+                # the privacy gate. Show the regional resource ID; it still goes through the gate.
+                resource=row.resource.split(":secret:", 1)[-1]
+                if row.kind == "secret"
+                else row.resource,
+                reference=row.reference,
+                result=(
+                    text("resolved", arn=row.key.arn, state=row.key.state or text("unknown"))
+                    if row.key
+                    else text("external" if row.external else "unresolved")
+                ),
+            ),
+            *row.sources,
+        )
+        for row in dependencies
+    ]
+    usage_rows = [
+        cited(
+            text("usage_row", region=row.region, status=text(f"usage_{row.status}")), *row.sources
+        )
+        for row in inventory.usage
+        if region in (None, row.region)
+    ]
+    coverage_rows = [
+        cited(
+            text("coverage", key=row.key, region=row.source.region, status=status(row.status)),
+            row.source,
+        )
+        for row in inventory.coverage
+    ]
+    details = _pack_item_facts(
+        item,
+        chain(key_rows, alias_rows, dep_rows, usage_rows, (scope_row,), coverage_rows),
+        heading=heading,
+    )
+    summary.append(_FactRow(text("details", total=1 + len(details))))
+    # Show one row from each section when it fits, preferring a dependency at risk.
+    dep_preview = next(
+        (
+            line
+            for row, line in zip(dependencies, dep_rows, strict=True)
+            if row.key and row.key.at_risk
+        ),
+        None,
+    )
+    for preview in chain(
+        key_rows[:1], alias_rows[:1], (dep_preview or next(iter(dep_rows), None),)
+    ):
+        if (
+            preview
+            and len(heading) + sum(len(row.body) + 1 for row in (*summary, preview))
+            <= _EVIDENCE_PAGE_PAYLOAD
+        ):
+            summary.append(preview)
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _propose_key_rotation(directory, project):
+    class SkipProposal(ValueError):
+        pass
+
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    category = "customer_symmetric_key_without_rotation"
+    expected = captures(read_logbook(directory))
+    affected = tuple(
+        row for row in _key_inventory_sources(directory, project).keys if row.rotation == "off"
+    )
+    if not affected:
+        return
+    language = resolve_project_language(project.language)
+    citations = tuple(
+        dict.fromkeys(
+            SnapshotCitation(snapshot=source.snapshot, key=source.entry.key, region=source.region)
+            for row in affected
+            for source in (row.source, row.rotation_source)
+        )
+    )
+
+    def guard(view):
+        if captures(view) != expected or any(
+            isinstance(entry, ProposedFinding)
+            and entry.phase_id == "phase-7"
+            and entry.category == category
+            for entry in view.entries
+        ):
+            raise SkipProposal
+
+    with suppress(SkipProposal):
+        append(
+            directory,
+            {
+                "type": "proposed_finding",
+                "origin": "engine_proposed",
+                "category": category,
+                "phase_id": "phase-7",
+                "item_id": "7.3",
+                "severity": "medium",
+                "title": engine_text("data.keys.finding_title", language),
+                "description": engine_text(
+                    "data.keys.finding_description",
+                    language,
+                    keys=", ".join(row.arn for row in affected),
+                ),
+                "citations": citations,
+            },
+            guard=guard,
+        )
+
+
+def _store_encryption_review(directory, project, item_id):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    captured, sources = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+        regional_keys=REGIONAL_DATA_STORES,
+    )
+    locations, _ = current_full_regional_sources(
+        directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+    )
+    inventory = data_store_inventory(captured, sources, next(iter(locations), None))
+    families = SETTINGS if item_id == REST else TRANSIT_SETTINGS
+    keys = [(key, kind == "s3_bucket") for kind, (key, _) in families.items()]
+    keys.extend((key, False) for key in ENCRYPTION_EXTRA_KEYS[item_id])
+    settings = {}
+    for key, global_key in keys:
+        reads, _ = current_full_regional_sources(directory, key, **scope, global_key=global_key)
+        settings.update({(key, row.region): row for row in reads})
+    return store_encryption(item_id, inventory, settings, project.partition)
+
+
+def _store_encryption_pages(directory, item, project, page, *, region, resource_type, resources):
+    language = resolve_project_language(project.language)
+    rest = item.id == REST
+    mode = "rest" if rest else "transit"
+
+    def text(label, **values):
+        return engine_text(f"data.encryption.{label}", language, **values)
+
+    def cited(body, *sources):
+        tokens = _citation_footer(
+            Origin(source.snapshot, source.entry.key, source.region)
+            for source in sources
+            if source and source.snapshot and source.entry
+        ).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    def status(value):
+        return engine_text(f"compute.inventory.status.{value}", language)
+
+    def state(value):
+        return text(f"{mode}.{'on' if value is True else 'off' if value is False else 'unknown'}")
+
+    def key_info(row):
+        return text(
+            "key",
+            key=row.key or "—",
+            manager=text(f"manager.{row.manager or 'unknown'}"),
+        )
+
+    review = _store_encryption_review(directory, project, item.id)
+    selected = None if resources is None else frozenset(resources)
+    visible = [
+        row
+        for row in review.rows
+        if region in (None, row.region)
+        and resource_type in (None, row.kind)
+        and (selected is None or row.resource in selected)
+    ]
+    visible.sort(key=lambda row: (row.enabled is not False, row.kind, row.region, row.resource))
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = [
+        _FactRow(
+            text(
+                f"{mode}.summary",
+                count=len(visible),
+                on=sum(row.enabled is True for row in visible),
+                off=sum(row.enabled is False for row in visible),
+                unknown=sum(row.enabled is None for row in visible),
+            )
+        ),
+        _FactRow(text("filters")),
+        *(_FactRow(text(key)) for key in (f"{mode}.limits", "outside", f"{mode}.provisional")),
+        _phase7_scope_row(directory, project, language),
+    ]
+    gaps = Counter(row.status for row in review.coverage if row.status in ENCRYPTION_GAPS)
+    affected = sorted({row.kind for row in review.coverage if row.status in ENCRYPTION_GAPS})
+    if gaps:
+        counts = ", ".join(f"{status(value)}={count}" for value, count in sorted(gaps.items()))
+        summary.append(_FactRow(text("gaps", counts=counts, sources=", ".join(affected))))
+    unknown = sum(row.enabled is None for row in review.rows)
+    unknown_regions = sum(row.region == "unknown" for row in review.rows)
+    if unknown or unknown_regions:
+        summary.append(_FactRow(text("unknown", count=unknown, regions=unknown_regions)))
+    if rest:
+        encrypted_and_defaults = chain(
+            (row for row in review.rows if row.enabled is True), review.defaults
+        )
+        unknown_keys = sum(row.manager in (None, "unknown") for row in encrypted_and_defaults)
+        if unknown_keys:
+            summary.append(_FactRow(text("unknown_keys", count=unknown_keys)))
+    else:
+        unknown_certs = sum(
+            row.kind.startswith("rds_") and (row.certificate is None or row.expires is None)
+            for row in review.rows
+        )
+        if unknown_certs:
+            summary.append(_FactRow(text("unknown_certs", count=unknown_certs)))
+    if review.not_applicable and all(value is None for value in (region, resource_type, resources)):
+        witnesses = [row.source for row in review.coverage if row.kind in ("regions", "s3_bucket")]
+        summary.append(cited(text("not_applicable"), *witnesses))
+
+    rows, defaults = [], []
+    for row in visible:
+        body = text(
+            "row",
+            kind=row.kind,
+            region=row.region,
+            resource=row.resource,
+            state=state(row.enabled),
+        )
+        if rest and row.enabled is not False:
+            body += " | " + key_info(row)
+        if not rest and row.kind.startswith("rds_"):
+            body += " | " + text(
+                "certificate", ca=row.certificate or "—", expiry=row.expires or "—"
+            )
+        rows.append(cited(body, *row.sources))
+    for row in review.defaults:
+        if (
+            region in (None, row.region)
+            and resource_type in (None, "ebs_volume")
+            and selected is None
+        ):
+            defaults.append(
+                cited(
+                    text(
+                        "default",
+                        region=row.region,
+                        state=text(
+                            "default.on"
+                            if row.enabled is True
+                            else "default.off"
+                            if row.enabled is False
+                            else "rest.unknown"
+                        ),
+                        key=key_info(row),
+                    ),
+                    *row.sources,
+                )
+            )
+    if not visible and not review.not_applicable:
+        summary.append(_FactRow(text("no_rows")))
+    coverage = [
+        cited(
+            text("coverage", source=row.kind, region=row.source.region, status=status(row.status)),
+            row.source,
+        )
+        for row in review.coverage
+    ]
+    details = _pack_item_facts(item, chain(rows, defaults, coverage), heading=heading)
+    summary.append(
+        _FactRow(engine_text("data.inventory.details", language, total=1 + len(details)))
+    )
+    for preview in (*defaults[:1], *rows[:2]):
+        if (
+            len(heading) + sum(len(line.body) + 1 for line in (*summary, preview))
+            <= _EVIDENCE_PAGE_PAYLOAD
+        ):
+            summary.append(preview)
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _propose_store_encryption_findings(directory, project):
+    class SkipProposal(ValueError):
+        pass
+
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    expected = captures(read_logbook(directory))
+    language = resolve_project_language(project.language)
+    for item_id, mode, severity in ((REST, "rest", "high"), (TRANSIT, "transit", "medium")):
+        flagged = [
+            row
+            for row in _store_encryption_review(directory, project, item_id).rows
+            if row.enabled is False
+        ]
+        if not flagged:
+            continue
+        category = f"store_encryption_{mode}"
+
+        def guard(view, category=category):
+            if captures(view) != expected or any(
+                isinstance(entry, ProposedFinding)
+                and entry.phase_id == "phase-7"
+                and entry.category == category
+                for entry in view.entries
+            ):
+                raise SkipProposal
+
+        with suppress(SkipProposal):
+            append(
+                directory,
+                {
+                    "type": "proposed_finding",
+                    "origin": "engine_proposed",
+                    "category": category,
+                    "phase_id": "phase-7",
+                    "item_id": item_id,
+                    "severity": severity,
+                    "title": engine_text(f"data.encryption.{mode}.finding_title", language),
+                    "description": _safe_text(
+                        "\n".join(
+                            [
+                                engine_text(f"data.encryption.{mode}.finding_hint", language),
+                                *(f"{row.kind} | {row.region} | {row.resource}" for row in flagged),
+                            ]
+                        )
+                    ),
+                    "citations": tuple(
+                        dict.fromkeys(
+                            SnapshotCitation(
+                                snapshot=source.snapshot, key=source.entry.key, region=source.region
+                            )
+                            for row in flagged
+                            for source in row.sources
+                            if source.snapshot and source.entry and source.status == "collected"
+                        )
+                    ),
+                },
+                guard=guard,
+            )
+
+
+def _managed_secrets_review(directory, project):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    _, inventory = current_account_inventory_sources(
+        directory, **scope, global_keys=(DATA_STORE_REGIONS,), regional_keys=()
+    )
+    full = {}
+    for key in managed.ACTIONS:
+        sources, _ = current_full_regional_sources(
+            directory, key, **scope, global_key=key == managed.ORGANIZATION
+        )
+        full.update(((key, source.region), source) for source in sources)
+    regions = {region for key, region in full if key == managed.SECRETS}
+    return managed.managed_secrets(
+        regions,
+        full,
+        inventory.get(
+            (DATA_STORE_REGIONS, "global"), RegionalCaptureEvidence("global", "not_collected")
+        ),
+        **scope,
+    )
+
+
+def _managed_secrets_pages(directory, item, project, page, *, region, resource_type, resources):
+    language = resolve_project_language(project.language)
+
+    def text(label, **values):
+        return engine_text(f"data.secrets.{label}", language, **values)
+
+    def status(value):
+        if value in ("absent", "not_found", "pending_deletion", "parse_error"):
+            return text(value)
+        return engine_text(f"compute.inventory.status.{value}", language)
+
+    def cited(body, *sources):
+        tokens = _citation_footer(
+            Origin(source.snapshot, source.entry.key, source.region)
+            for source in sources
+            if source and source.snapshot and source.entry
+        ).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    review = _managed_secrets_review(directory, project)
+    selected = None if resources is None else frozenset(resources)
+
+    def matches(source, kind, *names):
+        return (
+            region in (None, source.region)
+            and resource_type in (None, kind)
+            and (selected is None or any(name in selected for name in names if name))
+        )
+
+    secrets = [
+        row
+        for row in review.secrets
+        if matches(row.source, "secret", row.name, row.identifier, row.arn, row.key)
+    ]
+
+    def parameter_arn(row):
+        return (
+            f"arn:{project.partition}:ssm:{row.source.region}:{project.account_id}:"
+            f"parameter/{row.name.lstrip('/')}"
+        )
+
+    parameters = [
+        row
+        for row in review.parameters
+        if matches(row.source, "parameter", row.name, parameter_arn(row), row.key)
+    ]
+    scope, organization = review.scope, review.organization
+    scope_row = _phase7_scope_row(directory, project, language)
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                secrets=len(secrets),
+                parameters=len(parameters),
+                plain=sum(row.kind in ("String", "StringList") for row in parameters),
+                secure=sum(row.kind == "SecureString" for row in parameters),
+            )
+        ),
+        _FactRow(
+            text(
+                "signals",
+                public=sum(row.policy.public for row in secrets),
+                external=sum(bool(row.policy.external) for row in secrets),
+                rotation=sum(row.rotation.age_state in ("off", "overdue") for row in secrets),
+            )
+        ),
+        *(
+            _FactRow(text(label))
+            for label in ("filters", "privacy", "access_limit", "rotation_limit", "usage_limit")
+        ),
+        scope_row,
+    ]
+    coverage = [
+        *review.coverage,
+        *(row.detail for row in review.secrets),
+        *(
+            managed.Coverage(managed.POLICIES, row.policy_source, row.policy.status)
+            for row in review.secrets
+        ),
+    ]
+    if organization:
+        coverage.append(organization)
+    gaps = defaultdict(Counter)
+    for row in coverage:
+        if row.status not in ("collected", "collected_empty", "absent"):
+            gaps[row.key][row.status] += 1
+    for key, states in sorted(gaps.items()):
+        summary.append(
+            _FactRow(
+                text(
+                    "gaps",
+                    # Brackets keep source codes such as secretsmanager/secrets from
+                    # looking like credential assignments. The privacy gate stays on.
+                    key=f"[{key}]",
+                    counts=", ".join(
+                        f"{status(state)}={count}" for state, count in sorted(states.items())
+                    ),
+                )
+            )
+        )
+    summary.append(
+        _FactRow(
+            text(
+                "unknowns",
+                rotation=sum(row.rotation.age_state == "unknown" for row in review.secrets),
+                functions=sum(
+                    row.rotation.state == "on" and row.rotation.function is None
+                    for row in review.secrets
+                ),
+                keys=sum(row.key_status == "unknown" for row in review.secrets),
+                accesses=sum(row.last_access is None for row in review.secrets),
+                policies=sum(row.policy.uncertain for row in review.secrets),
+            )
+        )
+    )
+    if review.not_applicable and all(value is None for value in (region, resource_type, resources)):
+        summary.append(cited(text("not_applicable"), scope.source))
+    elif not secrets and not parameters:
+        summary.append(_FactRow(text("no_rows")))
+
+    def date_label(value):
+        return value.isoformat().replace("+00:00", "Z") if value else text("unknown")
+
+    def coverage_row(row):
+        return cited(
+            text("coverage", key=row.key, region=row.source.region, status=status(row.status)),
+            row.source,
+        )
+
+    def secret_rows(row):
+        rotation, policy = row.rotation, row.policy
+        metadata_sources = (row.source, row.detail.source)
+        identity = {"region": row.source.region, "name": row.identifier}
+        key = row.key or text(row.key_status)
+        if row.key and row.key_status == "default_key":
+            key = text("key_default", key=key)
+        if row.key_account:
+            key = text("key_external", key=key, account=row.key_account)
+        usage = "unused" if row.unused else "recent" if row.last_access else "unknown"
+        yield cited(
+            text(
+                "secret",
+                **identity,
+                rotation=text(rotation.state),
+                age=text(f"age.{rotation.age_state}"),
+                interval=text("days", days=f"{rotation.interval:g}")
+                if rotation.interval
+                else text("unknown"),
+                last=date_label(rotation.last),
+                key=key,
+                access=date_label(row.last_access),
+                usage=text(usage),
+            ),
+            *metadata_sources,
+        )
+        yield cited(
+            text(
+                "function",
+                **identity,
+                function=rotation.function
+                or text("function_missing" if rotation.function_missing else "unknown"),
+            ),
+            *metadata_sources,
+        )
+        yield cited(
+            text(
+                "policy",
+                **identity,
+                status=status(policy.status),
+                public=text("shown" if policy.public else "not_shown"),
+                external=len(policy.external),
+                review=text("manual") if policy.uncertain else "—",
+            ),
+            row.source,
+            row.policy_source,
+            organization.source if organization else None,
+        )
+        for account in policy.external:
+            yield cited(text("external_account", **identity, account=account), row.policy_source)
+        for declaration in policy.declarations:
+            yield cited(
+                text(
+                    "declaration",
+                    **identity,
+                    statement=declaration.statement,
+                    effect=text(f"effect.{declaration.effect}"),
+                    field=text(f"selector.{declaration.field}"),
+                    value=" ".join(filter(None, (declaration.principal_type, declaration.value))),
+                ),
+                row.policy_source,
+            )
+        if row.detail.status != "collected":
+            yield cited(
+                text("detail_status", **identity, status=status(row.detail.status)),
+                *metadata_sources,
+            )
+
+    def parameter_row(row):
+        return cited(
+            text(
+                "parameter",
+                region=row.source.region,
+                name=parameter_arn(row),
+                kind=text(f"type.{row.kind}"),
+                key=row.key or ("—" if row.kind in ("String", "StringList") else text("unknown")),
+            ),
+            row.source,
+        )
+
+    secret_details = [line for row in secrets for line in secret_rows(row)]
+    parameter_details = [parameter_row(row) for row in parameters]
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    details = _pack_item_facts(
+        item,
+        chain(
+            secret_details,
+            parameter_details,
+            (scope_row,),
+            (coverage_row(row) for row in review.coverage),
+            (coverage_row(organization),) if organization else (),
+        ),
+        heading=heading,
+    )
+    summary.append(_FactRow(text("details", total=1 + len(details))))
+    for preview in chain(secret_details[:1], parameter_details[:1]):
+        if (
+            len(heading) + sum(len(row.body) + 1 for row in (*summary, preview))
+            <= _EVIDENCE_PAGE_PAYLOAD
+        ):
+            summary.append(preview)
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _propose_managed_secret_findings(directory, project):
+    class SkipProposal(ValueError):
+        pass
+
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    view = read_logbook(directory)
+    expected = captures(view)
+    existing = {
+        entry.category
+        for entry in view.entries
+        if isinstance(entry, ProposedFinding) and entry.phase_id == "phase-7"
+    }
+    review = _managed_secrets_review(directory, project)
+
+    def signals():
+        for row in review.secrets:
+            if row.policy.public:
+                yield row, "public", "", (row.source, row.policy_source)
+            if row.rotation.age_state in ("off", "overdue"):
+                yield row, "rotation", "", (row.source, row.detail.source)
+            for account in row.policy.external:
+                yield row, "external", account, (row.source, row.policy_source)
+
+    language = resolve_project_language(project.language)
+    for row, kind, account, sources in signals():
+        # One stable proposal per secret and signal (and per external account).
+        identity = sha256(f"{row.arn}|{account}".encode()).hexdigest()
+        category = f"managed_secret_{kind}_{identity}"
+        if category in existing:
+            continue
+
+        def guard(view, category=category):
+            if captures(view) != expected or any(
+                isinstance(entry, ProposedFinding)
+                and entry.phase_id == "phase-7"
+                and entry.category == category
+                for entry in view.entries
+            ):
+                raise SkipProposal
+
+        with suppress(SkipProposal):
+            append(
+                directory,
+                {
+                    "type": "proposed_finding",
+                    "origin": "engine_proposed",
+                    "category": category,
+                    "phase_id": "phase-7",
+                    "item_id": managed.ITEM,
+                    "severity": "critical" if kind == "public" else "medium",
+                    "title": engine_text(f"data.secrets.finding.{kind}.title", language),
+                    "description": _safe_text(
+                        "\n".join(
+                            [
+                                engine_text(
+                                    f"data.secrets.finding.{kind}.description",
+                                    language,
+                                    account=account,
+                                ),
+                                f"{row.source.region} | {row.identifier}",
+                            ]
+                        )
+                    ),
+                    "citations": tuple(
+                        dict.fromkeys(
+                            SnapshotCitation(
+                                snapshot=source.snapshot, key=source.entry.key, region=source.region
+                            )
+                            for source in sources
+                            if source.snapshot and source.entry and source.status == "collected"
+                        )
+                    ),
+                },
+                guard=guard,
+            )
+
+
+def _credential_review(directory, project):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    _, inventory = current_account_inventory_sources(
+        directory, **scope, global_keys=(DATA_STORE_REGIONS,), regional_keys=()
+    )
+    sources = {}
+    for key in (*(key for key, _ in credentials.SOURCES.values()), credentials.SECRETS):
+        rows, _ = current_full_regional_sources(directory, key, **scope)
+        sources.update(((key, row.region), row) for row in rows)
+    return credentials.plaintext_credentials(
+        sources,
+        inventory.get(
+            (DATA_STORE_REGIONS, "global"), RegionalCaptureEvidence("global", "not_collected")
+        ),
+        **scope,
+    )
+
+
+def _credential_marker_line(marker, language, *, compact=False):
+    values = {
+        "location": engine_text(f"data.credentials.source.{marker.code}", language),
+        "kind": engine_text(f"data.credentials.kind.{marker.kind}", language),
+        "length": marker.length,
+    }
+    if compact:
+        return engine_text("data.credentials.marker_preview", language, **values)
+
+    def display_location(value):
+        # Facts and logbook entry reads wrap this masked text at the model boundary.
+        if value is not None and _safe_text(value) == value:
+            return value
+        return engine_text("data.credentials.location_unavailable", language)
+
+    resource, field, path = map(display_location, marker.location)
+    return engine_text(
+        "data.credentials.marker",
+        language,
+        **values,
+        resource=resource,
+        field=field,
+        path=path,
+    )
+
+
+def _credential_proposals(view):
+    return (
+        entry
+        for entry in view.entries
+        if isinstance(entry, ProposedFinding)
+        and (entry.phase_id, entry.item_id) == ("phase-7", credentials.ITEM)
+    )
+
+
+def _credential_key_notice(directory):
+    try:
+        read_credential_marker_key(directory)
+    except FileNotFoundError:
+        if any(_credential_proposals(read_logbook(directory))):
+            return "key_lost"
+    except OSError:
+        return "key_repair"
+    return None
+
+
+def _credential_pages(directory, item, project, page, *, region, resource_type):
+    language = resolve_project_language(project.language)
+
+    def text(label, **values):
+        return engine_text(f"data.credentials.{label}", language, **values)
+
+    def status(value):
+        return engine_text(f"compute.inventory.status.{value}", language)
+
+    def cited(body, source):
+        if source and source.snapshot and source.entry:
+            token = _citation_footer([Origin(source.snapshot, source.entry.key, source.region)])
+            return _FactRow(f"{body} | {token.strip()}", emitted=frozenset(token.split()))
+        return _FactRow(body)
+
+    review = _credential_review(directory, project)
+    markers = [
+        marker
+        for marker in review.markers
+        if region in (None, marker.source.region) and resource_type in (None, marker.code)
+    ]
+    marker_rows = [
+        cited(_credential_marker_line(marker, language), marker.source) for marker in markers
+    ]
+    marker_counts = Counter(marker.code for marker in markers)
+    coverage_by_code = defaultdict(Counter)
+    limits = Counter()
+    for row in review.coverage:
+        coverage_by_code[row.code][row.status] += 1
+        limits.update(dict(row.limits))
+    gaps = Counter(row.status for row in review.coverage if row.status != "collected")
+    manager_gaps = Counter(
+        row.status
+        for row in review.manager_coverage
+        if row.status not in ("collected", "collected_empty")
+    )
+
+    def counts(states):
+        return ", ".join(f"{status(state)}={count}" for state, count in sorted(states.items()))
+
+    scope_row = _phase7_scope_row(directory, project, language)
+    manager_status = {"present": "collected", "empty": "collected_empty"}.get(review.manager_state)
+    manager_source = next(
+        (row.source for row in review.manager_coverage if row.status == manager_status), None
+    )
+    known = [row for row in review.coverage if row.source.region != "unknown"]
+    incomplete = sum(row.status != "collected" for row in known)
+    scope_verified = review.scope.status == "collected"
+    if incomplete or not scope_verified:
+        coverage = text("incomplete", unread=incomplete, total=len(known))
+        if not scope_verified:
+            coverage += " " + text("scope_unverified")
+    else:
+        coverage = text("complete")
+    summary = [
+        _FactRow(text("summary_one" if len(markers) == 1 else "summary", count=len(markers))),
+        _FactRow(coverage),
+        *(
+            _FactRow(text(label))
+            for label in (
+                "filters",
+                "privacy",
+                "ordinals",
+                "outside",
+                "never",
+                "read_limits",
+                "signals",
+            )
+        ),
+        _FactRow(text("review_limits", cap=credentials.MARKERS_PER_SOURCE_REGION)),
+        scope_row,
+        cited(text(f"manager.{review.manager_state}"), manager_source),
+    ]
+    if notice := _credential_key_notice(directory):
+        summary.append(_FactRow(text(notice)))
+    if manager_gaps:
+        summary.append(_FactRow(text("manager_gaps", counts=counts(manager_gaps))))
+    summary.append(_FactRow(text("coverage_summary")))
+    for code, states in coverage_by_code.items():
+        summary.append(
+            _FactRow(
+                text(
+                    "by_source",
+                    code=code,
+                    read=states["collected"],
+                    partial=states["partial"],
+                    unread=states.total() - states["collected"] - states["partial"],
+                    matched=marker_counts[code],
+                )
+            )
+        )
+    if gaps:
+        summary.append(_FactRow(text("gaps", counts=counts(gaps))))
+
+    def limit_lines(counts):
+        if "oversized_values" in counts or "reserved_parameter_names" in counts:
+            yield text(
+                "partial",
+                oversized_values=counts.get("oversized_values", 0),
+                reserved_parameter_names=counts.get("reserved_parameter_names", 0),
+            )
+        if omitted := counts.get("markers_omitted"):
+            yield text(
+                "marker_omitted" if omitted == 1 else "markers_omitted",
+                count=omitted,
+                cap=credentials.MARKERS_PER_SOURCE_REGION,
+            )
+
+    summary.extend(_FactRow(line) for line in limit_lines(limits))
+
+    def coverage_row(row):
+        body = text(
+            "coverage",
+            source=text(f"source.{row.code}"),
+            region=status("unknown") if row.source.region == "unknown" else row.source.region,
+            status=status(row.status),
+        )
+        return cited(" | ".join((body, *limit_lines(dict(row.limits)))), row.source)
+
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    details = _pack_item_facts(
+        item,
+        chain(
+            marker_rows,
+            (scope_row,),
+            map(coverage_row, (*review.coverage, *review.manager_coverage)),
+        ),
+        heading=heading,
+    )
+    summary.append(_FactRow(text("details", total=len(details) + 1)))
+    # Reserve room for the page label and wrapper. Keep a cited preview even when
+    # the coverage limits leave too little room for a full location.
+    remaining = _EVIDENCE_PAGE_LIMIT - 192 - len(heading)
+    remaining -= sum(len(row.body) + 1 for row in summary)
+    for marker, row in zip(markers[:2], marker_rows[:2], strict=True):
+        if len(row.body) + 1 > remaining:
+            row = cited(_credential_marker_line(marker, language, compact=True), marker.source)
+        if len(row.body) + 1 > remaining:
+            break
+        summary.append(row)
+        remaining -= len(row.body) + 1
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _propose_credential_findings(directory, project):
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    expected = captures(read_logbook(directory))
+    markers = _credential_review(directory, project).markers
+    language = resolve_project_language(project.language)
+    notice = None
+
+    def batch(view):
+        nonlocal notice
+        if captures(view) != expected:
+            return
+        existing = {entry.category for entry in _credential_proposals(view)}
+        try:
+            # Cleanup, key creation and proposal deduplication share the logbook writer lock.
+            clean_stale_credential_keys(directory)
+            try:
+                key = read_credential_marker_key(directory)
+            except FileNotFoundError:
+                if existing:
+                    notice = "key_lost"
+                    return
+                if not markers:
+                    return
+                key = create_credential_marker_key(directory)
+        except OSError:
+            notice = "key_repair"
+            return
+        for marker in markers:
+            category = marker.category(key)
+            if category in existing:
+                continue
+            existing.add(category)
+            source = marker.source
+            yield {
+                "type": "proposed_finding",
+                "origin": "engine_proposed",
+                "category": category,
+                "phase_id": "phase-7",
+                "item_id": credentials.ITEM,
+                "severity": "high",
+                "title": engine_text("data.credentials.finding_title", language),
+                "description": "\n".join(
+                    (
+                        engine_text("data.credentials.finding_description", language),
+                        _credential_marker_line(marker, language),
+                    )
+                ),
+                "citations": (
+                    SnapshotCitation(
+                        snapshot=source.snapshot, key=source.entry.key, region=source.region
+                    ),
+                ),
+            }
+
+    append_proposals(directory, batch)
+    return engine_text(f"data.credentials.{notice}", language) if notice else None
 
 
 def _item_fact_heading(item: Item) -> str:
@@ -4573,6 +7157,8 @@ def _phase_script(
     namespace = {"phase-2": "exposure", "phase-3": "segmentation", "phase-6": "compute"}.get(
         phase.id
     )
+    if phase.id == "phase-7":
+        namespace = "data"
     localized = namespace is not None
     language = audit_language(directory) if localized else "en"
 
@@ -4846,6 +7432,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     f"phase {phase.id} is already started or closed. Use phase_reopen to reopen it."
                 )
             updated = project.model_copy(update={"active_phase": phase.id, "active_item": None})
+            credential_notice = None
             if status is PhaseStatus.in_progress:
                 if phase.id in ("phase-2", "phase-3"):
                     propose_predefined_findings(directory, project.language, phase_id=phase.id)
@@ -4855,12 +7442,21 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     _propose_scan_gap(directory, project)
                     _propose_open_vulnerabilities(directory, project)
                     _propose_container_finding(directory, project)
+                if phase.id == "phase-7":
+                    _propose_key_rotation(directory, project)
+                    _propose_store_encryption_findings(directory, project)
+                    _propose_key_policy_findings(directory, project)
+                    _propose_managed_secret_findings(directory, project)
+                    credential_notice = _propose_credential_findings(directory, project)
+                    _propose_shared_account_findings(directory, project)
                 script = _phase_script(
                     directory,
                     phase,
                     project.account_id,
                     resume_in=resolve_project_language(project.language),
                 )
+                if credential_notice:
+                    script = f"{credential_notice}\n{script}"
                 save_project(slug, updated, base=root)
                 return _phase_output(script, account_id=project.account_id)
 
@@ -4876,8 +7472,15 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                 _propose_scan_gap(directory, project)
                 _propose_open_vulnerabilities(directory, project)
                 _propose_container_finding(directory, project)
+            elif phase.id == "phase-7":
+                _propose_key_rotation(directory, project)
+                _propose_store_encryption_findings(directory, project)
+                _propose_key_policy_findings(directory, project)
+                _propose_managed_secret_findings(directory, project)
+                credential_notice = _propose_credential_findings(directory, project)
+                _propose_shared_account_findings(directory, project)
             script = _phase_script(directory, phase, project.account_id)
-            warnings = []
+            warnings = [credential_notice] if credential_notice else []
             for label, items in (
                 ("Earlier required items open", started.earlier_required_open),
                 ("Earlier required items blocked", started.earlier_required_blocked),
@@ -4937,6 +7540,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         resource_type: str | None = None,
         severity: str | None = None,
         exposure: str | None = None,
+        route: str | None = None,
     ) -> str:
         """Read item tables, item evidence and facts, phase facts, or a snapshot topic.
 
@@ -4976,11 +7580,329 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         and/or resources (CodePipeline pipeline name or CodeBuild project name).
         For 6.11, start at page 1 for the instance access summary; filter by exact region
         and/or resources (instance ID or EC2 key pair name).
+        For 7.1, start at page 1 for the data store inventory. Filter by exact region
+        (unknown for bucket locations not saved), resource_type (store type code shown
+        in the summary), and/or resources (exact saved identifiers).
+        For 7.2 and 7.8, start at page 1 for the encryption review. Filter by exact
+        region (unknown for unresolved bucket locations), resource_type (store type
+        code shown in rows), and/or resources (exact saved identifiers).
+        For 7.3, start at page 1 for key inventory. Filter by exact key region,
+        resources (key ID, ARN or alias), and/or resource_type (dependency type code).
+        For 7.4, start at page 1. Filter by exact region, resources (key ID or ARN),
+        identity (principal identifier or external account ID), and/or resource_type
+        (policy or grant).
+        For 7.5, start at page 1 for declared access routes. Filter by exact region,
+        store type (resource_type), saved store identifiers (resources), identity, or
+        route (direct, administrative, indirect).
+        For 7.6, start at page 1 for the managed secrets summary and limits. Filter by exact
+        region, resource_type (secret or parameter), and/or resources (name, displayed ID, ARN
+        or key reference).
+        For 7.7, start at page 1 for credential marker counts and coverage. Filter markers
+        by exact region and/or resource_type (source code shown on page 1).
+        For 7.9, start at page 1 for the backups and recovery summary with sensitivity
+        counts and coverage limits. Filter by exact region (unknown for bucket
+        locations not saved), resource_type (store type code shown in the summary) and/or
+        resources (exact saved identifiers).
+        For 7.10, start at page 1 for retention, expiry and coverage limits. Filter by
+        exact region, resource_type (store type, log_group or backup_plan) and/or
+        resources (exact saved identifiers).
+        For 7.11, start at page 1. Filter by exact source region, resource_type (type
+        code shown in rows), resources (resource ID, name or ARN shown in rows), and/or
+        identity (external account ID or named principal).
         Topics: regions, resources, network, security_services, coverage.
         """
         source = _FACT_SOURCE
+        if item_id == "7.5" and topic is None:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (vpc, role, runtime, severity, exposure, policy, family)
+                ):
+                    return _wrapped(source, engine_text("data.routes.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _store_access_routes_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                    identity=identity,
+                    route=route,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.routes.withheld", language))
+            except (LogbookError, OSError, ValueError):
+                return _wrapped(source, engine_text("data.routes.unavailable", language))
+        if route is not None:
+            return _wrapped(
+                source, engine_text("data.routes.filter_only", audit_language(root / slug))
+            )
+        if item_id == "7.11":
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (topic, vpc, role, runtime, severity, exposure, policy, family)
+                ):
+                    return _wrapped(source, engine_text("data.sharing.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _shared_account_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                    identity=identity,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.sharing.withheld", language))
+            except (LogbookError, OSError, ValueError):
+                return _wrapped(source, engine_text("data.sharing.unavailable", language))
+        if item_id == "7.4":
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (topic, vpc, role, runtime, severity, exposure, policy, family)
+                ):
+                    return _wrapped(source, engine_text("data.key_policies.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _key_policy_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                    identity=identity,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.key_policies.withheld", language))
+            except (LogbookError, OSError, ValueError):
+                return _wrapped(source, engine_text("data.key_policies.unavailable", language))
+        if item_id == credentials.ITEM:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (
+                        topic,
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                        resources,
+                    )
+                ):
+                    return _wrapped(source, engine_text("data.credentials.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _credential_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.credentials.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("data.credentials.unavailable", language))
+        if item_id == managed.ITEM and topic is None:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (vpc, role, runtime, severity, exposure, identity, policy, family)
+                ):
+                    return _wrapped(source, engine_text("data.secrets.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _managed_secrets_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.secrets.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("data.secrets.unavailable", language))
+        if item_id == "7.3" and topic is None:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (vpc, role, runtime, severity, exposure, identity, policy, family)
+                ):
+                    return _wrapped(source, engine_text("data.keys.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _key_inventory_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.keys.withheld", language))
+            except (LogbookError, OSError, ValueError):
+                return _wrapped(source, engine_text("data.keys.unavailable", language))
+        if item_id == "7.9" and topic is None:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (vpc, role, runtime, severity, exposure, identity, policy, family)
+                ):
+                    return _wrapped(source, engine_text("data.recovery.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _recovery_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.recovery.withheld", language))
+            except (OSError, ValueError):
+                return _wrapped(source, engine_text("data.recovery.unavailable", language))
+        if item_id == retention.ITEM:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (
+                        topic,
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                    )
+                ):
+                    return _wrapped(source, engine_text("data.retention.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _retention_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.retention.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("data.retention.unavailable", language))
+        if page < 1 and item_id in (REST, TRANSIT) and topic is None:
+            return _wrapped(
+                source, engine_text("data.encryption.page_start", audit_language(root / slug))
+            )
         if page < 1:
             return _wrapped(source, "Page out of range; numbering starts at 1.")
+        if item_id in (REST, TRANSIT) and topic is None:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (vpc, role, runtime, severity, exposure, identity, policy, family)
+                ):
+                    return _wrapped(source, engine_text("data.encryption.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == item_id
+                )
+                return _store_encryption_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.encryption.withheld", language))
+            except (OSError, ValueError):
+                return _wrapped(source, engine_text("data.encryption.unavailable", language))
+        if item_id == "7.1" and topic is None:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (vpc, role, runtime, severity, exposure, identity, policy, family)
+                ):
+                    return _wrapped(source, engine_text("data.inventory.filters", language))
+                return _data_store_inventory_pages(
+                    project_dir(slug, base=root),
+                    get_phase("phase-7").items[0],
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.inventory.withheld", language))
+            except (OSError, ValueError):
+                return _wrapped(source, engine_text("data.inventory.unavailable", language))
         filters = None
         code_change_item = item_id == "6.4" and topic is None
         if not code_change_item and any(value is not None for value in (identity, policy, family)):
@@ -5185,6 +8107,34 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                         resources=resources,
                         vpc=vpc,
                     )
+            if phase.id == "phase-7":
+                inventory_item = item or phase.items[0]
+                if not inventory_item.evidence:
+                    language = resolve_project_language(project.language)
+                    title = get_item_title(inventory_item.id, language)
+                    return _render_item_page(
+                        inventory_item,
+                        [
+                            [
+                                _phase7_scope_row(directory, project, language),
+                                _FactRow(engine_text("data.no_derived_facts", language)),
+                            ]
+                        ],
+                        page,
+                        project.account_id,
+                        heading=f"{inventory_item.id} | {title}",
+                        language=language,
+                    )
+                if any(DATA_STORE_INVENTORY_FACT in ref.facts for ref in inventory_item.evidence):
+                    return _data_store_inventory_pages(
+                        directory,
+                        inventory_item,
+                        project,
+                        page,
+                        region=region,
+                        resource_type=resource_type,
+                        resources=resources,
+                    )
             identity_item = phase.id == "phase-1" and item_id == "1.1"
             if item is not None and identity_item:
                 if recorded := resolve_audit_identity(directory, project):
@@ -5370,6 +8320,16 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
     ) -> str:
         """Read one key and region, artefact path, or catalog fact in bounded pages."""
         if page < 1:
+            if fact == sharing.FACT:
+                return _wrapped(
+                    _EVIDENCE_SOURCE,
+                    engine_text("data.encryption.page_start", audit_language(root / slug)),
+                )
+            if fact == kms_policy.FACT:
+                return _wrapped(
+                    _EVIDENCE_SOURCE,
+                    engine_text("data.encryption.page_start", audit_language(root / slug)),
+                )
             return _wrapped(_EVIDENCE_SOURCE, "Page out of range; numbering starts at 1.")
         if fact is not None and any(value is not None for value in (key, region, path)):
             return _wrapped(
@@ -5379,6 +8339,25 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             project = load_project(slug, base=root)
             directory = project_dir(slug, base=root)
             unverified_sources = frozenset()
+            if fact == sharing.FACT and project.active_phase == "phase-7":
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == "7.11"
+                )
+                return _shared_account_pages(directory, item, project, page)
+            if fact == kms_policy.FACT and project.active_phase == "phase-7":
+                item = next(
+                    candidate for candidate in get_phase("phase-7").items if candidate.id == "7.4"
+                )
+                return _key_policy_pages(
+                    directory,
+                    item,
+                    project,
+                    page,
+                    region=None,
+                    resource_type=None,
+                    resources=None,
+                    identity=None,
+                )
             if (
                 fact in (SECURITY_CONTROL_PERMISSIONS_FACT, DATA_ACCESS_PERMISSIONS_FACT)
                 and project.active_phase == "phase-5"

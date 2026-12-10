@@ -110,6 +110,16 @@ leave both out if unrelated to a known phase. Corrections normally inherit the t
   what communication conveyed it). Use when the auditor reports the answer in the current turn.
   Do not invent a source, add citations, or record the reply as a verified fact. A client answer
   is an auditor declaration, not collected evidence.
+  For an explicit sourced sensitivity answer about one exactly identified inventory store, also
+  include sensitivity: {"store":{"type":"<inventory type code>","region":"<inventory region>",
+  "identifier":"<full inventory identifier>"},"sensitive":"yes|no|unresolved"}. Use one literal:
+  yes for sensitive, no for not sensitive, unresolved if the source explicitly has not determined
+  sensitivity. Copy the exact store identity from the auditor's statement or linked question.
+  For example, use the whole SQS queue URL, not its name. Use unknown only for a bucket explicitly
+  identified with that inventory region. Never infer sensitivity from a name, tag, assistant
+  statement, missing answer, or ambiguous identity. If the typed fields are not supported, omit
+  sensitivity and record the sourced answer as prose only. To change a typed declaration, record
+  a new sourced answer, or retract the old answer and answer its linked question again.
 - scope_decision: text and explicit:true, only when the auditor explicitly decides the scope
   in the current turn. A possibility ("podríamos excluir…"), a proposal, a question, or an
   assistant suggestion is not a decision: emit no scope_decision for it.
