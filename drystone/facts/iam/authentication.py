@@ -325,6 +325,57 @@ def _mfa_policy(auth: Any, load: Callable[[str], Any], gaps: dict[str, list[str]
     }
 
 
+def _user_policy_routes(users: dict, auth: Any, policy: dict, gaps: dict[str, list[str]]) -> None:
+    """Join saved group memberships to static policy signals, without inferring access."""
+    groups: set[str] = set()
+    membership: dict[str, list[str] | None] = {}
+    if auth is not None:
+        for kind in ("group", "user"):
+            title = kind.title()
+            section = f"{title}DetailList"
+            try:
+                rows = iter_entities(auth, [(section, f"{title}Name", kind)])
+                for row in rows:
+                    if row.entity is None:
+                        continue
+                    if kind == "group":
+                        groups.add(row.name)
+                    else:
+                        listed = entity_list(row.entity, "GroupList")
+                        if listed is None or any(not isinstance(item, str) for item in listed):
+                            gaps[_AUTH].append(f"{row.resource_id}: malformed GroupList.")
+                            membership[row.name] = None
+                        else:
+                            membership[row.name] = sorted(set(listed))
+            except TypeError:
+                gaps[_AUTH].append(f"Malformed authorization details: expected {section}.")
+    for name, user in users.items():
+        listed = membership.get(name)
+        missing = listed is not None and any(group not in groups for group in listed)
+        if missing:
+            gaps[_AUTH].append(f"{name}: group membership has no readable group details.")
+        user["groups"] = listed
+        user["mfa_policy_coverage"] = (
+            "complete"
+            if listed is not None and not missing and policy["coverage"] == "complete"
+            else "incomplete"
+        )
+        user["mfa_policy_matches"] = [
+            {
+                **match,
+                "statement_number": match["statement_index"] + 1,
+                "evidence_key": (
+                    _MANAGED
+                    if match["policy_type"] == "managed" and AWS_MANAGED_MARKER in match["policy"]
+                    else _AUTH
+                ),
+            }
+            for match in policy["matches"]
+            if (match["entity_type"] == "user" and match["entity"] == name)
+            or (match["entity_type"] == "group" and listed and match["entity"] in listed)
+        ]
+
+
 def authentication(entries: Mapping[str, EvidenceEntry], *, account_id: str | None = None) -> dict:
     """Return positive observations and explicit gaps; cite stored failures as well as data."""
     gaps: dict[str, list[str]] = defaultdict(list)
@@ -358,6 +409,7 @@ def authentication(entries: Mapping[str, EvidenceEntry], *, account_id: str | No
     )
     users = _user_authentication(load(_REPORT), load(_DEVICES), gaps)
     policy = _mfa_policy(load(_AUTH), load, gaps)
+    _user_policy_routes(users, load(_AUTH), policy, gaps)
     console = [name for name, user in users.items() if user["console_password_enabled"] is True]
     return {
         "federation": federation,

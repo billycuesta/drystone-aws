@@ -9,17 +9,19 @@ from drystone.collect.aws.api_exposure import ApiExposureCollector
 from drystone.collect.aws.backup_store_settings import BackupStoreSettingsCollector
 from drystone.collect.aws.bucket_replication import BucketReplicationCollector
 from drystone.collect.aws.certificates import CertificatesCollector, CloudFrontCertificatesCollector
-from drystone.collect.aws.cloudtrail import CloudTrailCollector
+from drystone.collect.aws.cloudtrail import CloudTrailCollector, TrailPropertiesCollector
 from drystone.collect.aws.cloudwatch import CloudWatchCollector
 from drystone.collect.aws.credential_markers import (
     WorkloadCredentialMarkersCollector,
     workload_credential_collectors,
 )
 from drystone.collect.aws.deployment_chain import DeploymentChainCollector
+from drystone.collect.aws.detection_findings import DetectionFindingsCollector
 from drystone.collect.aws.direct_connect import (
     DirectConnectCollector,
     DirectConnectGatewaysCollector,
 )
+from drystone.collect.aws.directory_event_topics import DirectoryEventTopicsCollector
 from drystone.collect.aws.dynamodb import TableResourcePoliciesCollector
 from drystone.collect.aws.ebs_store_settings import EbsStoreSettingsCollector
 from drystone.collect.aws.ec2 import Ec2Collector
@@ -44,6 +46,17 @@ from drystone.collect.aws.kms import KmsCollector
 from drystone.collect.aws.kms_aliases import KmsAliasesCollector
 from drystone.collect.aws.load_balancers import LoadBalancersCollector
 from drystone.collect.aws.log_retention import LogRetentionCollector
+from drystone.collect.aws.log_sources import (
+    ApiStageLoggingCollector,
+    BucketLoggingCollector,
+    ClassicLoadBalancerLoggingCollector,
+    CloudFrontLoggingCollector,
+    CloudFrontWafLoggingCollector,
+    FlowLogsCollector,
+    FunctionLoggingCollector,
+    LoadBalancerLoggingCollector,
+    WafLoggingCollector,
+)
 from drystone.collect.aws.macie import MacieDiscoveryCollector
 from drystone.collect.aws.managed_exposure import ManagedExposureCollector
 from drystone.collect.aws.network_connections import NetworkConnectionsCollector
@@ -57,6 +70,7 @@ from drystone.collect.aws.public_storage import (
     S3PublicAccessCollector,
 )
 from drystone.collect.aws.rds import RdsIamAuthenticationCollector
+from drystone.collect.aws.rds_event_subscriptions import RdsEventSubscriptionsCollector
 from drystone.collect.aws.rds_store_settings import RdsStoreSettingsCollector
 from drystone.collect.aws.route53_dns_firewall import Route53DnsFirewallCollector
 from drystone.collect.aws.route53_records import Route53RecordsCollector
@@ -71,6 +85,7 @@ from drystone.collect.aws.store_settings import (
     TableSettingsCollector,
     TopicSettingsCollector,
 )
+from drystone.collect.aws.topic_subscriptions import TopicSubscriptionsCollector
 from drystone.collect.base import Collector
 
 __all__ = [
@@ -136,6 +151,20 @@ __all__ = [
     "ParameterCredentialMarkersCollector",
     "LogRetentionCollector",
     "MacieDiscoveryCollector",
+    "TrailPropertiesCollector",
+    "TopicSubscriptionsCollector",
+    "RdsEventSubscriptionsCollector",
+    "DirectoryEventTopicsCollector",
+    "DetectionFindingsCollector",
+    "ApiStageLoggingCollector",
+    "BucketLoggingCollector",
+    "CloudFrontLoggingCollector",
+    "CloudFrontWafLoggingCollector",
+    "ClassicLoadBalancerLoggingCollector",
+    "FlowLogsCollector",
+    "FunctionLoggingCollector",
+    "LoadBalancerLoggingCollector",
+    "WafLoggingCollector",
 ]
 
 
@@ -198,5 +227,19 @@ def default_collectors() -> Iterator[Collector]:
             AccessPointSharingCollector(),
             LogRetentionCollector(),
             MacieDiscoveryCollector(),
+            TrailPropertiesCollector(),
+            TopicSubscriptionsCollector(),
+            RdsEventSubscriptionsCollector(),
+            DirectoryEventTopicsCollector(),
+            DetectionFindingsCollector(),
+            ApiStageLoggingCollector(),
+            BucketLoggingCollector(),
+            CloudFrontLoggingCollector(),
+            CloudFrontWafLoggingCollector(),
+            ClassicLoadBalancerLoggingCollector(),
+            FlowLogsCollector(),
+            FunctionLoggingCollector(),
+            LoadBalancerLoggingCollector(),
+            WafLoggingCollector(),
         ]
     )

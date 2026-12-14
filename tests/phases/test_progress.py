@@ -288,7 +288,7 @@ def test_item_not_in_catalog_raises_catalog_error():
 
 
 def test_unknown_phase_item_entry_is_reported_and_ignored():
-    result = get_point_state(_phase().items[0], _view(review(item="9.9", phase_id="phase-9")))
+    result = get_point_state(_phase().items[0], _view(review(item="9.9", phase_id="phase-99")))
     assert result.state is PointState.pending
     assert "unknown phase" in result.problems[0].reason
 
@@ -696,3 +696,46 @@ def test_summary_counts_required_resolution_and_open_items():
     assert summary.required_blocked == ("1.2",)
     assert summary.required_open == ()
     assert summary.optional_not_reviewed == ("1.3",)
+
+
+def test_conditional_requiredness_after_dependency_closes():
+    from drystone.phases.models import Item
+
+    phase = _phase(items=1).model_copy(
+        update={
+            "items": (
+                Item(
+                    id="1.1",
+                    required=False,
+                    required_when_phase_closed="phase-2",
+                    title="Conditional",
+                    question="Question",
+                    why_it_matters="Reason",
+                ),
+            )
+        }
+    )
+    dependency = phase.model_copy(update={"id": "phase-2", "number": 2, "items": ()})
+    phases = (phase, dependency)
+    assert summarize_phase(phase.id, _view(), phases=phases).required_open == ()
+    closed = _view(
+        {"type": "phase_started", "phase_id": "phase-2"},
+        {"type": "phase_closed", "phase_id": "phase-2", "verdict": "partial", "reason": "done"},
+    )
+    assert summarize_phase(phase.id, closed, phases=phases).required_open == ("1.1",)
+
+
+def test_catalog_item_9_10_is_required_only_after_phase_eight_closes():
+    phase = get_phase("phase-9")
+    before = summarize_phase(phase.id, _view())
+    assert "9.10" not in before.required_open
+    assert "9.10" in before.optional_not_reviewed
+    after = summarize_phase(
+        phase.id,
+        _view(
+            {"type": "phase_started", "phase_id": "phase-8"},
+            {"type": "phase_closed", "phase_id": "phase-8", "verdict": "partial", "reason": "done"},
+        ),
+    )
+    assert "9.10" in after.required_open
+    assert "9.10" not in after.optional_not_reviewed

@@ -685,11 +685,11 @@ export const register: Register = on => {
       ? `${copy.openQuestions}: ${state.openClientQuestionCount}` : undefined
     if (e.props.placement === 'inline' || e.props.placement === 'widget') {
       const checklist = state.phase?.items.map(item => compactItemLine(item, copy)).join(' ')
-      const counts = [
+      const counts = state.phase ? [
         `${copy.proposedFindings}: ${proposed.length}`, accepted.length && `${copy.accepted}: ${accepted.length}`,
         markedCount && `${copy.toRevalidate}: ${markedCount}`, discarded.length && `${copy.discarded}: ${discarded.length}`,
-      ].filter(Boolean).join(' · ')
-      const summary = [status, otherMarks, limits, questions, counts, checklist || copy.noItems].filter(Boolean).join(' · ')
+      ].filter(Boolean).join(' · ') : ''
+      const summary = [status, otherMarks, limits, questions, counts, state.phase ? checklist || copy.noItems : copy.noPhase].filter(Boolean).join(' · ')
       return (
         <Box flexDirection="column">
           {modelNotice && <Text bold wrap="truncate-end">{modelNotice}</Text>}
@@ -717,8 +717,8 @@ export const register: Register = on => {
             </Box>
           </Box>
         )) : <Text>{copy.noPhase}</Text>}
-        {proposed.length > 0 && <Text>{copy.proposedFindings}</Text>}
-        {proposed.map(finding => <Text>{findingLine(finding, copy)}</Text>)}
+        {state.phase && proposed.length > 0 && <Text>{copy.proposedFindings}</Text>}
+        {state.phase && proposed.map(finding => <Text>{findingLine(finding, copy)}</Text>)}
         {revalidationLines.length > 0 && <Text>{copy.findingsToRevalidate}</Text>}
         {revalidationLines.map(line => <Text>{line}</Text>)}
         {accepted.length > 0 && <Text>{copy.acceptedFindings}</Text>}

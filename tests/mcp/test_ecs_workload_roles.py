@@ -508,3 +508,41 @@ def test_5_7_shares_exact_task_role_arns_across_regions_and_reuses_iam(tmp_path,
         for key, region in ((KEY, REGION), (KEY, EMPTY), (DEFINITIONS, REGION), (AUTH, "global"))
     } <= tokens
     assert (directory / "logbook.jsonl").read_bytes() == before
+
+
+def test_5_9_declares_ecs_gap_on_page_one_in_spanish(tmp_path):
+    project = make_project(regions=(REGION,)).model_copy(update={"language": "es"})
+    directory = create_project(project, base=tmp_path)
+    save_full_snapshot(directory, project, [entry(AUTH, "global", {})])
+    call_tool(tmp_path, project.slug, "phase_start", phase_id="phase-5")
+    first = call_tool(tmp_path, project.slug, "phase_facts", item_id="5.9", page=1)
+    assert "Roles de tarea ECS" in first
+    assert "not_collected" in first
+
+
+def test_5_9_reads_saved_ecs_roles_and_declares_missing_definition_coverage(tmp_path):
+    project = make_project(regions=(REGION, EMPTY))
+    directory = create_project(project, base=tmp_path)
+    ref = arn(REGION, "task-definition/jobs:7")
+    save_full_snapshot(
+        directory,
+        project,
+        [
+            ecs(REGION, cluster(REGION, "current", [task(REGION, "current", 1, "RUNNING")])),
+            ecs(EMPTY),
+            definitions(REGION, definition(ref, taskRoleArn=BASE, executionRoleArn=PLATFORM)),
+            entry(AUTH, "global", {}),
+        ],
+    )
+    assert "Phase started." in call_tool(tmp_path, project.slug, "phase_start", phase_id="phase-5")
+    first = call_tool(tmp_path, project.slug, "phase_facts", item_id="5.9", page=1)
+    assert "ECS task roles" in first
+    assert "not_collected" in first
+    assert "[[evidence:" in first
+    total = int(first.splitlines()[0].rsplit(" ", 1)[1])
+    pages = [
+        call_tool(tmp_path, project.slug, "phase_facts", item_id="5.9", page=n)
+        for n in range(2, total + 1)
+    ]
+    assert any(BASE in page and ref in page and "[[evidence:" in page for page in pages)
+    assert all(PLATFORM not in page for page in pages)

@@ -251,7 +251,10 @@ def test_7_11_joins_named_routes_without_disclosing_public_or_opaque_content(tmp
         POLICIES,
     ):
         assert any(f"[[evidence:{name}/{source}@" in row for row in rows), source
-    assert any("example-target" in row and EXTERNAL in row for row in rows)
+    assert any(
+        "example-target" in row and ("cuenta externa A" if es else "external account A") in row
+        for row in rows
+    )
     assert any(POINT in row and "example-bucket" in row for row in rows)
     assert all(SENTINEL not in content for content in [script, first, *rest])
     for withheld in (

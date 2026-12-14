@@ -199,7 +199,10 @@ def test_7_3_pages_cited_keys_aliases_and_configured_dependencies(tmp_path, lang
     assert len(deps) == 5
     assert all("[[evidence:" in row for row in deps)
     assert all(
-        f"/{KEYS}@{EAST}]]" in row for row in deps if external not in row and dangling not in row
+        f"/{KEYS}@{EAST}]]" in row
+        for row in deps
+        if external.replace(EXTERNAL_ACCOUNT, "external-account-a") not in row
+        and dangling not in row
     )
     assert any(
         "example-bucket" in row and "Disabled" in row and f"/{S3}@global]]" in row for row in deps
@@ -212,7 +215,9 @@ def test_7_3_pages_cited_keys_aliases_and_configured_dependencies(tmp_path, lang
         for row in deps
     )
     assert any(
-        external in row and ("Clave externa" if es else "External key") in row for row in deps
+        external.replace(EXTERNAL_ACCOUNT, "external-account-a") in row
+        and ("Clave externa" if es else "External key") in row
+        for row in deps
     )
     assert any(dangling in row and ("Sin resolver" if es else "Unresolved") in row for row in deps)
     alias_rows = data_rows(details, "Alias")
@@ -224,7 +229,9 @@ def test_7_3_pages_cited_keys_aliases_and_configured_dependencies(tmp_path, lang
         filtered = "\n".join(filtered)
         assert len(data_rows(filtered, key_label)) == 1 and queue in filtered
         assert "example-bucket" not in filtered
-    assert external in "\n".join(pages(read, resources=[external]))
+    assert external.replace(EXTERNAL_ACCOUNT, "external-account-a") in "\n".join(
+        pages(read, resources=[external])
+    )
     for filters in (
         {"region": "us-east"},
         {"resources": ["alias/example"]},

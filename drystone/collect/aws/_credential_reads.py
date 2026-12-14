@@ -14,6 +14,7 @@ from enum import StrEnum
 from io import BytesIO
 from time import monotonic
 
+from botocore.exceptions import ClientError
 from botocore.history import get_global_history_recorder
 
 from drystone.ai.safety import configuration_credentials
@@ -26,6 +27,7 @@ from drystone.core.runlog import current_runlog
 _READ_ERROR = "CredentialSourceUnreadable"
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_.$:/+=@-]{1,2048}")
 _FIELD = re.compile(r"[A-Za-z0-9_.-]{1,1024}")
+_ERROR_CODE = re.compile(r"[A-Za-z][A-Za-z0-9.]{0,79}")
 _MIME_HEADER = re.compile(rb"(?:content-type|mime-version|content-transfer-encoding):", re.I)
 _MAX_BOOT_BYTES = 1024 * 1024
 _MAX_SCAN_CHARS = 16 * 1024
@@ -264,11 +266,22 @@ def _failure_status(exc):
         return CollectionStatus.error
 
 
+def _failure_code(exc):
+    """The AWS error code only; never the message, and a fixed code otherwise."""
+    if isinstance(exc, ClientError):
+        code = exc.response.get("Error", {}).get("Code")
+        if isinstance(code, str) and _ERROR_CODE.fullmatch(code):
+            return code
+    return _READ_ERROR
+
+
 def collect_source(ctx, *, region, key, actions, scan):
     try:
         reader = CredentialRead(ctx, actions[0].split(":", 1)[0], region)
         scan(reader)
     except Exception as exc:  # noqa: BLE001 - do not serialize or log SDK exception text
+        # EvidenceEntry requires a message for error statuses; it is the code, never SDK text.
+        code = _failure_code(exc)
         return _build_entry(
             ctx,
             key=key,
@@ -276,7 +289,8 @@ def collect_source(ctx, *, region, key, actions, scan):
             status=_failure_status(exc),
             data=None,
             api_calls=actions,
-            code=_READ_ERROR,
+            code=code,
+            message=code,
         )
     return _build_entry(
         ctx,

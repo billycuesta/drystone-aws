@@ -271,7 +271,13 @@ def test_groups_remaining_findings_with_localized_masked_prose_and_citations(tmp
     states = {state.proposal.category: state for state in log.findings().values()}
     for category, point, severity, keys, title in (
         (MFA, "4.4", "high", {REPORT, AUTH}, "MFA no obligatorio"),
-        (INACTIVITY, "4.7", "medium", {AUTH, REPORT, SUMMARY}, "Usuarios que no acceden"),
+        (
+            INACTIVITY,
+            "4.7",
+            "medium",
+            {AUTH, REPORT, "snapshot/manifest"},
+            "Usuarios que no acceden",
+        ),
         (ROTATION, "4.6", "medium", {AUTH, REPORT}, "Claves que no rotan"),
         (DIRECT, "4.2", "low", {AUTH}, "Políticas asignadas directamente al usuario"),
     ):

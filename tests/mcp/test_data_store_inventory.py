@@ -205,7 +205,13 @@ def test_7_1_summarizes_and_pages_every_cited_store_with_exact_filters(tmp_path,
     for kind, key, _, _, sample in TYPES:
         for region in (EAST, WEST):
             (matched,) = [row for row in rows if row.split(" | ")[1:3] == [kind, region]]
-            assert sample.replace(EAST, region) in matched
+            expected = sample.replace(EAST, region).replace(
+                "000000000000",
+                "external-account-a"
+                if sample.startswith("arn:")
+                else ("cuenta externa A" if es else "external account A"),
+            )
+            assert expected in matched
             assert f"/inventory/{key}@{region}]]" in matched
     assert data_rows(
         "\n".join(

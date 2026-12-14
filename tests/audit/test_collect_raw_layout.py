@@ -317,7 +317,12 @@ def test_destination_snapshot_keeps_location_from_s3_xml(tmp_path, location, reg
     assert raw["params"] == params(bucket["bucket"])
     assert raw["response_metadata"] == {}
     assert location_entry["status"] == "success"
-    assert {entry["region"] for entry in s3_index if entry != location_entry} == {region}
+    destinations = [
+        entry
+        for entry in s3_index
+        if entry != location_entry and entry["operation"] != "ListBuckets"
+    ]
+    assert {entry["region"] for entry in destinations} == {region}
     for path in output.rglob("*"):
         if path.is_file():
             persisted = path.read_bytes()
@@ -346,6 +351,8 @@ def test_destination_snapshot_minimizes_normalized_and_decoded_raw_records(tmp_p
     )
     with Stubber(aws["cloudtrail", EAST]) as trail, Stubber(aws["s3", EAST]) as s3:
         describe(trail, [bucket, "malformed"])
+        # The trail collector's account listing, which this test's destinations belong to.
+        s3.add_response("list_buckets", {"Buckets": [{"Name": bucket}, {"Name": "malformed"}]}, {})
         s3.add_response(
             "get_bucket_location",
             {"LocationConstraint": "", "ResponseMetadata": metadata},
@@ -411,6 +418,8 @@ def test_destination_snapshot_minimizes_normalized_and_decoded_raw_records(tmp_p
         json.loads(gzip.decompress(path.read_bytes()))
         for path in (output / "raw/s3").rglob("*.json.gz")
     ]
+    # The account listing is the trail collector's own read, excluded by operation only.
+    records = [record for record in records if record["operation"] != "ListBuckets"]
     assert len(records) == 8
     local = {
         record["operation"]: record for record in records if record["params"] == params(bucket)

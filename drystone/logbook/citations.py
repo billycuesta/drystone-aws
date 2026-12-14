@@ -11,10 +11,11 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from drystone.core.evidence import CollectionStatus, EvidenceEntry
+from drystone.core.evidence import CollectionStatus, EvidenceEntry, SnapshotManifest
 from drystone.core.patterns import AWS_REGION, EVIDENCE_KEY
 
 ARTEFACT_DIRECTORIES = ("live", "inputs", "references")
+MANIFEST_KEY = "snapshot/manifest"
 
 
 class SnapshotCitation(BaseModel):
@@ -122,9 +123,13 @@ def _read_regular(
 def read_snapshot_entry(project_dir: Path, citation: SnapshotCitation) -> EvidenceEntry | None:
     """Read a cited snapshot entry through the same no-symlink path checks as citations."""
     service, resource = citation.key.split("/")
+    try:
+        snapshot = _resolved_snapshot(project_dir, citation.snapshot)
+    except (OSError, ValueError):
+        return None
     parts = (
         "snapshots",
-        citation.snapshot,
+        snapshot,
         "evidence",
         service,
         resource,
@@ -141,6 +146,10 @@ def read_snapshot_entry(project_dir: Path, citation: SnapshotCitation) -> Eviden
 
 def _citation_parts(citation: Citation) -> tuple[str, ...] | str:
     if isinstance(citation, SnapshotCitation):
+        if citation.key == MANIFEST_KEY:
+            if citation.region != "global":
+                return "manifest region must be global"
+            return ("snapshots", citation.snapshot, "manifest.json")
         service, resource = citation.key.split("/")
         return (
             "snapshots",
@@ -158,6 +167,30 @@ def _citation_parts(citation: Citation) -> tuple[str, ...] | str:
     return "invalid citation"
 
 
+def _resolved_parts(project_dir: Path, citation: Citation) -> tuple[str, ...] | str:
+    if isinstance(citation, SnapshotCitation):
+        snapshot = _resolved_snapshot(project_dir, citation.snapshot)
+        return _citation_parts(citation.model_copy(update={"snapshot": snapshot}))
+    if isinstance(citation, ArtefactCitation) and (
+        "external-account-" in citation.path or "management-account" in citation.path
+    ):
+        from drystone.privacy.account_aliases import resolve_account_aliases
+
+        path = resolve_account_aliases(citation.path, Path(project_dir))
+        return _citation_parts(ArtefactCitation(path=path))
+    return _citation_parts(citation)
+
+
+def _resolved_snapshot(project_dir: Path, snapshot: str) -> str:
+    if "external-account-" not in snapshot and "management-account" not in snapshot:
+        return snapshot
+    from drystone.privacy.account_aliases import resolve_account_aliases
+
+    resolved = resolve_account_aliases(snapshot, Path(project_dir))
+    SnapshotCitation(snapshot=resolved, key=MANIFEST_KEY, region="global")
+    return resolved
+
+
 def read_citation_text(project_dir: Path, citation: Citation) -> str:
     """Read citation text safely and mask credentials before display."""
     parts = _citation_parts(citation)
@@ -166,7 +199,11 @@ def read_citation_text(project_dir: Path, citation: Citation) -> str:
     try:
         from drystone.ai.safety import mask_credentials
 
-        text = _read_regular(Path(project_dir), parts).decode("utf-8")
+        parts = _resolved_parts(project_dir, citation)
+        data = _read_regular(Path(project_dir), parts, max_bytes=65536)
+        if isinstance(citation, SnapshotCitation) and citation.key == MANIFEST_KEY:
+            SnapshotManifest.model_validate_json(data)
+        text = data.decode("utf-8")
         return mask_credentials(text)[0]
     except (OSError, ValueError, UnicodeError) as exc:
         return f"Unavailable: {exc}"
@@ -178,7 +215,11 @@ def check_citation(project_dir: Path, citation: Citation) -> CitationCheck:
     if isinstance(parts, str):
         return CitationCheck(False, reason=parts)
     try:
+        parts = _resolved_parts(project_dir, citation)
         data = _read_regular(Path(project_dir), parts)
+        if isinstance(citation, SnapshotCitation) and citation.key == MANIFEST_KEY:
+            SnapshotManifest.model_validate_json(data)
+            return CitationCheck(True, CollectionStatus.collected)
         if isinstance(citation, SnapshotCitation):
             entry = EvidenceEntry.model_validate(json.loads(data))
             if (entry.key, entry.region) != (citation.key, citation.region):

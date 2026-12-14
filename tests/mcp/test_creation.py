@@ -56,6 +56,10 @@ async def _text(client, tool, arguments=None):
 _call = call_text
 
 
+def _approval(message):
+    return {"decision": "accept", "reference": message.splitlines()[2].split(": ", 1)[1]}
+
+
 def test_aws_profiles_returns_only_names(pending_server):
     result = _call(pending_server, "aws_profiles")
 
@@ -81,7 +85,7 @@ def test_accept_creates_project_using_sts_identity_and_unblocks_same_connection(
     async def answer(ctx, params):
         messages.append(params.message)
         assert not (tmp_path / _SLUG).exists()
-        return ElicitResult(action="accept", content={})
+        return ElicitResult(action="accept", content=_approval(params.message))
 
     async def create_and_read():
         async with confirmation_client(pending_server, protocol, callback=answer) as client:
@@ -102,12 +106,15 @@ def test_accept_creates_project_using_sts_identity_and_unblocks_same_connection(
     assert after.startswith('<drystone-untrusted nonce="')
     (confirmation,) = messages
     assert "drystone-untrusted" not in confirmation
-    assert confirmation.splitlines()[:5] == [
+    assert confirmation.splitlines()[:3] == [
+        f"Partition: {_IDENTITY.partition}",
+        f"Framework: {FRAMEWORKS[0]}",
+        f"Reference: {_approval(confirmation)['reference']}",
+    ]
+    assert confirmation.splitlines()[3:6] == [
         f"Create project for AWS account {_IDENTITY.account_id} with profile {_PROFILE}?",
         f'Name: "{_NAME}"',
         f"Slug: {_SLUG}",
-        f"Partition: {_IDENTITY.partition}",
-        f"Framework: {FRAMEWORKS[0]}",
     ]
     assert _SECRET not in confirmation + created + after + duplicate
     assert _IDENTITY.arn not in confirmation
@@ -132,7 +139,7 @@ def test_creation_persists_the_project_language_default(
 
     async def accept(ctx, params):
         messages.append(params.message)
-        return ElicitResult(action="accept", content={})
+        return ElicitResult(action="accept", content=_approval(params.message))
 
     assert (
         _call(pending_server, "project_create", {"profile": _PROFILE}, callback=accept)
@@ -140,17 +147,19 @@ def test_creation_persists_the_project_language_default(
     )
     (message,) = messages
     if expected == "es":
-        assert message.splitlines()[:5] == [
+        assert message.splitlines()[:3] == [
+            f"Partición: {_IDENTITY.partition}",
+            f"Marco de auditoría: {FRAMEWORKS[0]}",
+            f"Referencia: {_approval(message)['reference']}",
+        ]
+        assert message.splitlines()[3:6] == [
             f"¿Crear el proyecto para la cuenta de AWS {_IDENTITY.account_id} "
             f"con el perfil {_PROFILE}?",
             f'Nombre: "{_NAME}"',
             f"Identificador: {_SLUG}",
-            f"Partición: {_IDENTITY.partition}",
-            f"Marco de auditoría: {FRAMEWORKS[0]}",
         ]
-        assert message.splitlines()[5].startswith("Referencia: ")
     else:
-        assert message.startswith(
+        assert message.splitlines()[3].startswith(
             f"Create project for AWS account {_IDENTITY.account_id} with profile {_PROFILE}?"
         )
     assert load_project(_SLUG, base=tmp_path).language == expected
@@ -174,7 +183,7 @@ def test_creation_dialog_quotes_and_masks_name(tmp_path, protocol):
 
     assert result == AUDITOR_REFUSAL
     (message,) = messages
-    name_line, slug_line = message.splitlines()[1:3]
+    name_line, slug_line = message.splitlines()[4:6]
     assert name_line.startswith(r'Name: "Northwind \"PCI\" <secret:')
     assert name_line.endswith('>"')
     assert slug_line == "Slug: [redacted]"
@@ -210,8 +219,10 @@ def test_creation_fails_closed_without_acceptance(
     assert result == expected
     assert len(messages) == (0 if action == "unsupported" else 1)
     if messages:
-        assert messages[0].startswith(
-            "¿Crear el proyecto" if language == "es" else "Create project"
+        assert (
+            messages[0]
+            .splitlines()[3]
+            .startswith("¿Crear el proyecto" if language == "es" else "Create project")
         )
     assert not (tmp_path / _SLUG).exists()
 
@@ -276,7 +287,7 @@ def test_creation_refuses_a_project_created_during_confirmation(pending_server, 
 
     async def answer(ctx, params):
         create_project(existing, base=tmp_path)
-        return ElicitResult(action="accept", content={})
+        return ElicitResult(action="accept", content=_approval(params.message))
 
     result = _call(
         pending_server, "project_create", {"profile": _PROFILE}, callback=answer, protocol=protocol
@@ -293,7 +304,7 @@ def test_creation_rejects_changed_sts_scope_on_resume(pending_server, tmp_path, 
         messages.append(params.message)
         changed = replace(_IDENTITY, account_id="123456789012")
         monkeypatch.setattr(actions, "resolve_identity", lambda session: changed)
-        return ElicitResult(action="accept", content={})
+        return ElicitResult(action="accept", content=_approval(params.message))
 
     result = _call(
         pending_server,
@@ -305,4 +316,63 @@ def test_creation_rejects_changed_sts_scope_on_resume(pending_server, tmp_path, 
 
     assert result == "requires auditor confirmation"
     assert len(messages) == 1
+    assert not (tmp_path / _SLUG).exists()
+
+
+@pytest.mark.parametrize("protocol", CONFIRMATION_PROTOCOLS)
+@pytest.mark.parametrize(
+    "content",
+    [
+        {},
+        {"decision": "decline", "reference": "wrong"},
+        {"decision": "accept", "reference": "wrong"},
+    ],
+)
+def test_creation_rejects_empty_or_unmatched_accept(pending_server, tmp_path, protocol, content):
+    async def answer(ctx, params):
+        return ElicitResult(action="accept", content=content)
+
+    assert (
+        _call(
+            pending_server,
+            "project_create",
+            {"profile": _PROFILE},
+            callback=answer,
+            protocol=protocol,
+        )
+        == "requires auditor confirmation"
+    )
+    assert not (tmp_path / _SLUG).exists()
+
+
+@pytest.mark.parametrize("language", ["en", "es"])
+@pytest.mark.parametrize("protocol", CONFIRMATION_PROTOCOLS)
+def test_creation_requires_explicit_decision_even_with_matching_reference(
+    pending_server, tmp_path, language, protocol
+):
+    save_config(AIConfig(language=language))
+
+    async def answer(ctx, params):
+        schema = params.requested_schema
+        choice = schema["properties"]["decision"]
+        assert choice["enum"] == ["accept", "decline"]
+        assert choice["default"] == "decline"
+        assert choice["title"] == ("Decisión" if language == "es" else "Decision")
+        assert schema["properties"]["reference"]["title"] == (
+            "Referencia" if language == "es" else "Reference"
+        )
+        return ElicitResult(
+            action="accept", content={"reference": _approval(params.message)["reference"]}
+        )
+
+    assert (
+        _call(
+            pending_server,
+            "project_create",
+            {"profile": _PROFILE},
+            callback=answer,
+            protocol=protocol,
+        )
+        == "requires auditor confirmation"
+    )
     assert not (tmp_path / _SLUG).exists()

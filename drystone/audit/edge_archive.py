@@ -113,10 +113,21 @@ def _distribution(row):
         if type(value) is not bool:
             raise MalformedNetworkListing
         viewer_certificate["CloudFrontDefaultCertificate"] = value
+    behaviors = {}
+    if "DefaultCacheBehavior" in row:
+        behaviors["DefaultCacheBehavior"] = _fields(
+            _mapping(row["DefaultCacheBehavior"]), "ViewerProtocolPolicy"
+        )
+    if "CacheBehaviors" in row:
+        behaviors["CacheBehaviors"] = [
+            _fields(_mapping(item), "PathPattern", "ViewerProtocolPolicy")
+            for item in _quantified(row["CacheBehaviors"])
+        ]
     return {
         "Id": _text(row.get("Id")),
         "DomainName": _text(row.get("DomainName")),
         "Enabled": enabled,
+        **behaviors,
         "WebACLId": _text(row.get("WebACLId", ""), empty=True),
         "Aliases": [_text(alias) for alias in _quantified(row.get("Aliases"))],
         "Origins": [_origin(origin) for origin in _quantified(row.get("Origins"))],

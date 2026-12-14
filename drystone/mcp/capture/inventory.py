@@ -16,6 +16,7 @@ from drystone.cli.project_snapshot import (
 from drystone.collect.aws.inventory import InventoryRegionsUnavailableError
 from drystone.core.evidence import CollectionStatus, EvidenceEntry
 from drystone.mcp.capture.jobs import InventoryResult, JobStore, ProgressLog, RegionReason
+from drystone.mcp.i18n import engine_text
 from drystone.project.store import load_project, project_dir
 
 
@@ -47,6 +48,10 @@ def run_inventory(
         if identity.account_id != project.account_id:
             raise ProjectAccountMismatch(project.account_id, identity.account_id)
         context = build_collection_context(project, session, identity, lambda: datetime.now(UTC))
+        store.append_progress(
+            job_id,
+            (engine_text("capture.progress_scope", project.language),),
+        )
         with ProgressLog(store, job_id) as out:
             inventory = take_inventory_snapshot(
                 directory, context, progress=actions.make_progress_printer(out)

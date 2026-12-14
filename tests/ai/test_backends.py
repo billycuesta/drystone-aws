@@ -272,18 +272,30 @@ def test_claude_cancel_terminates_own_process_group(
         tmp_path,
         "import os, pathlib, sys, time\n"
         "sys.stdin.read()\n"
-        f"pathlib.Path({str(pgid_file)!r}).write_text(str(os.getpgrp()))\n"
+        f"ready = pathlib.Path({str(pgid_file)!r})\n"
+        "pending = ready.with_suffix('.pending')\n"
+        "pending.write_text(str(os.getpgrp()))\n"
+        "pending.replace(ready)\n"
         "time.sleep(30)\n",
     )
     monkeypatch.setattr("shutil.which", lambda name: str(claude))
     cancel = threading.Event()
-    timer = threading.Timer(0.3, cancel.set)
+    finished = threading.Event()
+
+    def cancel_when_ready() -> None:
+        while not pgid_file.exists():
+            if finished.wait(0.01):
+                return
+        cancel.set()
+
+    timer = threading.Timer(0.3, cancel_when_ready)
     timer.start()
     start = time.monotonic()
     try:
         with pytest.raises(AICancelled):
             ClaudeCodeBackend().complete("prompt", cancel=cancel, timeout=1.5)
     finally:
+        finished.set()
         timer.join()
     assert time.monotonic() - start < 2
     pgid = int(pgid_file.read_text(encoding="utf-8"))

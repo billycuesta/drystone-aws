@@ -4,7 +4,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from drystone.core.evidence import CollectionStatus, load_snapshot
-from drystone.logbook.citations import SnapshotCitation
+from drystone.logbook.citations import MANIFEST_KEY, SnapshotCitation
 from drystone.logbook.models import SnapshotCollected
 from drystone.logbook.store import read_logbook
 from drystone.mcp.i18n import engine_text
@@ -91,7 +91,7 @@ def address_identity(project_dir: Path) -> None:
             for e in full.entries
         ):
             return
-        citation = SnapshotCitation(snapshot=latest.snapshot, key=_KEY, region="global")
+        citation = SnapshotCitation(snapshot=latest.snapshot, key=MANIFEST_KEY, region="global")
         conclusion = engine_text(
             "logbook.audit_identity",
             resolve_project_language(project.language),

@@ -97,17 +97,36 @@ def _reference(row, field, parse, *, optional=False):
     return value, "readable"
 
 
+def _saved_class(value):
+    """A saved bucket class stands for a bucket whose name is never kept."""
+    return value if value in ("outside_inventory", "unknown") else "malformed"
+
+
+def _trail_name(row):
+    """Another account's trail is joined by its name; its ARN is never saved."""
+    name = _text(row.get("TrailName"))
+    return f"name:{name}" if name else None
+
+
 def _trails(captures):
     trails, coverage = {}, []
     for capture in captures:
         status, rows = _rows(capture)
         origin = _source(capture, TRAIL_DESCRIPTIONS_KEY)
         for row in rows:
-            if not isinstance(row, Mapping) or not (trail := _text(row.get("TrailARN"))):
+            if not isinstance(row, Mapping) or not (
+                trail := _text(row.get("TrailARN")) or _trail_name(row)
+            ):
                 status = "malformed"
                 continue
-            bucket, bucket_status = _reference(row, "S3BucketName", bucket_name)
-            key, key_status = _reference(row, "KmsKeyId", _text, optional=True)
+            if "S3BucketClass" in row:
+                bucket, bucket_status = None, _saved_class(row["S3BucketClass"])
+            else:
+                bucket, bucket_status = _reference(row, "S3BucketName", bucket_name)
+            if "KmsKeyId" not in row and row.get("KmsKeyInAccount") is False:
+                key, key_status = None, "outside_account"
+            else:
+                key, key_status = _reference(row, "KmsKeyId", _text, optional=True)
             # DescribeTrails returns shadow copies; retain distinct observations, not duplicates.
             trails.setdefault(
                 (trail, bucket, key, bucket_status, key_status),
@@ -328,7 +347,16 @@ def trail_destinations(sources: TrailDestinationSources, *, account_id, partitio
         if (key := trail["key"]) and key not in keys:
             result = _key_review(key, by_region, confirmed, account_id, partition)
             keys[key] = {"key": key, **result, **(declaration if "source" not in result else {})}
+    listing = sorted(
+        {
+            row["BucketListingCode"]
+            for capture in sources.trails
+            for row in _rows(capture)[1]
+            if isinstance(row, Mapping) and isinstance(row.get("BucketListingCode"), str)
+        }
+    )
     return {
+        **({"bucket_listing": listing} if listing else {}),
         "scope": (
             "Resource policy declarations on saved trail buckets and keys include only "
             "statements matching the review vocabulary. Principals are not resolved, "

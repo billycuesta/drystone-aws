@@ -32,6 +32,7 @@ class Item(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: str = Field(pattern=rf"^{_ITEM_ID}$")
     required: bool
+    required_when_phase_closed: str | None = Field(default=None, pattern=r"^phase-[1-9]$")
     title: str = Field(min_length=1)
     question: str = Field(min_length=1)
     why_it_matters: str = Field(min_length=1)

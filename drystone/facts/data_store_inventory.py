@@ -93,6 +93,21 @@ def enabled_region_coverage(source, captured_regions):
     return enabled, "collected" if enabled and enabled == covered else "partial"
 
 
+def confirmed_region_scope(source, captured_regions):
+    """Enabled regions as the confirmed capture sees them: (in scope, status, outside).
+
+    Regions the confirmed capture covers are in scope. An enabled region outside it is
+    returned as ``outside`` and is never read. The status is ``collected`` when every
+    covered region is enabled. Other statuses, and captures without a scope, pass through.
+    """
+    enabled, status = enabled_region_coverage(source, captured_regions)
+    covered = set(captured_regions) - {"global"}
+    if not covered or status not in ("collected", "partial"):
+        return enabled, status, ()
+    outside = tuple(sorted(enabled - covered))
+    return covered, ("collected" if covered <= enabled else "partial"), outside
+
+
 def _identifiers(source, key, field):
     data, status = _read(source, key)
     if status != "collected":

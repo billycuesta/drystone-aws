@@ -137,8 +137,8 @@ def test_saved_trust_keeps_independently_cited_statements_and_gaps(tmp_path):
     assert [(p["kind"], p["value"], p["account_scope"]) for p in named["principals"]] == [
         ("account", local_root, "same-account"),
         ("named identity", local_user, "same-account"),
-        ("account", PARTNER, "cross-account"),
-        ("named identity", partner_role, "cross-account"),
+        ("account", "cuenta externa A", "cross-account"),
+        ("named identity", partner_role.replace(PARTNER, "external-account-a"), "cross-account"),
     ]
     assert [p["partition"] for p in named["principals"]] == ["aws"] * 4
     assert "account-level" in fact["scope"]

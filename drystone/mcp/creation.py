@@ -5,11 +5,11 @@ import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.resolve import Elicit, ElicitationResult, Resolve
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from drystone.ai.safety import credential_gate, untrusted_block
 from drystone.cli import actions
@@ -33,7 +33,15 @@ _EXISTS = "Project already exists."
 
 
 class _AcceptProject(BaseModel):
-    """The form's accept action confirms the displayed project and AWS account."""
+    """Only an explicit accept of the displayed reference authorizes creation."""
+
+    decision: Literal["accept", "decline"] = Field(default="decline", title="Decision")
+    reference: str = Field(title="Reference")
+
+
+class _SpanishAcceptProject(_AcceptProject):
+    decision: Literal["accept", "decline"] = Field(default="decline", title="Decisión")
+    reference: str = Field(title="Referencia")
 
 
 def _profiles() -> list[str] | None:
@@ -128,17 +136,19 @@ def register_creation_tools(
         language = resolve_project_language(project.language)
         message = "\n".join(
             (
+                f"{engine_text('creation.partition', language)}: {safe_field(project.partition)}",
+                f"{engine_text('creation.framework', language)}: {project.framework}",
+                f"{engine_text('reference', language)}: {reference}",
                 engine_text(
                     "creation.question", language, account=project.account_id, profile=profile_label
                 ),
                 f"{engine_text('creation.name', language)}: {confirmation_value(safe_name)}",
                 f"{engine_text('creation.slug', language)}: {safe_slug}",
-                f"{engine_text('creation.partition', language)}: {safe_field(project.partition)}",
-                f"{engine_text('creation.framework', language)}: {project.framework}",
-                f"{engine_text('reference', language)}: {reference}",
             )
         )
-        return ask_confirmation(message, _AcceptProject)
+        return ask_confirmation(
+            message, _SpanishAcceptProject if language == "es" else _AcceptProject
+        )
 
     def create(project: ProjectModel) -> str:
         if target.exists() or target.is_symlink():
@@ -162,8 +172,26 @@ def register_creation_tools(
         approval = accepted_reply(reply)
         if isinstance(project, str):
             result = project
-        elif approval is None:
-            result = non_acceptance_message(reply)
+        elif (
+            approval is None
+            or approval.decision != "accept"
+            or "decision" not in approval.model_fields_set
+            or approval.reference
+            != confirmation_reference(
+                "project_create",
+                slug,
+                name,
+                project.account_id,
+                project.partition,
+                project.profile,
+                project.framework,
+            )
+        ):
+            result = (
+                non_acceptance_message(reply)
+                if approval is None
+                else "requires auditor confirmation"
+            )
         else:
             try:
                 result = create(project)

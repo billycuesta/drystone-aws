@@ -56,6 +56,10 @@ def test_edge_lists_are_global_or_regional_paginated_and_allowlisted(
                 <OriginAccessControlId>oac</OriginAccessControlId>
                 <CustomOriginConfig><OriginProtocolPolicy>https-only</OriginProtocolPolicy></CustomOriginConfig>
                 </Origin></Items></Origins>
+                <DefaultCacheBehavior><ViewerProtocolPolicy>https-only</ViewerProtocolPolicy></DefaultCacheBehavior>
+                <CacheBehaviors><Quantity>1</Quantity><Items><CacheBehavior>
+                <PathPattern>/public/*</PathPattern><ViewerProtocolPolicy>allow-all</ViewerProtocolPolicy>
+                </CacheBehavior></Items></CacheBehaviors>
                 <ViewerCertificate><MinimumProtocolVersion>TLSv1.2_2018</MinimumProtocolVersion>
                 <SSLSupportMethod>sni-only</SSLSupportMethod><ACMCertificateArn>cert</ACMCertificateArn>
                 </ViewerCertificate></DistributionSummary></Items></DistributionList>""",
@@ -161,6 +165,10 @@ def test_edge_lists_are_global_or_regional_paginated_and_allowlisted(
     else:
         assert [r["Id"] for r in cf["data"]] == ["first", "second"]
         saved = cf["data"][0]
+        assert saved["DefaultCacheBehavior"] == {"ViewerProtocolPolicy": "https-only"}
+        assert saved["CacheBehaviors"] == [
+            {"PathPattern": "/public/*", "ViewerProtocolPolicy": "allow-all"}
+        ]
         assert saved["Aliases"] == ["edge.example.test"]
         assert saved["Origins"] == [
             {

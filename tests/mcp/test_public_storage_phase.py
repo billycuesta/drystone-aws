@@ -74,6 +74,9 @@ def test_storage_phase_pages_and_proposes_only_cited_public_resources(
     second = call_server_tool(server, "phase_facts", item_id="2.6", region=REGION, page=2)
     assert "unknown-" in second and "snap-public" not in second
     pages = first + second
-    assert website in pages and "210987654321" in pages
+    assert (
+        website in pages
+        and ("cuenta externa A" if language == "es" else "external account A") in pages
+    )
     west = call_server_tool(server, "phase_facts", item_id="2.6", region="us-west-2")
     assert "test-bucket" not in west and "snap-public" not in west

@@ -116,6 +116,16 @@ def _service_name(model: Any, fallback: str) -> str:
 
 
 def _register_raw_recorder(client: Any, logical_region: str, recorder: Any, clock: Any) -> None:
+    # Register once per client object: a second registration would record every call twice.
+    registered = getattr(client, "_drystone_raw_registration", None)
+    if (
+        isinstance(registered, tuple)
+        and registered[0] is recorder
+        and registered[1] == logical_region
+    ):
+        return
+    client._drystone_raw_registration = (recorder, logical_region)
+
     def provide_params(
         params: dict[str, Any], model: Any, context: dict[str, Any], **_: Any
     ) -> None:

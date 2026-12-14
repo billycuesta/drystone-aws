@@ -536,6 +536,10 @@ class Redactor:
             self._registered_set.add(entry)
         return placeholder
 
+    def mask_accounts(self, text: str) -> str:
+        """Replace only AWS account ids (bare or inside ARNs) with stable placeholders."""
+        return _ACCOUNT.sub(lambda m: self.token("ACCOUNT", m.group(0)), text)
+
     def known_identifiers(self) -> tuple[str, ...]:
         """Return placeholders for identifiers explicitly registered by the caller."""
         return tuple(placeholder for _, _, placeholder in self._registered)

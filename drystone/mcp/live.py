@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.resolve import Elicit, ElicitationResult, Resolve
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from drystone.ai.safety import CredentialLeakError
 from drystone.cli import actions
@@ -33,6 +33,7 @@ from drystone.mcp.confirm import (
 )
 from drystone.mcp.i18n import engine_text
 from drystone.mcp.reading import _safe_text
+from drystone.privacy.account_aliases import mask_tool_accounts
 from drystone.privacy.gate import PrivacyLeakError, model_gate
 from drystone.project.models import ProjectModel, resolve_project_language
 from drystone.project.store import ProjectError, load_project, project_dir
@@ -109,7 +110,14 @@ def _run_read(root: Path, slug: str, read: _Read) -> str:
     model_gate(citation)
     withheld = "AWS command output withheld by the privacy gate."
     try:
-        view = _safe_text(model_view(run))
+        view = _safe_text(
+            mask_tool_accounts(
+                model_view(run),
+                directory,
+                project.account_id,
+                resolve_project_language(project.language),
+            )
+        )
         # Applying privacy placeholders can expand the engine's bounded view.
         if len(view) > MODEL_OUTPUT_CAP + 256:
             view = withheld
@@ -163,7 +171,19 @@ def register_live_tool(server: MCPServer, slug: str, root: Path) -> None:
             reference=reference,
             command=prepared.preview,
         )
-        return ask_confirmation(message, _ApproveRead)
+        form = create_model(
+            "ApproveLiveRead",
+            __base__=_ApproveRead,
+            client_data_warning=(
+                str | None,
+                Field(
+                    default=None,
+                    title=engine_text("live.schema_warning_title", language),
+                    description=engine_text("live.schema_warning_description", language),
+                ),
+            ),
+        )
+        return ask_confirmation(message, form)
 
     @server.tool(structured_output=False)
     async def aws_run(

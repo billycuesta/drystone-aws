@@ -22,6 +22,7 @@ from .citations import ArtefactCitation, Citation, CitationCheck, SnapshotCitati
 from .models import (
     ENTRY_ADAPTER,
     Amendment,
+    AttackPath,
     ClientRequest,
     Discrepancy,
     EntryType,
@@ -33,6 +34,7 @@ from .models import (
     Hypothesis,
     ItemReviewed,
     Judgement,
+    LegacyAttackPath,
     LogbookError,
     LogEntry,
     Note,
@@ -401,6 +403,58 @@ def has_item_evidence(
     return has_collected_evidence(checks)
 
 
+def _normalize_manual_path(directory: Path, entry: AttackPath) -> AttackPath:
+    """Only saved, computed link provenance can attest a manual assertion."""
+    if not entry.manual_links:
+        return entry
+    import re
+
+    from drystone.facts.attack_paths import manual_path_id, opaque_node
+    from drystone.mcp.reading import _attack_candidates
+    from drystone.phases.loader import get_phase
+    from drystone.project.store import load_project
+
+    project = load_project(directory.name, base=directory.parent)
+    supported = set()
+    nodes = set()
+    for item in get_phase("phase-8").items:
+        if item.id not in ("8.3", "8.4", "8.5", "8.6", "8.7"):
+            continue
+        _, origins = _attack_candidates(directory, item, project)
+        for generated, citations in origins.items():
+            aliased = generated.model_copy(
+                update={
+                    "source": opaque_node(project.account_id, generated.source),
+                    "target": opaque_node(project.account_id, generated.target),
+                }
+            )
+            nodes.update((aliased.source, aliased.target))
+            if generated.status == "verified" and all(
+                any(origin.key == key and origin.region == generated.region for origin in citations)
+                for key in generated.evidence
+            ):
+                supported.add(aliased)
+    normalized = []
+    for link in entry.manual_links:
+        for node in (link.source, link.target):
+            if not (
+                re.fullmatch(r"inv:[0-9a-f]{20}", node)
+                or node in ("internet",)
+                or (re.fullmatch(r"ext-account:[0-9]{12}", node) and node in nodes)
+            ):
+                raise LogbookError("manual nodes require opaque inventory identifiers")
+            if node not in nodes:
+                raise LogbookError("manual node is absent from the current inventory")
+        if link.status == "verified" and link not in supported:
+            if entry.state == "confirmed":
+                raise LogbookError("manual confirmation requires a supported verified link")
+            link = link.model_copy(update={"status": type(link.status).deduced})
+        normalized.append(link)
+    links = tuple(normalized)
+    identifier = manual_path_id(links[0].source, links[-1].target, links)
+    return entry.model_copy(update={"manual_links": links, "path_id": identifier})
+
+
 def _check_payload(
     project_dir: Path,
     entry: LogEntry,
@@ -418,6 +472,62 @@ def _check_payload(
         if not result.exists:
             raise LogbookError("citation does not exist or is invalid")
         checks.append((citation, result))
+    if isinstance(entry, AttackPath) and entry.state == "confirmed" and not entry.manual_links:
+        from drystone.mcp.reading import _attack_candidates
+        from drystone.phases.loader import get_phase
+        from drystone.project.store import load_project
+
+        project = load_project(project_dir.name, base=project_dir.parent)
+        from hashlib import sha256
+
+        matched = False
+        for item in get_phase("phase-8").items:
+            if item.id not in ("8.3", "8.4", "8.5", "8.6", "8.7"):
+                continue
+            search, origins = _attack_candidates(project_dir, item, project)
+            for path in search.paths:
+                if path.path_id != entry.path_id or not path.confirmable:
+                    continue
+                cited = (origin for link in path.links for origin in origins[link])
+                fingerprint = sha256(
+                    "|".join(
+                        sorted(
+                            f"{origin.snapshot}/{origin.key}@{origin.region}" for origin in cited
+                        )
+                    ).encode()
+                ).hexdigest()
+                matched |= fingerprint == entry.evidence_fingerprint
+        if not matched:
+            raise LogbookError("confirmation requires a current all-verified saved candidate")
+    if isinstance(entry, AttackPath) and entry.manual_links:
+        import re
+
+        from drystone.project.snapshots import current_snapshot
+        from drystone.project.store import load_project
+
+        view = current_snapshot(project_dir)
+        account = load_project(project_dir.name, base=project_dir.parent).account_id
+        fingerprints = []
+        for link in entry.manual_links:
+            for node in (link.source, link.target):
+                if node.startswith("ext-account:"):
+                    continue
+                if any(value != account for value in re.findall(r"(?<!\d)\d{12}(?!\d)", node)):
+                    raise LogbookError("manual path contains a foreign account identifier")
+            for key in link.evidence:
+                current = view.get((key, link.region)) if view is not None else None
+                if current is None:
+                    raise LogbookError("manual path evidence must exist in the current snapshot")
+                citation = SnapshotCitation(snapshot=current[1], key=key, region=link.region)
+                if not check(project_dir, citation).exists:
+                    raise LogbookError("manual path evidence is invalid")
+                fingerprints.append(f"{current[1]}/{key}@{link.region}")
+        if entry.state == "confirmed":
+            from hashlib import sha256
+
+            fingerprint = sha256("|".join(sorted(fingerprints)).encode()).hexdigest()
+            if fingerprint != entry.evidence_fingerprint:
+                raise LogbookError("manual confirmation needs current evidence fingerprint")
     if isinstance(entry, ProposedFinding) and entry.origin == "engine_proposed":
         if not any(
             isinstance(citation, SnapshotCitation) and result.status is CollectionStatus.collected
@@ -607,7 +717,15 @@ def _parse(data: bytes) -> LogbookView:
     problems: list[LineProblem] = []
     for line, raw in enumerate(data.splitlines(), 1):
         try:
-            entry = ENTRY_ADAPTER.validate_json(raw)
+            payload = json.loads(raw)
+            if (
+                isinstance(payload, dict)
+                and payload.get("type") == "attack_path"
+                and (payload.get("validation_version") is None)
+            ):
+                entry = LegacyAttackPath.model_validate(payload)
+            else:
+                entry = ENTRY_ADAPTER.validate_python(payload)
             if entries and entry.seq <= entries[-1].seq:
                 raise ValueError("sequence must increase")
             entries.append(entry)
@@ -743,6 +861,8 @@ def append(
         entry = ENTRY_ADAPTER.validate_python(
             {**payload, **metadata, **_finding_metadata(view, payload), "seq": seq}
         )
+        if isinstance(entry, AttackPath) and entry.manual_links:
+            entry = _normalize_manual_path(directory, entry)
         _check_finding_link(view, entry)
         if isinstance(entry, Note) and entry.client_request_id is not None:
             question = view.client_questions().get(entry.client_request_id)
@@ -766,6 +886,12 @@ def append(
                 raise LogbookError(problem)
             if entry.changes is not None:
                 changed = _amended_entry(target.entry, entry.changes)
+                if isinstance(changed, AttackPath) and changed.manual_links:
+                    verified = _normalize_manual_path(directory, changed)
+                    if verified != changed:
+                        raise LogbookError(
+                            "amended manual path must use supported links and full id"
+                        )
                 _check_payload(directory, changed)
         if any(old.id == entry.id for old in view.entries):
             raise LogbookError("duplicate entry id")

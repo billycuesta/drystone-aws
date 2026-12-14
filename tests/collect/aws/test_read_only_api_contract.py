@@ -26,7 +26,7 @@ READ_ONLY = {
     "accessanalyzer": {"list_analyzers"},
     "accessanalyzer_findings": {"list_analyzers", "list_findings"},
     "certificates": {"list_certificates", "describe_certificate"},
-    "cloudtrail": {"describe_trails", "get_event_selectors", "get_trail_status"},
+    "cloudtrail": {"describe_trails", "get_event_selectors", "get_trail_status", "list_buckets"},
     "cloudwatch": {"describe_alarms", "describe_log_groups", "describe_metric_filters"},
     "direct_connect": {
         "describe_connections",
@@ -765,4 +765,96 @@ def test_macie_discovery_actions_are_explicitly_pinned():
     assert MacieDiscoveryCollector.produces == {
         "macie2/classification_jobs": ("macie2:ListClassificationJobs",),
         "macie2/finding_statistics": ("macie2:GetFindingStatistics",),
+    }
+
+
+READ_ONLY["topic_subscriptions"] = {"list_topics", "list_subscriptions_by_topic"}
+READ_ONLY["rds_event_subscriptions"] = {"describe_event_subscriptions"}
+READ_ONLY["directory_event_topics"] = {"describe_directories", "describe_event_topics"}
+READ_ONLY["detection_findings"] = {
+    "list_detectors",
+    "get_detector",
+    "get_findings_statistics",
+    "get_findings",
+    "describe_compliance_by_config_rule",
+    "describe_delivery_channels",
+    "describe_delivery_channel_status",
+    "describe_configuration_aggregators",
+}
+
+
+READ_ONLY["log_sources"] = {
+    "describe_flow_logs",
+    "describe_load_balancers",
+    "describe_load_balancer_attributes",
+    "list_distributions",
+    "get_distribution_config",
+    "list_logging_configurations",
+    "get_rest_apis",
+    "get_stages",
+    "get_apis",
+    "list_buckets",
+    "get_bucket_location",
+    "get_bucket_logging",
+    "list_functions",
+}
+
+
+def test_log_source_actions_are_explicitly_pinned():
+    from drystone.collect.aws.log_sources import (
+        API_STAGE_LOGGING,
+        BUCKET_LOGGING,
+        CLOUDFRONT_LOGGING,
+        CLOUDFRONT_WAF_LOGGING,
+        ELB_LOGGING,
+        ELBV2_LOGGING,
+        FLOW_LOGS,
+        FUNCTION_LOGGING,
+        WAF_LOGGING,
+        ApiStageLoggingCollector,
+        BucketLoggingCollector,
+        ClassicLoadBalancerLoggingCollector,
+        CloudFrontLoggingCollector,
+        CloudFrontWafLoggingCollector,
+        FlowLogsCollector,
+        FunctionLoggingCollector,
+        LoadBalancerLoggingCollector,
+        WafLoggingCollector,
+    )
+
+    declared = {
+        key: calls
+        for collector in (
+            FlowLogsCollector,
+            LoadBalancerLoggingCollector,
+            ClassicLoadBalancerLoggingCollector,
+            CloudFrontLoggingCollector,
+            WafLoggingCollector,
+            CloudFrontWafLoggingCollector,
+            ApiStageLoggingCollector,
+            BucketLoggingCollector,
+            FunctionLoggingCollector,
+        )
+        for key, calls in collector.produces.items()
+    }
+    assert declared == {
+        FLOW_LOGS: ("ec2:DescribeFlowLogs",),
+        ELBV2_LOGGING: (
+            "elasticloadbalancing:DescribeLoadBalancers",
+            "elasticloadbalancing:DescribeLoadBalancerAttributes",
+        ),
+        ELB_LOGGING: (
+            "elasticloadbalancing:DescribeLoadBalancers",
+            "elasticloadbalancing:DescribeLoadBalancerAttributes",
+        ),
+        CLOUDFRONT_LOGGING: ("cloudfront:ListDistributions", "cloudfront:GetDistributionConfig"),
+        WAF_LOGGING: ("wafv2:ListLoggingConfigurations",),
+        CLOUDFRONT_WAF_LOGGING: ("wafv2:ListLoggingConfigurations",),
+        API_STAGE_LOGGING: ("apigateway:GET",),
+        BUCKET_LOGGING: (
+            "s3:ListAllMyBuckets",
+            "s3:GetBucketLocation",
+            "s3:GetBucketLogging",
+        ),
+        FUNCTION_LOGGING: ("lambda:ListFunctions",),
     }

@@ -94,7 +94,7 @@ def test_inventory_replay_records_later_turns_and_closes_with_coverage(tmp_path,
     for tool, args in (("phase_facts", {"item_id": "1.1"}), ("project_status", {})):
         output = call_server_tool(server, tool, **args)
         assert arn in output and "STS" in output and "before snapshot collection" in output
-        assert output.splitlines()[-1] == _token(_source(original, ACCOUNT_SUMMARY))
+        assert output.splitlines()[-1] == _token(_source(original, "snapshot/manifest"))
     candidate = (
         "No audit identity was recorded in the snapshot."
         if language == "en"

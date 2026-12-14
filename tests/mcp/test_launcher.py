@@ -18,6 +18,33 @@ def flag_value(argv, flag):
     return argv[argv.index(flag) + 1]
 
 
+def test_audit_session_disables_ui_suggestions_and_away_recap(tmp_path, monkeypatch):
+    project = make_project()
+    create_project(project, base=tmp_path)
+    monkeypatch.setenv("CLAUDE_CODE_ENABLE_AWAY_SUMMARY", "1")
+    launch = build_launch(project.slug, tmp_path)
+    assert flag_value(launch.argv, "--prompt-suggestions") == "false"
+
+    observed = {}
+
+    def fake_exec(command, argv):
+        observed["away"] = os.environ.get("CLAUDE_CODE_ENABLE_AWAY_SUMMARY")
+        observed["suggestions"] = flag_value(argv, "--prompt-suggestions")
+
+    # The same launcher path is used by existing and pending projects.
+    monkeypatch.setattr("drystone.mcp.launcher.build_launch", lambda *a, **k: launch)
+    from drystone.mcp.launcher import launch_audit
+
+    launch_audit(project.slug, exec_fn=fake_exec)
+    assert observed == {"away": "0", "suggestions": "false"}
+    assert os.environ["CLAUDE_CODE_ENABLE_AWAY_SUMMARY"] == "1"
+
+
+def test_pending_audit_disables_ui_suggestions(tmp_path):
+    launch = build_launch("New Audit", tmp_path, new=True)
+    assert flag_value(launch.argv, "--prompt-suggestions") == "false"
+
+
 def test_build_launch_limits_tools_and_binds_project(tmp_path):
     project = make_project()
     directory = create_project(project, base=tmp_path)
@@ -195,6 +222,15 @@ def test_audit_new_preserves_isolation_and_binds_pending_project(monkeypatch):
     assert not (root / slug).exists()
     assert not (root / "mcp" / "ui_state.json").exists()
     assert Path.cwd() == original_cwd
+
+
+def test_new_launch_warns_that_presentation_requires_reopening(monkeypatch, capsys):
+    monkeypatch.setattr(os, "execvp", lambda *_: None)
+    assert main(["audit", "--new", "Synthetic Review"]) == 0
+    notice = capsys.readouterr().err
+    assert "reopen" in notice.lower()
+    assert "reabrir" in notice.lower()
+    assert "Drystone" in notice
 
 
 def test_audit_new_refuses_existing_slug_without_starting_claude(monkeypatch, capsys):

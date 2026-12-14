@@ -52,7 +52,7 @@ def test_start_accepts_phase_alias_and_saves_canonical_id(tmp_path, language, al
         ("es", ("Inventario", "IAM y gestión de usuarios", "Permisos", "Recursos de cómputo")),
     ],
 )
-@pytest.mark.parametrize("alias", ["phase-8", "unknown"])
+@pytest.mark.parametrize("alias", ["phase-99", "unknown"])
 def test_unknown_or_unavailable_phase_lists_valid_localized_ids_without_writes(
     tmp_path, language, titles, alias
 ):
@@ -68,7 +68,7 @@ def test_unknown_or_unavailable_phase_lists_valid_localized_ids_without_writes(
         output = call_text(server, tool, {"phase_id": alias}, callback=unexpected_question)
         for number, title in zip((1, 4, 5, 6), titles, strict=True):
             assert f"phase-{number}: {title}" in output
-        assert "phase-8:" not in output
+        assert "phase-99:" not in output
     assert read_logbook(directory) == before
     assert load_project(project.slug, base=tmp_path).active_phase is None
 
@@ -114,6 +114,8 @@ def test_ambiguous_normalized_title_lists_valid_ids_without_starting(tmp_path, m
                 "phase-5: Permissions — not started",
                 "phase-6: Compute resources — not started",
                 "phase-7: Data and secrets — not started",
+                "phase-8: Attack paths — not started",
+                "phase-9: Logging and detection — not started",
             ),
         ),
         (
@@ -126,6 +128,8 @@ def test_ambiguous_normalized_title_lists_valid_ids_without_starting(tmp_path, m
                 "phase-5: Permisos — sin iniciar",
                 "phase-6: Recursos de cómputo — sin iniciar",
                 "phase-7: Datos y secretos — sin iniciar",
+                "phase-8: Rutas de ataque — sin iniciar",
+                "phase-9: Registro y detección — sin iniciar",
             ),
         ),
     ],
@@ -273,3 +277,21 @@ def test_phase_six_opens_with_localized_script(
     for item in phase.items:
         for text in (item.question, item.why_it_matters, item.background):
             assert (text in output) == (language == "en")
+
+
+@pytest.mark.parametrize("language", ["en", "es"])
+def test_phase_eight_component_contract_is_localized_and_read_only(tmp_path, language):
+    project = make_project(language=language)
+    directory = create_project(project, base=tmp_path)
+    save_full_snapshot(directory, project, ())
+    server = build_server(project.slug, base=tmp_path)
+    start_phase(directory, "phase-1")
+    before = len(read_logbook(directory).entries)
+    script = call_server_tool(server, "phase_start", phase_id=8)
+    assert (
+        "From a compromised component" if language == "en" else "Desde un componente comprometido"
+    ) in script
+    summary = call_server_tool(server, "phase_facts", item_id="8.5")
+    assert ("Candidates" if language == "en" else "Candidatas") in summary
+    assert ("evidence" if language == "en" else "evidencia") in summary.lower()
+    assert len(read_logbook(directory).entries) == before + 1  # phase_start only

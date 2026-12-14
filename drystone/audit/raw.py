@@ -30,6 +30,7 @@ from drystone.audit import managed_exposure_archive as managed
 from drystone.audit import network_connections_archive as connections
 from drystone.audit import network_inspection_archive as inspection
 from drystone.audit import network_path_archive as network_path
+from drystone.audit import phase9_archive as phase9
 from drystone.audit import public_storage_archive as storage
 from drystone.audit import route53_archive as dns
 from drystone.audit import s3_destination_archive as s3_destination
@@ -117,6 +118,8 @@ class RawApiRecorder:
         self.clock = clock
         self.version = version
         self.collector: str | None = None
+        self.account_id: str | None = None
+        self._phase9 = phase9.Phase9Archive()
         self._seq: defaultdict[tuple[str, str, str], int] = defaultdict(int)
         self._index: list[dict[str, Any]] = []
 
@@ -252,7 +255,7 @@ class RawApiRecorder:
             )
             response_metadata = {}
         elif (
-            self.collector != "lambda_credential_markers"
+            self.collector not in ("lambda_credential_markers", phase9.FUNCTIONS)
             and (service, operation) in network_path.OPERATIONS
         ):
             params, response, error, status = network_path.project_archive(
@@ -392,6 +395,18 @@ class RawApiRecorder:
         ):
             params, response, error, status = macie.project_archive(
                 operation, params=params, response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if (self.collector, service, operation) in phase9.OPERATIONS:
+            params, response, error, status = self._phase9.project(
+                self.collector,
+                service,
+                operation,
+                params=params,
+                response=response,
+                error=error,
+                http_status=http_status,
+                account_id=self.account_id,
             )
             response_metadata = {}
         key = (service, operation, region)

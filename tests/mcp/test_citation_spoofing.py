@@ -369,7 +369,7 @@ def test_only_built_audit_identity_citation_survives(tmp_path, summary):
     block = payload if summary else payload.split("\n", 1)[1]
     result = json.loads(untrusted_payload(block))
     fact = result[IDENTITIES_FACT] if summary else result
-    assert fact["audit_identity"]["citation"] == token
+    assert fact["audit_identity"]["citation"] == f"[[evidence:{snapshot}/snapshot/manifest@global]]"
     assert fact["users"][0]["name"] == _neutralized(name)
 
 

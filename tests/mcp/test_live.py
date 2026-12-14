@@ -175,7 +175,7 @@ def test_approved_read_is_citable_masked_and_bounded(audit, fake_aws, protocol, 
     assert prompt.endswith(f"]: {exact}")
     assert "drystone-untrusted" not in prompt
     assert "Outcome: success" in result and f"Command: {exact}" in result
-    assert _TOPOLOGY in result
+    assert _TOPOLOGY.replace(_OTHER_ACCOUNT, "external-account-a") in result
     assert _SECRET not in result and "<secret:" in result
     assert result.count("</drystone-untrusted") == 1
     assert "UNREACHABLE" not in result
@@ -305,3 +305,37 @@ def test_modern_confirmation_cannot_be_replayed(audit, fake_aws, action):
     else:
         assert first == AUDITOR_REFUSAL
         assert not events and not reads
+
+
+@pytest.mark.parametrize("protocol", CONFIRMATION_PROTOCOLS)
+@pytest.mark.parametrize("audit", ["en", "es"], indirect=True)
+@pytest.mark.parametrize(
+    "command",
+    ["aws s3 ls", "aws logs get-log-events --log-group-name sample --log-stream-name sample"],
+)
+def test_live_schema_warns_and_output_masks(audit, fake_aws, monkeypatch, protocol, command):
+    project, _, server = audit
+    foreign = "8" * 12
+    email = "contact@example.invalid"
+    monkeypatch.setattr(
+        f"{__name__}._STDOUT",
+        f'{{"Account":"{foreign}","Arn":"arn:aws:iam::{foreign}:role/sample",'
+        f'"Email":"{email}","Own":"{project.account_id}"}}',
+    )
+    prompts = []
+
+    async def approve(_ctx, params):
+        prompts.append(params)
+        return ElicitResult(action="accept", content={})
+
+    result = run_tool(server, command, protocol, approve)
+    assert len(prompts) == 1
+    warning = prompts[0].requested_schema["properties"]["client_data_warning"]
+    assert ("client data" if project.language == "en" else "datos del cliente") in (
+        warning["title"] + " " + warning["description"]
+    )
+    assert foreign not in result and email not in result
+    assert "<email>" in result, result
+    assert ("external account A" if project.language == "en" else "cuenta externa A") in result
+    assert "arn:aws:iam::external-account-a:role/sample" in result
+    assert project.account_id in result

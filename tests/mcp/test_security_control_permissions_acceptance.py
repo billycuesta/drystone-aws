@@ -436,6 +436,16 @@ def _assert_limits(fact, earlier, limits):
         assert "access_denied" in " ".join(scps["reasons"]) and not scps["policies"]
 
 
+def _alias_expected(value):
+    if isinstance(value, str):
+        return value.replace("210987654321", "external-account-a")
+    if isinstance(value, list):
+        return [_alias_expected(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _alias_expected(item) for key, item in value.items()}
+    return value
+
+
 def _assert_destination_observations(fact, refs, sources):
     destinations = fact["trail_destinations"]
     trail_source, bucket_source, key_source = (
@@ -444,7 +454,7 @@ def _assert_destination_observations(fact, refs, sources):
     assert [
         (row["trail"], row["bucket"], row["key"], row["source"]) for row in destinations["trails"]
     ] == [
-        (saved["TrailARN"], saved["S3BucketName"], saved["KmsKeyId"], trail_source)
+        (saved["TrailARN"], saved["S3BucketName"], _alias_expected(saved["KmsKeyId"]), trail_source)
         for saved in sources[TRAILS][1].data
     ]
     assert destinations["trail_coverage"] == [
@@ -465,7 +475,11 @@ def _assert_destination_observations(fact, refs, sources):
         "status": "readable",
         "source": bucket_source,
         "declarations": [
-            {"statement": 1, "declaration": BUCKET_DECLARATION, "source": bucket_source}
+            {
+                "statement": 1,
+                "declaration": _alias_expected(BUCKET_DECLARATION),
+                "source": bucket_source,
+            }
         ],
     }
     assert logs["restrictions"] == {
@@ -499,7 +513,7 @@ def _assert_destination_observations(fact, refs, sources):
         assert row["status"] == status and "policy_review" not in row and "restrictions" not in row
 
     keys = {row["key"]: row for row in destinations["keys"]}
-    assert set(keys) == set(refs.values()) - {None}
+    assert set(keys) == {_alias_expected(value) for value in refs.values()} - {None}
     local = keys[refs["example-logs"]]
     assert (local["status"], local["source"]) == ("readable", key_source)
     assert local["policy_reviews"] == [
@@ -508,7 +522,11 @@ def _assert_destination_observations(fact, refs, sources):
             "status": "readable",
             "source": key_source,
             "declarations": [
-                {"statement": 1, "declaration": KEY_DECLARATION, "source": key_source}
+                {
+                    "statement": 1,
+                    "declaration": _alias_expected(KEY_DECLARATION),
+                    "source": key_source,
+                }
             ],
         }
     ]
@@ -524,8 +542,8 @@ def _assert_destination_observations(fact, refs, sources):
         ("example-outside", "outside confirmed regions"),
         ("example-foreign", "outside the audited account"),
     ):
-        assert keys[refs[name]] == {
-            "key": refs[name],
+        assert keys[_alias_expected(refs[name])] == {
+            "key": _alias_expected(refs[name]),
             "status": status,
             "trail_source": trail_source,
         }

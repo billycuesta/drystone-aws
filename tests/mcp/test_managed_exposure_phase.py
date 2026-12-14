@@ -78,6 +78,7 @@ def test_managed_phase_pages_cites_and_proposes(tmp_path, language, summary, lim
     assert "example-more-" in second and "example-active" not in second
     west_page = call_server_tool(server, "phase_facts", item_id="2.9", region=west)
     assert limitation in west_page and "example-active" not in west_page
+    assert ("not determined" if language == "en" else "No se determinan") in west_page
 
 
 def test_public_database_blocked_by_route_and_analyzer_without_findings(tmp_path):

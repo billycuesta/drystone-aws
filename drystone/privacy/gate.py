@@ -51,6 +51,38 @@ def privacy_gate(text: str, *, check_absolute_paths: bool = True) -> None:
         raise PrivacyLeakError("privacy gate blocked outgoing text: " + ", ".join(leaked))
 
 
+def mask_model_ips(text: str) -> str:
+    """Mask IP literals; typed foreign account names cannot be detected.
+
+    Drystone does not inventory Organizations account names. Names provided by the
+    auditor cannot be linked to foreign accounts and are not generically masked.
+    """
+    import ipaddress
+
+    def ipv4(match: re.Match[str]) -> str:
+        try:
+            ipaddress.ip_address(match[0])
+        except ValueError:
+            return match[0]
+        return "<ip>"
+
+    text = _IPV4.sub(ipv4, text)
+    return re.sub(
+        r"(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,}[0-9a-fA-F:]{1,39}(?![\w:])",
+        lambda match: "<ip>" if _is_ipv6(match[0]) else match[0],
+        text,
+    )
+
+
+def _is_ipv6(value: str) -> bool:
+    import ipaddress
+
+    try:
+        return isinstance(ipaddress.ip_address(value), ipaddress.IPv6Address)
+    except ValueError:
+        return False
+
+
 def model_gate(text: str) -> None:
     """Check credentials and local paths without treating audit identifiers as leaks."""
     from drystone.ai.safety import credential_gate

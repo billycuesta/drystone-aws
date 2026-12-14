@@ -164,7 +164,7 @@ def _role_activity(entity, name, cutoff, gaps):
     return {"status": "unknown"}
 
 
-def _class_signals(entity, identity, kind, name, gaps):
+def _class_signals(entity, identity, kind, name, gaps, management_account_id=None):
     signals = []
     path = entity.get("Path")
     if identity is not None:
@@ -203,10 +203,30 @@ def _class_signals(entity, identity, kind, name, gaps):
                         and any(
                             (account := _AWS_PRINCIPAL.fullmatch(value)) is not None
                             and (account[1] or account[2]) != identity[2]
+                            and (account[1] or account[2]) != management_account_id
                             for value in values
                         )
                     ):
                         signals.append(("third party", "Role trust names an external AWS account."))
+                    elif (
+                        principal_kind == "AWS"
+                        and management_account_id
+                        and any(
+                            (account := _AWS_PRINCIPAL.fullmatch(value)) is not None
+                            and (account[1] or account[2]) == management_account_id
+                            for value in values
+                        )
+                    ):
+                        signals.append(
+                            (
+                                None,
+                                (
+                                    "Role trust is within organization: it names the verified "
+                                    "management account (cross-account internal trust, not third "
+                                    "party); confirm the role's identity class."
+                                ),
+                            )
+                        )
         except PolicyError:
             gaps.append(f"{name}: missing or malformed AssumeRolePolicyDocument.")
     return signals
@@ -214,14 +234,14 @@ def _class_signals(entity, identity, kind, name, gaps):
 
 def _proposal(signals, is_audit):
     reasons = list(dict.fromkeys(reason for _, reason in signals))
-    classes = {label for label, _ in signals}
+    classes = {label for label, _ in signals if label is not None}
     if is_audit:
         return "third party", ["Matches the recorded identity for this audit.", *reasons]
     if len(classes) == 1:
         return classes.pop(), reasons
     if len(classes) > 1:
         return None, ["Signals suggest different classes; confirm ownership.", *reasons]
-    return None, ["No decisive class signal; confirm ownership."]
+    return None, ["No decisive class signal; confirm ownership.", *reasons]
 
 
 def _attachment_lists(entity, kind, subject, gaps):
@@ -343,7 +363,13 @@ def _administrative_attachments(entity, kind, name, groups, policies, managed_po
     }
 
 
-def identities(entries: Mapping[str, EvidenceEntry], *, audit_identity: dict | None = None) -> dict:
+def identities(
+    entries: Mapping[str, EvidenceEntry],
+    *,
+    audit_identity: dict | None = None,
+    management_account_id: str | None = None,
+    management_evidence_keys: tuple[str, ...] = (),
+) -> dict:
     """List snapshot users and roles, proposing classes without claiming ownership."""
     gaps = defaultdict(list)
     auth, report = (_entry(entries, key, gaps) for key in (AUTH, REPORT))
@@ -398,7 +424,9 @@ def identities(entries: Mapping[str, EvidenceEntry], *, audit_identity: dict | N
             if kind == "role" and identity and identity[4].startswith("aws-service-role/"):
                 result["excluded_service_linked_roles"].append(identity[0])
                 continue
-            signals = _class_signals(entity, identity, kind, name, gaps[AUTH])
+            signals = _class_signals(
+                entity, identity, kind, name, gaps[AUTH], management_account_id
+            )
             if kind == "user":
                 row = credentials.get(name)
                 if row is None:
@@ -471,6 +499,7 @@ def identities(entries: Mapping[str, EvidenceEntry], *, audit_identity: dict | N
         "administrative_attachment_caveat": (
             "This marks administrative policy attachments, not effective permissions."
         ),
-        "evidence_keys": [key for key in EVIDENCE_KEYS if key in entries],
+        "evidence_keys": [key for key in EVIDENCE_KEYS if key in entries]
+        + list(management_evidence_keys),
         "gaps": {key: reasons for key, reasons in gaps.items() if reasons},
     }

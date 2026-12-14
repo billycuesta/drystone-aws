@@ -28,6 +28,7 @@ from drystone.mcp.reading import (
     _wrapped,
     register_reading_tools,
 )
+from drystone.mcp.report_tools import register_report_tools
 from drystone.mcp.ui_state import refresh_after_tool_call, refresh_ui_state
 from drystone.phases.loader import get_phase, get_phase_title, list_phases
 from drystone.phases.models import Phase
@@ -175,6 +176,7 @@ def build_server(
     register_finding_edit(server, slug, root, safe_field=_safe_field)
     register_reading_tools(server, slug, root)
     register_network_path(server, slug, root)
+    register_report_tools(server, slug, root)
     register_phase_reopen(server, slug, root)
     register_logbook_tool(server, slug, root)
     register_capture_tools(server, slug, root)

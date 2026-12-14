@@ -483,22 +483,32 @@ def summarize_phase(
         _state_for_entries(item, phase.id, entries, project_dir, current_view, snapshot_error, view)
         for item in phase.items
     )
+
+    def is_required(item: Item) -> bool:
+        return item.required or (
+            item.required_when_phase_closed is not None
+            and phase_status(item.required_when_phase_closed, view, phases=catalog)
+            is PhaseStatus.closed
+        )
+
     required_open = tuple(
         result.item_id
         for item, result in zip(phase.items, results, strict=True)
-        if item.required and result.state in {PointState.pending, PointState.revalidate}
+        if is_required(item) and result.state in {PointState.pending, PointState.revalidate}
     )
     blocked = tuple(
         result.item_id
         for item, result in zip(phase.items, results, strict=True)
-        if item.required and result.state is PointState.blocked
+        if is_required(item) and result.state is PointState.blocked
     )
     optional = tuple(
         result.item_id
         for item, result in zip(phase.items, results, strict=True)
-        if not item.required and result.state in {PointState.pending, PointState.revalidate}
+        if not is_required(item) and result.state in {PointState.pending, PointState.revalidate}
     )
-    required = [result for item, result in zip(phase.items, results, strict=True) if item.required]
+    required = [
+        result for item, result in zip(phase.items, results, strict=True) if is_required(item)
+    ]
     resolved = sum(
         result.state not in {PointState.pending, PointState.revalidate} for result in required
     )

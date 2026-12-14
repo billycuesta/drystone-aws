@@ -197,6 +197,17 @@ test('descriptions refresh on project activation and language changes, but not o
   await band.unmount()
 })
 
+test('without an active phase the band and pane do not claim phase proposals', async ($, on) => {
+  world(on, JSON.stringify({ ...STATE, phase: null, snapshot: null }))
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /Sin fase activa/ }))?.text).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /Rol sin dueño|Hallazgos propuestos: 1/ })).toBeUndefined()
+  await band.unmount()
+  await pane.unmount()
+})
+
 test('startup draws the phase and highlights untreated required items before any turn', async ($, on) => {
   const phase = { ...STATE.phase, status: 'in_progress', resolved: 3, total: 6 }
   const seen = world(on, JSON.stringify({ ...STATE, phase }))

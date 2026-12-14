@@ -166,6 +166,16 @@ An explicitly provisional version that can be viewed or exported even if there a
 _Spanish UI_: Borrador de entrega
 _Avoid_: Final deliverable.
 
+**On-demand report**:
+A self-contained HTML document the auditor requests for one item, several items or a whole phase. Its data comes straight from saved facts, its text cites evidence, and it is always a draft deliverable. It does not replace the phase report.
+_Spanish UI_: Informe a petición
+_Avoid_: Export, phase report.
+
+**Report block**:
+One unit of an on-demand report from a closed set (title, paragraph, data table, findings list, notice, evidence list, limits). The auditor's request decides which blocks appear and in what order; the style is fixed.
+_Spanish UI_: Bloque de informe
+_Avoid_: Section, widget.
+
 ### Identities
 
 **Identity**:
@@ -318,3 +328,42 @@ _Avoid_: Effective access, confirmed access.
 The record that a configuration value matches a credential pattern: where it is, what kind it is and its length. It never contains the value.
 _Spanish UI_: Marca de credencial
 _Avoid_: Leaked secret, exposed credential.
+
+### Logging and detection
+
+**Log source**:
+Any origin of events or traffic records that can be configured to be logged: a trail, a flow log, a load balancer, a distribution, a firewall, an API stage, a bucket. Whether the source is logged, where it delivers and how long it keeps is evidence; the log contents are never read.
+_Spanish UI_: Fuente de log
+_Avoid_: Log file, audit trail (as a generic term).
+
+**Alert chain**:
+The links from a log event to a person: metric filter, alarm, alarm action, topic, confirmed subscription. Each link is cited separately, and the chain counts as covering an event family only if every link holds.
+_Spanish UI_: Cadena de aviso
+_Avoid_: Alerting, monitoring (as a generic term).
+
+**Service event subscription**:
+An AWS service's own notification of its events (an RDS event subscription, a Directory Service event topic) to a topic. Unlike an alert chain it does not start at a log event; it reaches a person only if the topic has a confirmed subscription.
+_Spanish UI_: Suscripción a eventos de servicio
+_Avoid_: Event notification (as a generic term).
+
+**Detection coverage**:
+The detection services that are active in each enabled region, as opposed to whether a service exists in the account. A region with resources and no active service is a gap.
+_Spanish UI_: Cobertura de detección
+_Avoid_: Detection enabled, security tooling.
+
+### Attack paths
+
+**Attack path**:
+An ordered chain of links from a starting point to an objective, each link backed by saved evidence. A path is modeled from evidence and never executed. Its state and severity are the auditor's judgement.
+_Spanish UI_: Camino de ataque
+_Avoid_: Exploit chain, kill chain.
+
+**Path link**:
+One step of an attack path: its type (entry, network, identity, indirect, data or credential), where it goes from and to, what allows it, and whether it is verified or only deduced. A path with a deduced link is never confirmable.
+_Spanish UI_: Eslabón
+_Avoid_: Hop, edge.
+
+**Minimum cut**:
+The smallest fix that breaks a confirmed attack path, and, across paths, the fix that breaks the most of them. It is a lead; the auditor sets the order.
+_Spanish UI_: Corte mínimo
+_Avoid_: Remediation plan, quick win.

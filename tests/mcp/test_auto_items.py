@@ -1,7 +1,7 @@
 import pytest
 
 from drystone.ai.config import AIConfig, save_config
-from drystone.logbook.citations import SnapshotCitation
+from drystone.logbook.citations import SnapshotCitation, check_citation, read_citation_text
 from drystone.logbook.store import read_logbook
 from drystone.mcp import auto_items
 from drystone.mcp.server import build_server
@@ -60,8 +60,17 @@ def test_phase_start_addresses_identity_only_with_full_snapshot(
     else:
         assert f"AWS account {project.account_id} was verified through STS" in review.conclusion
     assert review.citations == (
-        SnapshotCitation(snapshot=name, key="iam/account_summary", region="global"),
+        SnapshotCitation(snapshot=name, key="snapshot/manifest", region="global"),
     )
+    citation = review.citations[0]
+    assert check_citation(directory, citation).exists
+    assert project.account_id in read_citation_text(directory, citation)
+    assert arn in read_citation_text(directory, citation)
+    manifest_read = call_tool(
+        tmp_path, project.slug, "read_evidence", key="snapshot/manifest", region="global"
+    )
+    assert project.account_id in manifest_read
+    assert f"[[evidence:{name}/snapshot/manifest@global]]" in manifest_read
     # The MCP action returns English progress, not the generated logbook prose.
     assert review.conclusion not in started
     saved = load_project(project.slug, base=tmp_path)
@@ -75,6 +84,28 @@ def test_phase_start_addresses_identity_only_with_full_snapshot(
     history = call_tool(tmp_path, project.slug, "logbook_read", item_id="1.1")
     assert f"item_reviewed evidence 1.1 - {review.conclusion}" in history
     assert logbook.read_bytes() == before
+
+
+def test_manifest_citation_rejects_invalid_and_linked_manifest(tmp_path):
+    project = make_project()
+    directory = create_project(project, base=tmp_path)
+    name = save_full_snapshot(
+        directory,
+        project,
+        [entry("iam/account_summary", "global", {})],
+        collected_by=f"arn:{project.partition}:iam::{project.account_id}:user/auditor",
+    )
+    citation = SnapshotCitation(snapshot=name, key="snapshot/manifest", region="global")
+    manifest = directory / "snapshots" / name / "manifest.json"
+    manifest.write_text("{}", encoding="utf-8")
+    assert not check_citation(directory, citation).exists
+    assert read_citation_text(directory, citation).startswith("Unavailable:")
+    manifest.unlink()
+    target = tmp_path / "other.json"
+    target.write_text("{}", encoding="utf-8")
+    manifest.symlink_to(target)
+    assert not check_citation(directory, citation).exists
+    assert read_citation_text(directory, citation).startswith("Unavailable:")
 
 
 def test_identity_resolution_does_not_replace_existing_review(tmp_path):

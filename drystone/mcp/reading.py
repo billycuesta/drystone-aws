@@ -7,6 +7,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
+from contextvars import ContextVar
 from dataclasses import replace
 from difflib import get_close_matches
 from hashlib import sha256
@@ -41,8 +42,12 @@ from drystone.collect.aws.inspector_coverage import STATUS_KEY as INSPECTOR_STAT
 from drystone.collect.aws.inspector_findings import FINDINGS_KEY as VULNERABILITIES_KEY
 from drystone.collect.aws.inventory import REGIONAL_TYPES as KMS_ACTIVITY_INVENTORY
 from drystone.core.evidence import SnapshotManifest
+from drystone.facts import alert_chain, detection, log_sources
 from drystone.facts import key_inventory as kms_inventory
 from drystone.facts import key_policies as kms_policy
+from drystone.facts import log_protection as protection
+from drystone.facts import log_retention_trails as trail_retention
+from drystone.facts import log_trails as trail_log
 from drystone.facts import macie_discovery as discovery
 from drystone.facts import managed_secrets as managed
 from drystone.facts import plaintext_credentials as credentials
@@ -65,6 +70,7 @@ from drystone.facts.data_store_inventory import data_store_inventory, enabled_re
 from drystone.facts.deployment_chain import FACT as DEPLOYMENT_CHAIN_FACT
 from drystone.facts.deployment_chain import deployment_chain
 from drystone.facts.edge_protection import GLOBAL_KEYS as GLOBAL_EDGE_KEYS
+from drystone.facts.edge_protection import cloudfront_tls_rows
 from drystone.facts.exposure import ITEM_FACTS as EXPOSURE_ITEMS
 from drystone.facts.exposure import SOURCE_KEYS as EXPOSURE_SOURCES
 from drystone.facts.iam.administrative_permissions import (
@@ -78,6 +84,7 @@ from drystone.facts.iam.cross_account_trust import (
 )
 from drystone.facts.iam.data_access_permissions import BUCKET_POLICIES_KEY, DataAccessCitation
 from drystone.facts.iam.data_access_permissions import REGIONAL_KEYS as DATA_ACCESS_REGIONAL_KEYS
+from drystone.facts.iam.ecs_workload_roles import ecs_task_records
 from drystone.facts.iam.identities import EVIDENCE_KEYS as IDENTITY_EVIDENCE_KEYS
 from drystone.facts.iam.permission_summary import (
     COUNT_SCOPE,
@@ -93,6 +100,7 @@ from drystone.facts.iam.policy_assignments import EVIDENCE_KEYS as POLICY_ASSIGN
 from drystone.facts.iam.role_trust import EVIDENCE_KEYS as ROLE_TRUST_EVIDENCE_KEYS
 from drystone.facts.iam.trail_destinations import EVIDENCE_KEYS as TRAIL_DESTINATION_KEYS
 from drystone.facts.iam.trail_destinations import TrailDestinationCitation, TrailDestinationSources
+from drystone.facts.iam.trail_destinations import trail_destinations as trail_destination_review
 from drystone.facts.iam.workload_roles import AUTHORIZATION_KEY, EC2_KEY, LAMBDA_KEY, workload_roles
 from drystone.facts.images_and_patches import FACT as IMAGES_AND_PATCHES_FACT
 from drystone.facts.images_and_patches import (
@@ -200,10 +208,13 @@ from drystone.facts.workload_inventory import (
 from drystone.facts.workload_role_sharing import FACT as WORKLOAD_ROLE_SHARING_FACT
 from drystone.facts.workload_role_sharing import workload_role_sharing
 from drystone.logbook.citations import (
+    MANIFEST_KEY,
     ArtefactCitation,
     Citation,
     SnapshotCitation,
     _read_regular,
+    check_citation,
+    read_citation_text,
     read_snapshot_entry,
 )
 from drystone.logbook.models import (
@@ -401,13 +412,27 @@ def _fact_json(fact: dict, *, pretty: bool = False) -> tuple[str, frozenset[str]
     return _restore_citations(text, marker, tokens), frozenset(tokens)
 
 
+_ACCOUNT_PRIVACY: ContextVar[tuple[Path, str, str] | None] = ContextVar(
+    "account_privacy", default=None
+)
+
+
+def _mask_account_text(text: str) -> str:
+    scope = _ACCOUNT_PRIVACY.get()
+    if scope is None:
+        return text
+    from drystone.privacy.account_aliases import mask_tool_accounts
+
+    return mask_tool_accounts(text, *scope)
+
+
 def _safe_text(
     text: str, *, account_id: str | None = None, emitted: frozenset[str] = frozenset()
 ) -> str:
     # No inline citations are trusted unless the builder explicitly supplies them.
     # The account_id keyword remains for callers; the policy no longer depends on scope.
     body, restore = _shield_citations(neutralize_untrusted(text), emitted)
-    return restore(mask_for_model(body))
+    return restore(_mask_account_text(mask_for_model(body)))
 
 
 def _bounded(
@@ -434,7 +459,7 @@ def _wrapped(
     emitted: frozenset[str] = frozenset(),
 ) -> str:
     body, restore = _shield_citations(neutralize_untrusted(text), emitted)
-    return restore(mask_for_model(untrusted_block(source, body)))
+    return restore(_mask_account_text(mask_for_model(untrusted_block(source, body))))
 
 
 def _refusal_text(text: str) -> str:
@@ -886,6 +911,66 @@ def _broad_item_notes(policies: list[dict], project: ProjectModel) -> dict[str, 
     return notes
 
 
+def _ecs_control_role_rows(directory: Path, project: ProjectModel):
+    """Keep task role assignments separate from IAM grants and platform execution roles."""
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    tasks, task_reason = current_full_regional_sources(directory, ECS_TASKS_KEY, **scope)
+    definitions, definition_reason = current_full_regional_sources(
+        directory, ECS_DEFINITIONS_KEY, **scope
+    )
+    language = resolve_project_language(project.language)
+    es = language == "es"
+    label = "Roles de tarea ECS" if es else "ECS task roles"
+    if task_reason or definition_reason:
+        reason = task_reason or definition_reason
+        return f"{label}: {'no cubiertos' if es else 'not covered'} ({reason}).", [], ""
+    observations = list(
+        ecs_task_records(
+            tasks,
+            definition_regions=definitions,
+            account_id=project.account_id,
+            partition=project.partition,
+        )
+    )
+    coverage = ", ".join(
+        f"{row.region}:tasks={row.status},definitions="
+        f"{next((d.status for d in definitions if d.region == row.region), 'not_collected')}"
+        for row in tasks
+    )
+    roles = [
+        row
+        for row in observations
+        if row.get("observation") == "ecs_role" and row.get("role_type") == "task_role"
+    ]
+    summary = (
+        f"{label}: {len(roles)} {'observaciones' if es else 'observations'}; "
+        f"{coverage or ('sin regiones' if es else 'no regions')}. "
+        + (
+            "Solo roles de tarea; no permisos efectivos. Filtre los permisos IAM por identidad "
+            "(ARN del rol) y lea los detalles ECS en páginas posteriores."
+            if es
+            else "Task roles only, not effective permissions. Filter IAM permissions by identity "
+            "(role ARN); read ECS details on later pages."
+        )
+    )
+    result = []
+    for row in roles:
+        origins = (
+            Origin(source["snapshot"], source["key"], source["region"])
+            for source in (row, *row.get("sources", {}).values())
+            if "snapshot" in source
+        )
+        result.append(
+            _FactRow(f"{label}: {_safe_text(json.dumps(row))}", _citation_footer(origins))
+        )
+    footer = _citation_footer(
+        Origin(row.snapshot, row.entry.key, row.region)
+        for row in (*tasks, *definitions)
+        if row.snapshot and row.entry
+    )
+    return summary, result, footer
+
+
 def _item_facts_output(
     item: Item,
     phase: Phase,
@@ -899,6 +984,7 @@ def _item_facts_output(
     *,
     filters: dict[str, str | None] | None = None,
     data_access: dict | None = None,
+    ecs_control: tuple[str, list[_FactRow], str] | None = None,
 ) -> str:
     account_id = project.account_id
     statuses = (
@@ -949,7 +1035,21 @@ def _item_facts_output(
             details = _pack_item_facts(
                 item, chain(statuses, _derived_fact_rows(name, fact, view, account_id, None))
             )
-            prefix = _permission_summary_pages(item, summary, name, view, statuses, details)
+            ecs_summary, ecs_rows, ecs_footer = (
+                ecs_control if ecs_control is not None else (None, [], "")
+            )
+            if ecs_rows:
+                details += _pack_item_facts(item, ecs_rows)
+            prefix = _permission_summary_pages(
+                item,
+                summary,
+                name,
+                view,
+                statuses,
+                details,
+                ecs_summary=ecs_summary,
+                ecs_footer=ecs_footer,
+            )
             return _render_item_page(item, prefix + details, page, account_id)
         if filters is not None:
             return _wrapped(_FACT_SOURCE, "Permissions facts unavailable; filters not applied.")
@@ -3431,6 +3531,903 @@ def _propose_retention_findings(directory, initial, declarations, rows, language
             )
 
 
+def _logsrc_sources(directory: Path, project: ProjectModel):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    regions, sources = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, *log_sources.INVENTORY_GLOBAL_KEYS),
+        regional_keys=(),
+    )
+    for key in (*log_sources.REGIONAL_KEYS, *trail_log.REGIONAL_KEYS):
+        captured, _ = current_full_regional_sources(directory, key, **scope)
+        sources.update({(key, source.region): source for source in captured})
+    for key in log_sources.FULL_GLOBAL_KEYS:
+        captured, _ = current_full_regional_sources(directory, key, global_key=True, **scope)
+        sources.update({(key, source.region): source for source in captured})
+    return regions, sources
+
+
+_LOGSRC_STATUSES = ("not_collected", "access_denied", "error", "malformed", "service_disabled")
+_LOGSRC_REGION_NAMES = 6
+
+
+def _logsrc_text(language):
+    def text(name, /, **values):
+        return engine_text(f"logsrc.{name}", language, **values)
+
+    return text
+
+
+def _logsrc_status(text, status):
+    return text(f"status.{status}") if status in _LOGSRC_STATUSES else text("status.unknown")
+
+
+def _logsrc_region_names(text, where):
+    names = sorted(set(where))
+    shown = ", ".join(names[:_LOGSRC_REGION_NAMES])
+    extra = len(names) - _LOGSRC_REGION_NAMES
+    return f"{shown}, {text('limit.more_regions', count=extra)}" if extra > 0 else shown
+
+
+def _logsrc_limit_rows(text, review, region, budget):
+    """One row per key and status naming its regions, within budget characters."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for limit in review.limits:
+        if region in (None, limit.region):
+            groups.setdefault((limit.key, limit.status), []).append(limit.region)
+    return _collapsed_limit_rows(text, groups, budget)
+
+
+def _gap_limit_rows(text, gaps, budget):
+    """Trail and retention gaps as (key, region, status), collapsed like the 9.5 limits."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for key, region, status in gaps:
+        groups.setdefault((key, status), []).append(region)
+    return _collapsed_limit_rows(text, groups, budget)
+
+
+def _collapsed_limit_rows(text, groups, budget):
+    """Rows that do not fit are counted in one closing row that names the region filter.
+
+    Page one never overflows, and every hidden limit is still declared.
+    """
+    bodies = [
+        text(
+            "limit.gap",
+            key=key,
+            regions=_logsrc_region_names(text, where),
+            status=_logsrc_status(text, status),
+        )
+        for (key, status), where in groups.items()
+    ]
+    # The closing row is reserved at its longest, so the total never exceeds the budget.
+    reserve = len(text("limit.more_rows", count=len(bodies))) + 1 if bodies else 0
+    kept: list[str] = []
+    used = 0
+    for body in bodies:
+        if used + len(body) + 1 > budget - reserve:
+            break
+        kept.append(body)
+        used += len(body) + 1
+    if len(kept) < len(bodies):
+        kept.append(text("limit.more_rows", count=len(bodies) - len(kept)))
+    return [_FactRow(body) for body in kept]
+
+
+def _logsrc_detail(text, detail):
+    return " · ".join(
+        text(f"detail.{part}") if part in log_sources.DETAIL_CODES else part
+        for part in detail.split(" · ")
+    )
+
+
+def _logsrc_destinations(language, text, found):
+    return [
+        text(
+            "row.destination",
+            service=engine_text(f"central.class.{item.service}", language),
+            account=text(f"account.{item.position}"),
+        )
+        for item in found.destinations
+    ] or [
+        text("row.unknown_destination") if found.destination_unknown else text("row.no_destination")
+    ]
+
+
+def _logsrc_source_pages(
+    item, heading, review, text, language, page, project, region, kind, outside=()
+):
+    totals = Counter(source.state for source in review.sources)
+    families = log_sources.family_counts(review)
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                count=len(review.sources),
+                on=totals[log_sources.ON],
+                off=totals[log_sources.OFF],
+                unknown=totals[log_sources.UNKNOWN],
+                error=totals[log_sources.ERROR],
+                configured=totals[log_sources.CONFIGURED],
+                regions=len(review.regions),
+            )
+        )
+    ]
+    for family in log_sources.FAMILIES:
+        counts = families[family]
+        summary.append(
+            _FactRow(
+                text(
+                    "summary.family",
+                    family=text(f"family.{family}"),
+                    count=sum(counts.values()),
+                    on=counts[log_sources.ON],
+                    off=counts[log_sources.OFF],
+                    unknown=counts[log_sources.UNKNOWN],
+                    error=counts[log_sources.ERROR],
+                    configured=counts[log_sources.CONFIGURED],
+                )
+            )
+        )
+    summary.append(
+        _FactRow(
+            text(
+                "summary.partial",
+                partial=totals[log_sources.NOT_CLASSIC] + totals[log_sources.NO_ACCESS],
+            )
+        )
+    )
+    summary.append(_FactRow(text("filters")))
+    summary.extend(
+        _FactRow(text(f"limit.{name}"))
+        for name in (
+            "unknown_not_off",
+            "flow_resource",
+            "waf_scope",
+            "flow_expiry",
+            "cloudfront_classic",
+            "api_access",
+            "s3_account",
+            "destinations_unsaved",
+        )
+    )
+    summary.append(_FactRow(text("limit.functions")))
+    summary.append(_FactRow(text("limit.no_findings")))
+    # Limits come before detail rows; the closing row keeps page one within its payload.
+    summary.extend(_scope_rows(text, review.regions, outside))
+    base = len(heading) + sum(len(row.body) + 1 for row in summary)
+    summary.extend(_logsrc_limit_rows(text, review, region, _EVIDENCE_PAGE_PAYLOAD - base - 200))
+    rows = []
+    for found in review.sources:
+        if region not in (None, found.region) or (kind is not None and found.family != kind):
+            continue
+        detail = f" | {_logsrc_detail(text, found.detail)}" if found.detail else ""
+        body = text(
+            "row.source",
+            family=text(f"family.{found.family}"),
+            region=found.region,
+            identity=found.identity,
+            state=text(f"state.{found.state}"),
+            detail=detail,
+        )
+        parts = [body, *_logsrc_destinations(language, text, found)]
+        rows.append(_discovery_cited(" | ".join(parts), *found.sources))
+    if not rows:
+        summary.append(_FactRow(text("none")))
+    return _detection_tail(item, heading, summary, rows, rows[:2], language, page, project)
+
+
+def _logsrc_central_pages(item, heading, review, text, language, page, project, region, outside=()):
+    counts = log_sources.destination_counts(review)
+
+    def position(name):
+        return sum(number for (_, where), number in counts.items() if where == name)
+
+    def service(name):
+        return sum(number for (kind, _), number in counts.items() if kind == name)
+
+    trails = Counter(trail.destination for trail in review.trails.trails)
+    summary = [
+        _FactRow(
+            text(
+                "central.summary",
+                own=position("own"),
+                outside=position("outside"),
+                unflagged=position("unflagged"),
+                unknown=position("unknown"),
+            )
+        ),
+        _FactRow(
+            text(
+                "central.by_class",
+                logs=service("logs"),
+                s3=service("s3"),
+                firehose=service("firehose"),
+                other=service("other"),
+            )
+        ),
+        _FactRow(
+            text(
+                "central.trails",
+                own=trails["own"],
+                outside=trails["outside"],
+                none=trails["none"],
+                unknown=trails["unknown"],
+            )
+        ),
+    ]
+    summary.extend(
+        _FactRow(text(f"limit.{name}"))
+        for name in (
+            "centralization_optional",
+            "s3_account",
+            "destinations_unsaved",
+            "no_findings",
+        )
+    )
+    # Limits come before detail rows; the closing row keeps page one within its payload.
+    summary.extend(_scope_rows(text, review.regions, outside))
+    base = len(heading) + sum(len(row.body) + 1 for row in summary)
+    summary.extend(_logsrc_limit_rows(text, review, region, _EVIDENCE_PAGE_PAYLOAD - base - 200))
+    rows = []
+    for found in review.sources:
+        if region not in (None, found.region) or not (
+            found.destinations or found.destination_unknown
+        ):
+            continue
+        body = " | ".join(
+            [text(f"family.{found.family}"), found.region, found.identity]
+            + _logsrc_destinations(language, text, found)
+        )
+        rows.append(_discovery_cited(body, *found.sources))
+    for trail in review.trails.trails:
+        if region not in (None, trail.home_region):
+            continue
+        destination = {
+            "own": text("account.own"),
+            "outside": text("account.outside"),
+            "none": text("row.no_destination"),
+        }.get(trail.destination, text("row.unknown_destination"))
+        body = text("row.trail", region=trail.home_region, name=trail.name, destination=destination)
+        rows.append(_discovery_cited(body, *trail.sources))
+    if not rows:
+        summary.append(_FactRow(text("none")))
+    return _detection_tail(item, heading, summary, rows, rows[:2], language, page, project)
+
+
+def _logsrc_pages(directory, item, project, page, *, region, resource_type):
+    language = resolve_project_language(project.language)
+    text = _logsrc_text(language)
+    regions, sources = _logsrc_sources(directory, project)
+    inside, outside = _confirmed_split(directory, project, regions)
+    review = log_sources.log_source_review(inside, sources)
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    if item.id == log_sources.ITEM_SOURCES:
+        return _logsrc_source_pages(
+            item, heading, review, text, language, page, project, region, resource_type, outside
+        )
+    return _logsrc_central_pages(
+        item, heading, review, text, language, page, project, region, outside
+    )
+
+
+_PAGE_TAIL_RESERVE = 800  # rows after the limits on page one: incomplete, proposals, details
+
+
+def _confirmed_split(directory, project, regions):
+    """Enabled regions inside the confirmed full snapshot scope, and those outside it.
+
+    Regions outside the scope are never read. They are declared once on page one, not as
+    gaps, and they do not block findings for the regions inside. Without a confirmed scope
+    every enabled region stays inside, so missing evidence is still a gap.
+    """
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    confirmed = set(current_full_capture_regions(directory, **scope)) - {"global"}
+    if not confirmed:
+        return tuple(regions), ()
+    inside = tuple(region for region in regions if region in confirmed)
+    outside = tuple(region for region in regions if region not in confirmed)
+    return inside, outside
+
+
+def _scope_rows(text, inside, outside):
+    """Enabled and in-scope counts, plus the one limit row for regions outside the scope."""
+    rows = [_FactRow(text("scope.counts", enabled=len(inside) + len(outside), inside=len(inside)))]
+    if outside:
+        named = _logsrc_region_names(text, outside)
+        rows.append(_FactRow(text("scope.out_of_scope", count=len(outside), regions=named)))
+    return rows
+
+
+def _trail_review_sources(directory: Path, project: ProjectModel):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    regions, sources = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, trail_log.INVENTORY_BUCKETS),
+        regional_keys=(),
+    )
+    for key in trail_log.REGIONAL_KEYS:
+        captured, _ = current_full_regional_sources(directory, key, **scope)
+        sources.update({(key, source.region): source for source in captured})
+    inside, outside = _confirmed_split(directory, project, regions)
+    return inside, outside, sources
+
+
+def _trail_pages(directory, item, project, page, *, region, resources, exclusions):
+    language = resolve_project_language(project.language)
+
+    def text(key, **values):
+        return engine_text(f"data.trails.{key}", language, **values)
+
+    def cited(body, *sources):
+        tokens = _citation_footer(
+            Origin(source.snapshot, source.entry.key, source.region)
+            for source in sources
+            if source.snapshot and source.entry
+        ).split()
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    def listed(values):
+        return ", ".join(sorted(values)) or text("none")
+
+    regions, outside, sources = _trail_review_sources(directory, project)
+    review = trail_log.trail_review(regions, sources)
+    selected = None if resources is None else frozenset(resources)
+    visible = [
+        trail
+        for trail in review.trails
+        if region in (None, trail.home_region)
+        and (selected is None or trail.name in selected or trail.arn in selected)
+    ]
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    counts = Counter(
+        {
+            "count": len(visible),
+            "multi": sum(t.scope == "multi" for t in visible),
+            "logging": sum(t.state == "logging" for t in visible),
+            "stopped": sum(t.state == "stopped" for t in visible),
+            "organization": sum(t.scope == "organization" for t in visible),
+        }
+    )
+    if exclusions:
+        summary = [
+            _FactRow(
+                text(
+                    "exclusions_summary",
+                    count=len(visible),
+                    management=sum(t.management == "yes" for t in visible),
+                    excluded=listed({s for t in visible for s in t.excluded_sources}),
+                    families=listed({f for t in visible for f in t.data_families}),
+                )
+            ),
+            _FactRow(text("exclusions_statement")),
+        ]
+    else:
+        summary = [
+            _FactRow(
+                text(
+                    "summary",
+                    count=counts["count"],
+                    multi=counts["multi"],
+                    logging=counts["logging"],
+                    stopped=counts["stopped"],
+                    organization=counts["organization"],
+                    regions=len(regions),
+                )
+            ),
+            _FactRow(text("statement")),
+            _FactRow(text("classes")),
+        ]
+    summary.append(_FactRow(text("filters")))
+    summary.append(_FactRow(text("limits")))
+    summary.extend(_scope_rows(_logsrc_text(language), regions, outside))
+    base = len(heading) + sum(len(row.body) + 1 for row in summary)
+    budget = _EVIDENCE_PAGE_PAYLOAD - base - _PAGE_TAIL_RESERVE
+    summary.extend(_gap_limit_rows(_logsrc_text(language), review.gaps, budget))
+    if not review.complete and not exclusions:
+        summary.append(_FactRow(text("incomplete")))
+    if not review.inventory_readable:
+        summary.append(_FactRow(text("inventory_gap")))
+    if not exclusions:
+        proposals = [] if not review.complete else review.proposals()
+        summary.append(
+            _FactRow(text("proposals", count=len(proposals)))
+            if proposals
+            else _FactRow(text("no_findings"))
+        )
+    if not visible:
+        summary.append(_FactRow(text("no_rows")))
+
+    details, apart = [], []
+    for trail in sorted(visible, key=lambda t: (t.scope == "organization", t.home_region, t.name)):
+        if trail.scope == "organization" and not apart:
+            apart.append(_FactRow(text("apart")))
+        if exclusions:
+            body = text(
+                "exclusion_row",
+                name=trail.name,
+                region=trail.home_region,
+                management=text(f"management.{trail.management}"),
+                read_write=", ".join(
+                    text("read_write_unknown") if value == "unknown" else value
+                    for value in trail.read_write
+                )
+                or text("none"),
+                excluded=", ".join(trail.excluded_sources) or text("none"),
+                families=", ".join(trail.data_families) or text("none"),
+            )
+        else:
+            body = text(
+                "row",
+                name=trail.name,
+                region=trail.home_region,
+                scope=text(f"scope.{trail.scope}"),
+                state=text(f"state.{trail.state}"),
+                destination=text(f"destination.{trail.destination}"),
+            )
+        row = cited(body, *trail.sources)
+        (apart if trail.scope == "organization" else details).append(row)
+    details = details + apart
+    detail_pages = _pack_item_facts(item, details, heading=heading, compact=True) if details else []
+    if detail_pages:
+        summary.append(_FactRow(text("details", total=1 + len(detail_pages))))
+    rendered = _render_item_page(
+        item, [summary, *detail_pages], page, project.account_id, heading=heading, language=language
+    )
+    if (
+        not exclusions
+        and review.complete
+        and review.proposals()
+        and 1 <= page <= 1 + len(detail_pages)
+    ):
+        _propose_trail_findings(directory, review, language)
+    return rendered
+
+
+_TRAIL_BUCKETS = TRAIL_DESTINATION_KEYS[1]  # s3/trail_destinations, the bucket review key
+
+
+def _trail_store_sources(directory: Path, project: ProjectModel):
+    """Trail review sources plus flow logs and the trail bucket review of items 9.3 and 9.4."""
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    regions, outside, sources = _trail_review_sources(directory, project)
+    flow_logs, _ = current_full_regional_sources(directory, trail_retention.FLOW_LOGS, **scope)
+    sources.update({(trail_retention.FLOW_LOGS, source.region): source for source in flow_logs})
+    buckets, _ = current_full_regional_sources(directory, _TRAIL_BUCKETS, global_key=True, **scope)
+    return regions, outside, sources, next(iter(buckets), None)
+
+
+def _retention_result(directory: Path, project: ProjectModel):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    view = read_logbook(directory)
+    declarations = view.sensitivity_declarations()
+    regions, inventory = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+        regional_keys=REGIONAL_DATA_STORES,
+    )
+    locations, _ = current_full_regional_sources(
+        directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+    )
+    settings = {}
+    for key in retention.SETTINGS_KEYS:
+        captured, _ = current_full_regional_sources(
+            directory, key, **scope, global_key=key == DATA_STORE_BUCKET_SETTINGS
+        )
+        settings.update({(key, source.region): source for source in captured})
+    result = retention.retention_expiry(
+        regions,
+        inventory,
+        next(iter(locations), None),
+        settings,
+        declarations=declarations,
+    )
+    return result, settings, view
+
+
+def _phase9_citation(*sources):
+    tokens = _citation_footer(
+        Origin(source.snapshot, source.entry.key, source.region)
+        for source in sources
+        if source.snapshot and source.entry
+    ).split()
+    return tokens
+
+
+def _page_filters(region, resources):
+    selected = None if resources is None else frozenset(resources)
+
+    def keep(trail):
+        return region in (None, trail.home_region) and (
+            selected is None or trail.name in selected or trail.arn in selected
+        )
+
+    return keep
+
+
+def _protection_pages(directory, item, project, page, *, region, resources):
+    language = resolve_project_language(project.language)
+
+    def text(key, **values):
+        return engine_text(f"data.protection.{key}", language, **values)
+
+    def trail_text(key, **values):
+        return engine_text(f"data.trails.{key}", language, **values)
+
+    def cited(body, *sources):
+        tokens = _phase9_citation(*sources)
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    regions, outside, sources, bucket_source = _trail_store_sources(directory, project)
+    review = trail_log.trail_review(regions, sources)
+    destinations = trail_destination_review(
+        TrailDestinationSources(
+            trails=tuple(
+                source
+                for (key, _), source in sorted(sources.items())
+                if key == trail_log.DESCRIPTIONS
+            ),
+            buckets=bucket_source,
+            keys=(),
+        ),
+        account_id=project.account_id,
+        partition=project.partition,
+    )
+    store = protection.protection_review(review, sources, destinations, bucket_source)
+    keep = _page_filters(region, resources)
+    visible = [row for row in store.rows if keep(row.trail)]
+    proposals = store.proposals()
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                count=len(visible),
+                disabled=sum(row.integrity == "disabled" for row in visible),
+                protected=sum(row.deletion == "protected" for row in visible),
+                unprotected=sum(row.deletion == "unprotected" for row in visible),
+            )
+        ),
+        _FactRow(text("statement")),
+        _FactRow(text("classes")),
+        _FactRow(text("filters")),
+        _FactRow(text("limits")),
+    ]
+    unreadable = sum(
+        row.trail.destination == "own" and row.versioning == "unknown" for row in visible
+    )
+    if unreadable:
+        summary.append(_FactRow(text("unreadable", count=unreadable)))
+    summary.extend(_scope_rows(_logsrc_text(language), regions, outside))
+    base = len(heading) + sum(len(row.body) + 1 for row in summary)
+    budget = _EVIDENCE_PAGE_PAYLOAD - base - _PAGE_TAIL_RESERVE
+    summary.extend(_gap_limit_rows(_logsrc_text(language), review.gaps, budget))
+    if bucket_source is None or bucket_source.status not in ("collected", "collected_empty"):
+        summary.append(
+            _FactRow(
+                trail_text(
+                    "gap",
+                    evidence=_TRAIL_BUCKETS,
+                    region="global",
+                    status=getattr(bucket_source, "status", "not_collected"),
+                )
+            )
+        )
+    if not review.complete:
+        summary.append(_FactRow(trail_text("incomplete")))
+    summary.append(
+        _FactRow(text("proposals", count=len(proposals)) if proposals else text("no_findings"))
+    )
+    if not visible:
+        summary.append(_FactRow(text("no_rows")))
+
+    details = []
+    for row in sorted(
+        visible, key=lambda item_row: (item_row.trail.home_region, item_row.trail.name)
+    ):
+        body = text(
+            "row",
+            name=row.trail.name,
+            region=row.trail.home_region,
+            destination=trail_text(f"destination.{row.trail.destination}"),
+            integrity=text(f"value.integrity.{row.integrity}"),
+            encryption=text(f"value.encryption.{row.encryption}"),
+            versioning=text(f"value.versioning.{row.versioning}"),
+            mfa=text(f"value.mfa_delete.{row.mfa_delete}"),
+            lock=text(f"value.object_lock.{row.object_lock}"),
+            deletion=text(f"value.deletion.{row.deletion}"),
+        )
+        details.append(cited(body, *row.sources))
+    detail_pages = _pack_item_facts(item, details, heading=heading, compact=True) if details else []
+    if detail_pages:
+        summary.append(_FactRow(trail_text("details", total=1 + len(detail_pages))))
+    rendered = _render_item_page(
+        item, [summary, *detail_pages], page, project.account_id, heading=heading, language=language
+    )
+    if proposals and 1 <= page <= 1 + len(detail_pages):
+        _propose_item_findings(
+            directory,
+            item_id=protection.ITEM,
+            category=protection.CATEGORY,
+            severity="medium",
+            phase_id="phase-9",
+            title_key="data.protection.finding.title",
+            description_key="data.protection.finding.description",
+            language=language,
+            findings=[
+                (
+                    f"trail {row.trail.name} | {row.trail.home_region} | integrity validation "
+                    f"disabled | deletion protection not protected",
+                    row.sources,
+                )
+                for row in proposals
+            ],
+        )
+    return rendered
+
+
+def _trail_retention_pages(directory, item, project, page, *, region, resources):
+    language = resolve_project_language(project.language)
+
+    def text(key, **values):
+        return engine_text(f"data.retention_trails.{key}", language, **values)
+
+    def trail_text(key, **values):
+        return engine_text(f"data.trails.{key}", language, **values)
+
+    def cited(body, *sources):
+        tokens = _phase9_citation(*sources)
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    regions, outside, sources, _ = _trail_store_sources(directory, project)
+    review = trail_log.trail_review(regions, sources)
+    result, settings, log_view = _retention_result(directory, project)
+    recorded = {
+        (row.kind, row.region, row.resource)
+        if row.kind == "log_group"
+        else (row.kind, row.resource)
+        for row in result.rows
+        if row.proposal and not log_view.problems
+    }
+    retention_review = trail_retention.trail_retention_review(
+        review, {**sources, **settings}, regions, recorded=recorded
+    )
+    keep = _page_filters(region, resources)
+    visible = [row for row in retention_review.rows if keep(row.trail)]
+    proposals = retention_review.proposals()
+    flow = retention_review.flow_logs
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+
+    def value(destination):
+        if destination.kind in ("outside", "unknown") or destination.days is None:
+            return text("unknown")
+        if destination.days == "never":
+            return text("never")
+        return text("days", amount=destination.days)
+
+    def describe(row):
+        parts = []
+        for destination in row.destinations:
+            label = text(
+                "destination", kind=text(f"kind.{destination.kind}"), value=value(destination)
+            )
+            if len(row.destinations) == 1 and destination.kind in ("bucket", "log_group"):
+                label = f"{label} ({text('only')})"
+            parts.append(label)
+        if row.recorded:
+            parts.append(text("recorded"))
+        return ", ".join(parts) or trail_text("none")
+
+    summary = [
+        _FactRow(
+            text(
+                "summary",
+                count=len(visible),
+                buckets=sum(d.kind == "bucket" for row in visible for d in row.destinations),
+                groups=sum(d.kind == "log_group" for row in visible for d in row.destinations),
+            )
+        ),
+        _FactRow(text("statement")),
+        _FactRow(
+            text(
+                "flow_logs",
+                count=flow.count,
+                types=", ".join(f"{kind}={count}" for kind, count in flow.types)
+                or trail_text("none"),
+            )
+        ),
+        _FactRow(text("limits")),
+        _FactRow(text("filters")),
+    ]
+    summary.extend(_scope_rows(_logsrc_text(language), regions, outside))
+    base = len(heading) + sum(len(row.body) + 1 for row in summary)
+    budget = _EVIDENCE_PAGE_PAYLOAD - base - _PAGE_TAIL_RESERVE
+    summary.extend(_gap_limit_rows(_logsrc_text(language), retention_review.gaps, budget))
+    if not review.complete:
+        summary.append(_FactRow(trail_text("incomplete")))
+    summary.append(
+        _FactRow(text("proposals", count=len(proposals)) if proposals else text("no_findings"))
+    )
+    if not visible:
+        summary.append(_FactRow(text("no_rows")))
+
+    details = []
+    for row in sorted(
+        visible, key=lambda item_row: (item_row.trail.home_region, item_row.trail.name)
+    ):
+        body = text(
+            "row",
+            name=row.trail.name,
+            region=row.trail.home_region,
+            destinations=describe(row),
+        )
+        details.append(
+            cited(body, *row.trail.sources, *(s for d in row.destinations for s in d.sources))
+        )
+    if resources is None:
+        for link in flow.linked:
+            if region not in (None, link.region):
+                continue
+            body = text(
+                "flow_row", group=link.group, region=link.region, value=value(link.destination)
+            )
+            details.append(cited(body, *link.sources))
+    detail_pages = _pack_item_facts(item, details, heading=heading, compact=True) if details else []
+    if detail_pages:
+        summary.append(_FactRow(trail_text("details", total=1 + len(detail_pages))))
+    rendered = _render_item_page(
+        item, [summary, *detail_pages], page, project.account_id, heading=heading, language=language
+    )
+    if proposals and 1 <= page <= 1 + len(detail_pages):
+        _propose_item_findings(
+            directory,
+            item_id=trail_retention.ITEM,
+            category=trail_retention.CATEGORY,
+            severity="low",
+            phase_id="phase-9",
+            title_key="data.retention_trails.finding.title",
+            description_key="data.retention_trails.finding.description",
+            language=language,
+            findings=[
+                (
+                    f"trail {row.trail.name} | {row.trail.home_region} | "
+                    f"{row.destinations[0].kind} | {row.destinations[0].days} days",
+                    (*row.trail.sources, *row.destinations[0].sources),
+                )
+                for row in proposals
+            ],
+        )
+    return rendered
+
+
+def _propose_item_findings(
+    directory,
+    *,
+    item_id,
+    category,
+    severity,
+    phase_id,
+    title_key,
+    description_key,
+    language,
+    findings,
+):
+    class SkipProposal(ValueError):
+        pass
+
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    def prior(view):
+        return {
+            (entry.category, entry.description)
+            for entry in view.entries
+            if isinstance(entry, ProposedFinding) and entry.item_id == item_id
+        }
+
+    initial = read_logbook(directory)
+    expected, recorded = captures(initial), prior(initial)
+    for row, cited_sources in findings:
+        description = engine_text(description_key, language, row=row)
+        if (category, description) in recorded:
+            continue
+
+        def guard(view, key=(category, description)):
+            if view.problems or captures(view) != expected or key in prior(view):
+                raise SkipProposal
+
+        citations = tuple(
+            dict.fromkeys(
+                SnapshotCitation(
+                    snapshot=source.snapshot, key=source.entry.key, region=source.region
+                )
+                for source in cited_sources
+                if source.snapshot and source.entry
+            )
+        )
+        with suppress(SkipProposal):
+            append(
+                directory,
+                {
+                    "type": "proposed_finding",
+                    "origin": "engine_proposed",
+                    "category": category,
+                    "phase_id": phase_id,
+                    "item_id": item_id,
+                    "severity": severity,
+                    "title": engine_text(title_key, language),
+                    "description": description,
+                    "citations": citations,
+                },
+                guard=guard,
+            )
+
+
+def _propose_trail_findings(directory, review, language):
+    class SkipProposal(ValueError):
+        pass
+
+    def captures(view):
+        return tuple(entry for entry in view.entries if isinstance(entry, SnapshotCollected))
+
+    def prior(view):
+        return {
+            (entry.category, entry.description)
+            for entry in view.entries
+            if isinstance(entry, ProposedFinding) and entry.item_id == trail_log.ITEM_TRAILS
+        }
+
+    initial = read_logbook(directory)
+    expected, recorded = captures(initial), prior(initial)
+    for category, _dependency, trail in review.proposals():
+        row = (
+            f"trail {trail.name} | {trail.home_region} | {trail.scope} | stopped"
+            if trail is not None
+            else "account | no multi-region trail"
+        )
+        description = engine_text(f"data.trails.finding.{category}.description", language, row=row)
+        if (category, description) in recorded:
+            continue
+
+        def guard(view, description=description, category=category):
+            if (
+                view.problems
+                or captures(view) != expected
+                or (category, description) in prior(view)
+            ):
+                raise SkipProposal
+
+        cited = review.sources if trail is None else trail.sources
+        citations = tuple(
+            dict.fromkeys(
+                SnapshotCitation(
+                    snapshot=source.snapshot, key=source.entry.key, region=source.region
+                )
+                for source in cited
+                if source.snapshot and source.entry
+            )
+        )
+        with suppress(SkipProposal):
+            append(
+                directory,
+                {
+                    "type": "proposed_finding",
+                    "origin": "engine_proposed",
+                    "category": category,
+                    "phase_id": "phase-9",
+                    "item_id": trail_log.ITEM_TRAILS,
+                    "severity": "high",
+                    "title": engine_text(f"data.trails.finding.{category}.title", language),
+                    "description": description,
+                    "citations": citations,
+                },
+                guard=guard,
+            )
+
+
 def _macie_review(directory, project):
     scope = {"account_id": project.account_id, "partition": project.partition}
     _, inventory = current_account_inventory_sources(
@@ -3701,6 +4698,2762 @@ def _misplaced_pages(directory, item, project, page, *, region, resource_type, r
     )
 
 
+def _attack_internet_data_pages(
+    directory,
+    item,
+    project,
+    page,
+    *,
+    region,
+    resource_type,
+    resources,
+    identity,
+    candidate_result=None,
+):
+    """Saved-fact-only 8.3. An open port and an IAM Allow are both hypotheses."""
+    from drystone.facts.attack_paths import LinkStatus, LinkType, Mechanism, PathLink, search_paths
+    from drystone.facts.exposure import exposure_fact
+    from drystone.facts.iam.data_access_permissions import data_access_permissions
+    from drystone.facts.internet_data import READ_ACTIONS, access_actions
+
+    node_prefix = {"s3_bucket": "s3", "dynamodb_table": "dynamodb", "rds_cluster": "rds-cluster"}
+
+    language = resolve_project_language(project.language)
+
+    def t(key, **params):
+        return engine_text(f"attack.internet.{key}", language, **params)
+
+    def cited(body, origins):
+        body = re.sub(
+            r"(?<![\w@])[^\s|@]+@[^\s|@]+|(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)",
+            lambda match: "redacted-" + sha256(match.group().encode()).hexdigest()[:12],
+            body,
+        )
+        tokens = frozenset(_citation_footer(origins).split())
+        return _FactRow(
+            _safe_text(" | ".join((body, *sorted(tokens))), emitted=tokens), emitted=tokens
+        )
+
+    heading = f"8.3 | {get_item_title('8.3', language)}"
+    snapshot = current_snapshot(directory)
+    view = {}
+    if snapshot is not None:
+        view, _ = _verified_fact_view(directory, snapshot, EXPOSURE_SOURCES[EXPOSURE_ITEMS["2.1"]])
+    fact = exposure_fact(EXPOSURE_ITEMS["2.1"], view, regions=project.regions)
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    ec2 = current_linked_inventory(directory, EC2_KEY, **scope)
+    authorizations = (
+        current_full_collected_global_sources(directory, AUTHORIZATION_KEY, **scope)
+        if any(source.status == "collected" for source in ec2.regions)
+        else ()
+    )
+    roles = workload_roles(
+        current_linked_inventory(directory, LAMBDA_KEY, **scope),
+        ec2_inventory=ec2,
+        authorization=authorizations,
+        **scope,
+    )
+    observed = {
+        row["instance_id"]: row
+        for row in roles["records"]
+        if row.get("assignment") == "observed" and "instance_id" in row
+    }
+    rows = []
+    links = []
+    starts = {}
+    objectives = {}
+    origins_by_link = {}
+    store_sources = {}
+    excluded = 0
+    unmodelled = Counter()
+    for observation in fact["rows"]:
+        values = observation["values"]
+        identifier = next(
+            (
+                values[key]
+                for key in ("resource", "instance", "interface", "load_balancer", "api")
+                if isinstance(values.get(key), str)
+            ),
+            None,
+        )
+        where = observation["region"]
+        if (
+            identifier is None
+            or region not in (None, where)
+            or resource_type not in (None, "public_entry")
+            or (resources is not None and identifier not in resources)
+            or identity is not None
+        ):
+            continue
+        origins = tuple(
+            Origin(view[ref][1], ref[0], ref[1])
+            for ref in observation.get("evidence_keys", ())
+            if ref in view
+        )
+        if values.get("exposure") != "effective" or not origins:
+            excluded += 1
+            rows.append(cited(f"{t('excluded')} | {identifier} | {t('boundary')}", origins))
+            continue
+        start = f"ec2:{identifier}"
+        # Only compute entries can inherit an observed EC2 role; other entries
+        # remain considered, with a specific missing-identity-link reason.
+        try:
+            from drystone.facts.attack_paths import StartKind, _check_node
+
+            _check_node(start)
+        except ValueError:
+            excluded += 1
+            rows.append(cited(f"{t('excluded')} | {t('unsafe')}", origins))
+            continue
+        starts[start] = StartKind.public_entry
+        record = observed.get(identifier) if values.get("resource_kind") == "compute" else None
+        if record is None:
+            excluded += 1
+            rows.append(cited(f"{t('no_path')} | {identifier} | {t('no_role')}", origins))
+            continue
+        role = f"role:{record['role_arn']}"
+        role_origins = tuple(
+            Origin(source["snapshot"], source["key"], source["region"])
+            for source in (record, record.get("role_resolution", {}))
+            if source.get("snapshot")
+        )
+        all_origins = (*origins, *role_origins)
+        try:
+            link = PathLink(
+                type=LinkType.entry,
+                source=start,
+                target=role,
+                mechanism=Mechanism.public_entry,
+                evidence=tuple(sorted({source.key for source in all_origins})),
+                status=LinkStatus.deduced,
+                region=where,
+            )
+        except ValueError:
+            excluded += 1
+            rows.append(cited(f"{t('excluded')} | {t('unsafe')}", all_origins))
+            continue
+        links.append(link)
+        origins_by_link[link] = all_origins
+        rows.append(cited(f"{t('considered')} | {identifier} | {t('role_signal')}", all_origins))
+    regions, sources = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+        regional_keys=REGIONAL_DATA_STORES,
+    )
+    locations, _ = current_full_regional_sources(
+        directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+    )
+    inventory = data_store_inventory(regions, sources, next(iter(locations), None))
+    declarations = read_logbook(directory).sensitivity_declarations()
+    for store in inventory.stores:
+        declaration = declarations.get((store.kind, store.region, store.resource))
+        origins = tuple(
+            Origin(source.snapshot, source.entry.key, source.region)
+            for source in store.sources
+            if source.snapshot and source.entry
+        )
+        if declaration is None or declaration.sensitive != "yes":
+            excluded += 1
+            rows.append(
+                cited(
+                    f"{t('excluded')} | {store.kind} | {store.region} | "
+                    f"{store.resource} | {t('undeclared')}",
+                    origins,
+                )
+            )
+            continue
+        if store.kind not in READ_ACTIONS:
+            unmodelled[store.kind] += 1
+            excluded += 1
+            rows.append(
+                cited(
+                    f"{t('excluded')} | {store.kind} | {store.region} | "
+                    f"{store.resource} | {t('not_modelled')}",
+                    origins,
+                )
+            )
+            continue
+        node = f"{node_prefix[store.kind]}:{store.resource}"
+        try:
+            from drystone.facts.attack_paths import ObjectiveKind, _check_node
+
+            _check_node(node)
+        except ValueError:
+            excluded += 1
+            rows.append(cited(f"{t('excluded')} | {store.kind} | {t('unsafe')}", origins))
+            continue
+        objectives[node] = ObjectiveKind.data_store
+        store_sources[node] = (origins, declaration.note_seq)
+        rows.append(
+            cited(
+                f"{t('considered')} | {store.kind} | {store.region} | "
+                f"{store.resource} | logbook #{declaration.note_seq}",
+                origins,
+            )
+        )
+    if objectives and snapshot is not None and links:
+        policy_view, unverified = _verified_fact_view(
+            directory, snapshot, POLICY_ASSIGNMENT_EVIDENCE_KEYS
+        )
+        permissions = data_access_permissions(
+            {key: entry for (key, where), (entry, _) in policy_view.items() if where == "global"},
+            account_id=project.account_id,
+            unverified_sources=unverified,
+        )
+        for assignment in permissions["assignments"]:
+            if assignment.get("identity_kind") != "role":
+                continue
+            role = f"role:{assignment.get('identity_arn', '')}"
+            if not any(link.target == role for link in links):
+                continue
+            for policy in permissions["matching_statements"]:
+                origin = policy_view.get((policy["evidence_key"], "global"))
+                if origin is None:
+                    continue
+                for statement in policy["statements"]:
+                    if not any(
+                        a.get("identity") == assignment["identity"]
+                        and a.get("identity_kind") == "role"
+                        for a in statement.get("assignees", ())
+                    ):
+                        continue
+                    for store in inventory.stores:
+                        node = f"{node_prefix.get(store.kind, 'unsupported')}:{store.resource}"
+                        if node not in objectives:
+                            continue
+                        actions = access_actions(
+                            store.kind, store.region, store.resource, statement, **scope
+                        )
+                        if not actions:
+                            continue
+                        try:
+                            link = PathLink(
+                                type=LinkType.data,
+                                source=role,
+                                target=node,
+                                mechanism=Mechanism.store_read,
+                                evidence=tuple(
+                                    sorted(
+                                        {
+                                            policy["evidence_key"],
+                                            *(source.key for source in store_sources[node][0]),
+                                        }
+                                    )
+                                ),
+                                status=LinkStatus.deduced,
+                                api_actions=actions,
+                                region=store.region if store.region != "unknown" else "global",
+                            )
+                        except ValueError:
+                            continue
+                        links.append(link)
+                        origins_by_link[link] = (
+                            Origin(origin[1], policy["evidence_key"], "global"),
+                            *store_sources[node][0],
+                        )
+    coverage_gaps = Counter()
+    for coverage in (inventory.scope, *inventory.coverage):
+        if coverage.status not in ("collected", "collected_empty"):
+            coverage_gaps[coverage.kind] += 1
+            excluded += 1
+            source = coverage.source
+            origins = (
+                (Origin(source.snapshot, source.entry.key, source.region),)
+                if source.snapshot and source.entry
+                else ()
+            )
+            rows.append(
+                cited(
+                    f"{t('excluded')} | {coverage.kind} | {t('gap')} ({coverage.status})", origins
+                )
+            )
+    for gap in fact["coverage"]:
+        if gap.get("unknown"):
+            coverage_gaps["public_entry"] += 1
+            excluded += 1
+            rows.append(_FactRow(f"{t('excluded')} | {t('gap')}"))
+    search = search_paths(links, starts=starts, objectives=objectives)
+    if candidate_result is not None:
+        candidate_result.append((search, origins_by_link))
+    for path in search.paths:
+        lines = [
+            f"{path.path_id} | {path.start} -> {path.objective} | "
+            f"{path.status} | {t('not_confirmable')}"
+        ]
+        origins = []
+        for link in path.links:
+            cited_origins = origins_by_link[link]
+            origins.extend(cited_origins)
+            note = (
+                f" | logbook #{store_sources[link.target][1]}" if link.type == LinkType.data else ""
+            )
+            lines.append(
+                f"{link.type} | {link.source} -> {link.target}{note} | "
+                f"{link.mechanism} | {link.status} | {','.join(link.api_actions)} | "
+                f"{link.region} {_citation_footer(cited_origins)}"
+            )
+        rows.append(cited("\n".join(lines), origins))
+    if not search.paths:
+        rows.append(
+            _FactRow(
+                f"{t('no_path')} | {t('basis', starts=len(starts), objectives=len(objectives))}"
+            )
+        )
+    details = _pack_item_facts(item, rows, heading=heading)
+    summary = [
+        _FactRow(
+            t(
+                "summary",
+                starts=len(starts),
+                objectives=len(objectives),
+                excluded=excluded,
+                paths=len(search.paths),
+                pages=1 + len(details),
+            )
+        ),
+        _FactRow(t("limits", truncated=search.truncated, exhausted=search.exhausted)),
+        _FactRow(
+            t("gap")
+            + ": "
+            + (
+                ", ".join(f"{kind}={count}" for kind, count in sorted(coverage_gaps.items()))
+                or t("none")
+            )
+        ),
+        _FactRow(
+            t("not_modelled")
+            + ": "
+            + (
+                ", ".join(f"{kind}={count}" for kind, count in sorted(unmodelled.items()))
+                or t("none")
+            )
+        ),
+        _FactRow(t("filters")),
+        _FactRow(t("no_path") if not search.paths else t("candidates")),
+    ]
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _attack_admin_signals(directory, project):
+    """Saved 5.4 signals scoped to the identity's own IAM user, not an exploit test."""
+    from drystone.facts.iam.administrative_permissions import (
+        _assignment_statements,
+        _SavedDocuments,
+    )
+    from drystone.facts.iam.evaluate import ConditionMode, DecisionStatus, evaluate
+
+    snapshot = current_snapshot(directory)
+    if snapshot is None:
+        return [], None, {}
+    view, unverified = _verified_fact_view(directory, snapshot, PERMISSIONS_LIMITS_EVIDENCE_KEYS)
+    fact = run_fact(
+        PRIVILEGE_CHANGE_FACT,
+        get_phase("phase-5"),
+        view,
+        account_id=project.account_id,
+        unverified_sources=unverified,
+    )
+    admin = run_fact(
+        ADMINISTRATIVE_PERMISSIONS_FACT,
+        get_phase("phase-5"),
+        view,
+        account_id=project.account_id,
+        partition=project.partition,
+        unverified_sources=unverified,
+    )
+    already_admin = {
+        row.get("identity_arn") for row in admin["identities"] if row["administrative_grants"]
+    }
+    entries = {key: entry for (key, where), (entry, _) in view.items() if where == "global"}
+    documents = (
+        _SavedDocuments(entries, complete_scp_chain=False)
+        if "iam/authorization_details" in entries
+        else None
+    )
+    grouped = {}
+    for assignment in fact["assignments"]:
+        arn = assignment.get("identity_arn")
+        if not assignment["signals"] or not isinstance(arn, str) or arn in already_admin:
+            continue
+        # No source identity from another account, or user name containing private text.
+        if (
+            not arn.startswith(
+                (
+                    f"arn:{project.partition}:iam::{project.account_id}:user/",
+                    f"arn:{project.partition}:iam::{project.account_id}:role/",
+                )
+            )
+            or "@" in arn
+            or re.search(r"\d{1,3}(?:\.\d{1,3}){3}", arn)
+        ):
+            continue
+        record = grouped.setdefault(arn, {"assignments": [], "keys": set()})
+        record["assignments"].append(assignment)
+        record["keys"].update(
+            key
+            for key in (
+                assignment.get("assignment_evidence"),
+                assignment.get("document", {}).get("evidence_key"),
+            )
+            if key in entries
+        )
+    result = []
+    for arn, record in sorted(grouped.items()):
+        policies = []
+        complete = True
+        for assignment in fact["assignments"]:
+            if assignment.get("identity_arn") != arn:
+                continue
+            if documents is None:
+                complete = False
+                continue
+            try:
+                statements = _assignment_statements(assignment, documents, unverified)
+            except (KeyError, ValueError, TypeError):
+                statements = None
+            if statements is None:
+                complete = False
+            else:
+                policies.append({"Version": "2012-10-17", "Statement": statements})
+                key = assignment.get("document", {}).get("evidence_key")
+                if key in entries:
+                    record["keys"].add(key)
+        decision = None
+        action = None
+        boundary = next(
+            (
+                row
+                for row in fact.get("permissions_boundaries", ())
+                if row.get("identity_arn") == arn
+            ),
+            None,
+        )
+        kind = "Role" if ":role/" in arn else "User"
+        for candidate in (f"iam:Put{kind}Policy", f"iam:Attach{kind}Policy"):
+            status = evaluate(policies, candidate, arn, condition_mode=ConditionMode.POSTURE).status
+            if status is DecisionStatus.ALLOW and boundary and boundary["attachment"] == "attached":
+                if boundary["coverage"] != "readable":
+                    status = DecisionStatus.UNKNOWN
+                else:
+                    limit_policy = {
+                        "Version": "2012-10-17",
+                        "Statement": documents.managed_statements(
+                            boundary["policy_arn"], boundary["document"]["evidence_key"]
+                        ),
+                    }
+                    status = evaluate(
+                        [limit_policy], candidate, arn, condition_mode=ConditionMode.POSTURE
+                    ).status
+                    if status in (DecisionStatus.DENY, DecisionStatus.NOT_ALLOWED):
+                        decision = "boundary"
+                    key = boundary["document"]["evidence_key"]
+                    if key in entries:
+                        record["keys"].add(key)
+            if status is DecisionStatus.ALLOW:
+                action, decision = candidate, "deduced"
+                break
+            if status is DecisionStatus.UNKNOWN:
+                decision = "unknown"
+        # A Deny or a non-granting boundary breaks the link; missing bodies remain a limit.
+        if action is None and not complete:
+            decision = "unknown"
+        result.append((arn, record["keys"], action, decision or "broken"))
+    return result, fact, view
+
+
+def _attack_assumption_links(directory, project):
+    """Role-assumption candidates require both saved identity grant and saved role trust."""
+    from drystone.facts.iam.administrative_permissions import (
+        _assignment_statements,
+        _SavedDocuments,
+    )
+    from drystone.facts.iam.evaluate import ConditionMode, DecisionStatus, evaluate
+    from drystone.facts.iam.policy_assignments import policy_assignments
+
+    snapshot = current_snapshot(directory)
+    if snapshot is None:
+        return []
+    view, unverified = _verified_fact_view(
+        directory, snapshot, ADMINISTRATIVE_PERMISSIONS_EVIDENCE_KEYS
+    )
+    fact = run_fact(
+        ADMINISTRATIVE_PERMISSIONS_FACT,
+        get_phase("phase-5"),
+        view,
+        account_id=project.account_id,
+        partition=project.partition,
+        unverified_sources=unverified,
+    )
+    auth = view.get(("iam/authorization_details", "global"))
+    if not auth or not isinstance(auth[0].data, Mapping):
+        return []
+    entries = {key: entry for (key, where), (entry, _) in view.items() if where == "global"}
+    documents = _SavedDocuments(entries, complete_scp_chain=False)
+    assignments = policy_assignments(entries)["assignments"]
+    targets = {
+        row["identity_arn"]: row
+        for row in fact["identities"]
+        if row.get("administrative_grants")
+        and row.get("identity_kind") == "role"
+        and isinstance(row.get("identity_arn"), str)
+    }
+    role_data = {
+        row.get("Arn"): row.get("AssumeRolePolicyDocument")
+        for row in auth[0].data.get("RoleDetailList", ())
+        if isinstance(row, Mapping)
+    }
+    rows = []
+    for source in fact["identities"]:
+        arn = source.get("identity_arn")
+        if (
+            not isinstance(arn, str)
+            or "@" in arn
+            or not arn.startswith(f"arn:{project.partition}:iam::{project.account_id}:")
+            or source.get("administrative_grants")
+        ):
+            continue
+        policies = []
+        keys = {"iam/authorization_details"}
+        incomplete = False
+        for assignment in assignments:
+            if assignment.get("identity_arn") != arn:
+                continue
+            try:
+                statements = _assignment_statements(assignment, documents, unverified)
+            except (KeyError, ValueError, TypeError):
+                statements = None
+            if statements is None:
+                incomplete = True
+                continue
+            policies.append({"Version": "2012-10-17", "Statement": statements})
+            key = assignment.get("document", {}).get("evidence_key")
+            if key in entries:
+                keys.add(key)
+        for target in sorted(targets):
+            if target == arn or "@" in target:
+                continue
+            decision = evaluate(
+                policies, "sts:AssumeRole", target, condition_mode=ConditionMode.POSTURE
+            ).status
+            if decision is not DecisionStatus.ALLOW or incomplete:
+                continue
+            trust = role_data.get(target)
+            if not isinstance(trust, (Mapping, str)):
+                continue
+            trust_decision = evaluate(
+                [trust],
+                "sts:AssumeRole",
+                target,
+                principal=arn,
+                condition_mode=ConditionMode.POSTURE,
+                implicit_resource=True,
+            ).status
+            if trust_decision is DecisionStatus.ALLOW:
+                rows.append((arn, target, keys, "sts:AssumeRole"))
+    return rows
+
+
+def _attack_identity_admin_pages(
+    directory,
+    item,
+    project,
+    page,
+    *,
+    region,
+    resource_type,
+    resources,
+    identity,
+    candidate_result=None,
+):
+    from drystone.facts.attack_paths import LinkStatus, PathLink, search_paths
+
+    language = resolve_project_language(project.language)
+
+    def t(key, **values):
+        return engine_text(f"attack.identity_admin.{key}", language, **values)
+
+    signals, fact, view = _attack_admin_signals(directory, project)
+    rows = []
+    links = []
+    starts = {}
+    origins_by_link = {}
+    objective = "account:administration"
+    objectives = {objective: "administration"}
+    considered = excluded = 0
+    for arn, keys, action, state in signals:
+        if (
+            region not in (None, "global")
+            or resource_type not in (None, "identity")
+            or (resources is not None and arn not in resources)
+            or identity not in (None, arn)
+        ):
+            continue
+        origins = [
+            Origin(view[(key, "global")][1], key, "global")
+            for key in sorted(keys)
+            if (key, "global") in view
+        ]
+        citations = _citation_footer(origins).split()
+        if not citations:
+            excluded += 1
+            continue
+        if action:
+            # Phase 5 does not evaluate effective permissions, boundaries, SCPs or
+            # target trust. A saved Allow alone is never a verified escalation.
+            link = PathLink(
+                type="identity",
+                source=arn,
+                target=objective,
+                mechanism="policy_escalation",
+                evidence=tuple(sorted(keys)),
+                status=LinkStatus.deduced,
+                api_actions=(action,),
+                region="global",
+            )
+            links.append(link)
+            origins_by_link[link] = origins
+            starts[arn] = "identity"
+            considered += 1
+        else:
+            excluded += 1
+            body = f"{t('excluded')} | {arn} | {t(state)}"
+            rows.append(
+                _FactRow(" | ".join([_safe_text(body), *citations]), emitted=frozenset(citations))
+            )
+    for arn, target, keys, action in _attack_assumption_links(directory, project):
+        if (
+            region not in (None, "global")
+            or resource_type not in (None, "identity")
+            or (resources is not None and arn not in resources)
+            or identity not in (None, arn)
+        ):
+            continue
+        snapshot = current_snapshot(directory)
+        if snapshot is None:
+            continue
+        evidence, _ = _verified_fact_view(
+            directory, snapshot, ADMINISTRATIVE_PERMISSIONS_EVIDENCE_KEYS
+        )
+        origins = [
+            Origin(evidence[(key, "global")][1], key, "global")
+            for key in sorted(keys)
+            if (key, "global") in evidence
+        ]
+        citations = _citation_footer(origins).split()
+        if not citations:
+            continue
+        link = PathLink(
+            type="identity",
+            source=arn,
+            target=target,
+            mechanism="role_assumption",
+            evidence=tuple(sorted(keys)),
+            status=LinkStatus.deduced,
+            api_actions=(action,),
+            region="global",
+        )
+        links.append(link)
+        starts[arn] = "identity"
+        objectives[target] = "administration"
+        considered += 1
+        origins_by_link[link] = origins
+    search = search_paths(links, starts=starts, objectives=objectives)
+    if candidate_result is not None:
+        candidate_result.append((search, origins_by_link))
+    for path in search.paths:
+        for link in path.links:
+            citations = _citation_footer(origins_by_link[link]).split()
+            body = (
+                f"{t('considered')} | {path.path_id} | "
+                f"identity / {link.mechanism.value} | {link.source} | {link.target} | "
+                f"{','.join(link.api_actions)} | {link.region} | {t('deduced')} | "
+                f"confirmable={str(path.confirmable).lower()} | {t('unconfirmed')}"
+            )
+            rows.append(
+                _FactRow(" | ".join([_safe_text(body), *citations]), emitted=frozenset(citations))
+            )
+    # The engine validates chains and enforces the shared cap and link limit.
+    details = _pack_item_facts(
+        item, rows or [_FactRow(t("no_rows"))], heading=f"8.4 | {get_item_title('8.4', language)}"
+    )
+    summary = [
+        _FactRow(
+            t(
+                "summary",
+                considered=considered,
+                excluded=excluded,
+                truncated=search.limit_cut + max(search.capped, considered - len(search.paths)),
+            )
+        ),
+        _FactRow(t("limits")),
+        _FactRow(t("filters")),
+        *rows[:2],
+    ]
+    return _render_item_page(
+        item,
+        [summary, *details],
+        page,
+        project.account_id,
+        heading=f"8.4 | {get_item_title('8.4', language)}",
+        language=language,
+    )
+
+
+def _attack_trust_accounts(trust, partition, own_account):
+    """Only saved explicit external accounts; never foreign identity names."""
+    if not isinstance(trust, Mapping):
+        return set()
+    statements = trust.get("Statement", ())
+    if isinstance(statements, Mapping):
+        statements = (statements,)
+    accounts = set()
+    for statement in statements if isinstance(statements, (list, tuple)) else ():
+        if not isinstance(statement, Mapping) or statement.get("Effect") != "Allow":
+            continue
+        principals = statement.get("Principal", {})
+        principals = principals.get("AWS", ()) if isinstance(principals, Mapping) else ()
+        if isinstance(principals, str):
+            principals = (principals,)
+        for principal in principals if isinstance(principals, (list, tuple)) else ():
+            if not isinstance(principal, str):
+                continue
+            match = re.fullmatch(
+                rf"(?:arn:{re.escape(partition)}:iam::)?([0-9]{{12}})(?::root)?",
+                principal,
+            )
+            if match and match[1] != own_account:
+                accounts.add(match[1])
+    return accounts
+
+
+def _attack_third_party_pages(
+    directory,
+    item,
+    project,
+    page,
+    *,
+    region,
+    resource_type,
+    resources,
+    identity,
+    candidate_result=None,
+):
+    """8.6: saved cross-account sharing and role trust, never effective-access claims."""
+    from drystone.facts.attack_paths import PathLink, _check_node, search_paths
+    from drystone.facts.iam.evaluate import ConditionMode, DecisionStatus, evaluate
+
+    language = resolve_project_language(project.language)
+
+    def t(key, **params):
+        return engine_text(f"attack.third_party.{key}", language, **params)
+
+    def cited(body, origins):
+        tokens = frozenset(_citation_footer(origins).split())
+        return _FactRow(
+            _safe_text(" | ".join((body, *sorted(tokens))), emitted=tokens), emitted=tokens
+        )
+
+    heading = f"8.6 | {get_item_title('8.6', language)}"
+    rows = []
+    links = []
+    starts = {}
+    objectives = {}
+    origins_by_link = {}
+    excluded = 0
+    review = _shared_account_sources(directory, project)
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    regions, sources = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+        regional_keys=REGIONAL_DATA_STORES,
+    )
+    locations, _ = current_full_regional_sources(
+        directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+    )
+    inventory = data_store_inventory(regions, sources, next(iter(locations), None))
+    declarations = read_logbook(directory).sensitivity_declarations()
+    sensitive = {
+        (store.kind, store.region, store.resource): declaration.note_seq
+        for store in inventory.stores
+        if (declaration := declarations.get((store.kind, store.region, store.resource)))
+        and declaration.sensitive == "yes"
+    }
+    for route in review.rows:
+        if (
+            not re.fullmatch(r"[0-9]{12}", route.account)
+            or route.account == project.account_id
+            or region not in (None, route.region)
+            or resource_type not in (None, "external_account")
+            or (resources is not None and route.account not in resources)
+            or identity not in (None, route.account)
+        ):
+            continue
+        start = f"ext-account:{route.account}"
+        origins = tuple(
+            Origin(source.snapshot, source.key, source.region)
+            for source in route.sources
+            if source.snapshot
+        )
+        if not origins:
+            excluded += 1
+            continue
+        starts[start] = "external_account"
+        note = sensitive.get((route.kind, route.region, route.resource))
+        if note is None:
+            note = sensitive.get((route.kind, "unknown", route.resource))
+        if note is None or route.route == "replication":
+            excluded += 1
+            rows.append(cited(f"{t('excluded')} | {start} | {t('not_sensitive')}", origins))
+            continue
+        # Analyzer and resource-policy observations are signals, not proof of effective
+        # read access. Never promote an unverified grant to a confirmable link.
+        prefix = {"s3_bucket": "s3", "dynamodb_table": "dynamodb"}.get(route.kind)
+        if prefix is None:
+            excluded += 1
+            rows.append(cited(f"{t('excluded')} | {start} | {t('unsupported')}", origins))
+            continue
+        target = f"{prefix}:{route.resource}"
+        try:
+            _check_node(target)
+            link = PathLink(
+                type="data",
+                source=start,
+                target=target,
+                mechanism="store_read",
+                evidence=tuple(sorted({source.key for source in origins})),
+                status="deduced",
+                region=route.region,
+                api_actions=("s3:GetObject",) if prefix == "s3" else ("dynamodb:GetItem",),
+            )
+        except ValueError:
+            excluded += 1
+            rows.append(cited(f"{t('excluded')} | {start} | {t('unsupported')}", origins))
+            continue
+        links.append(link)
+        objectives[target] = "data_store"
+        origins_by_link[link] = origins
+        rows.append(cited(f"{t('considered')} | {start} | {target} | logbook #{note}", origins))
+
+    snapshot = current_snapshot(directory)
+    if snapshot is not None:
+        view, unverified = _verified_fact_view(
+            directory, snapshot, ADMINISTRATIVE_PERMISSIONS_EVIDENCE_KEYS
+        )
+        auth = view.get(("iam/authorization_details", "global"))
+        if auth and isinstance(auth[0].data, Mapping):
+            admin = run_fact(
+                ADMINISTRATIVE_PERMISSIONS_FACT,
+                get_phase("phase-5"),
+                view,
+                account_id=project.account_id,
+                partition=project.partition,
+                unverified_sources=unverified,
+            )
+            admin_roles = {
+                row.get("identity_arn")
+                for row in admin["identities"]
+                if row.get("administrative_grants") and row.get("identity_kind") == "role"
+            }
+            for role in auth[0].data.get("RoleDetailList", ()):
+                if not isinstance(role, Mapping):
+                    continue
+                arn = role.get("Arn")
+                trust = role.get("AssumeRolePolicyDocument")
+                if not isinstance(arn, str) or not isinstance(trust, (Mapping, str)):
+                    continue
+                for account in sorted(
+                    _attack_trust_accounts(trust, project.partition, project.account_id)
+                ):
+                    if (
+                        region not in (None, "global")
+                        or resource_type not in (None, "external_account")
+                        or (resources is not None and account not in resources)
+                        or identity not in (None, account)
+                    ):
+                        continue
+                    principal = f"arn:{project.partition}:iam::{account}:root"
+                    decision = evaluate(
+                        [trust],
+                        "sts:AssumeRole",
+                        arn,
+                        principal=principal,
+                        condition_mode=ConditionMode.POSTURE,
+                        implicit_resource=True,
+                    ).status
+                    start = f"ext-account:{account}"
+                    origins = (Origin(auth[1], "iam/authorization_details", "global"),)
+                    starts[start] = "external_account"
+                    if decision is not DecisionStatus.ALLOW or arn not in admin_roles:
+                        excluded += 1
+                        rows.append(
+                            cited(f"{t('excluded')} | {start} | {t('trust_limit')}", origins)
+                        )
+                        continue
+                    target = f"role:local-{sha256(arn.encode()).hexdigest()[:20]}"
+                    try:
+                        _check_node(target)
+                        link = PathLink(
+                            type="identity",
+                            source=start,
+                            target=target,
+                            mechanism="role_assumption",
+                            evidence=("iam/authorization_details",),
+                            status="deduced",
+                            api_actions=("sts:AssumeRole",),
+                            region="global",
+                        )
+                    except ValueError:
+                        excluded += 1
+                        rows.append(
+                            cited(f"{t('excluded')} | {start} | {t('unsupported')}", origins)
+                        )
+                        continue
+                    links.append(link)
+                    objectives[target] = "administration"
+                    origins_by_link[link] = origins
+                    rows.append(cited(f"{t('considered')} | {start} | {target}", origins))
+    for coverage in review.coverage:
+        if coverage.status not in ("collected", "collected_empty"):
+            excluded += 1
+            source = coverage.source
+            origins = (
+                (Origin(source.snapshot, source.key, source.region),) if source.snapshot else ()
+            )
+            rows.append(cited(f"{t('excluded')} | {t('gap')} ({coverage.status})", origins))
+    search = search_paths(links, starts=starts, objectives=objectives)
+    if candidate_result is not None:
+        candidate_result.append((search, origins_by_link))
+    for path in search.paths:
+        for link in path.links:
+            rows.append(
+                cited(
+                    f"{path.path_id} | {link.type} / {link.mechanism} | {link.source} -> "
+                    f"{link.target} | {link.status} | {','.join(link.api_actions)} | "
+                    f"{link.region} | confirmable={str(path.confirmable).lower()}",
+                    origins_by_link[link],
+                )
+            )
+    if not search.paths:
+        rows.append(_FactRow(t("no_path", starts=len(starts), objectives=len(objectives))))
+    details = _pack_item_facts(item, rows, heading=heading)
+    summary = [
+        _FactRow(
+            t(
+                "summary",
+                starts=len(starts),
+                objectives=len(objectives),
+                excluded=excluded,
+                paths=len(search.paths),
+                truncated=search.truncated,
+            )
+        ),
+        _FactRow(t("limits", exhausted=search.exhausted)),
+        _FactRow(t("filters")),
+        *rows[:2],
+    ]
+    if not search.paths:
+        summary.append(_FactRow(t("no_path", starts=len(starts), objectives=len(objectives))))
+    return _render_item_page(
+        item,
+        [summary, *details],
+        page,
+        project.account_id,
+        heading=heading,
+        language=language,
+    )
+
+
+def _attack_erasure_pages(
+    directory,
+    item,
+    project,
+    page,
+    *,
+    region,
+    resource_type,
+    resources,
+    identity,
+    candidate_result=None,
+):
+    """8.7: scoped 5.9 signals; an IAM Allow is not effective access."""
+    from drystone.facts.attack_paths import PathLink, search_paths
+    from drystone.facts.iam.administrative_permissions import (
+        _assignment_statements,
+        _SavedDocuments,
+    )
+    from drystone.facts.iam.evaluate import ConditionMode, DecisionStatus, evaluate
+    from drystone.facts.iam.security_control_permissions import _ACTIONS_BY_FAMILY
+
+    language = resolve_project_language(project.language)
+
+    def t(key, **values):
+        return engine_text(f"attack.erasure.{key}", language, **values)
+
+    snapshot = current_snapshot(directory)
+    view = {}
+    fact = {"assignments": []}
+    unverified = ()
+    if snapshot is not None:
+        view, unverified = _verified_fact_view(
+            directory, snapshot, PERMISSIONS_LIMITS_EVIDENCE_KEYS
+        )
+        fact = run_fact(
+            SECURITY_CONTROL_PERMISSIONS_FACT,
+            get_phase("phase-5"),
+            view,
+            account_id=project.account_id,
+            unverified_sources=unverified,
+        )
+    entries = {key: entry for (key, where), (entry, _) in view.items() if where == "global"}
+    documents = (
+        _SavedDocuments(entries, complete_scp_chain=False)
+        if "iam/authorization_details" in entries
+        else None
+    )
+    grouped = defaultdict(list)
+    for assignment in fact["assignments"]:
+        arn = assignment.get("identity_arn")
+        if (
+            isinstance(arn, str)
+            and arn.startswith(
+                (
+                    f"arn:{project.partition}:iam::{project.account_id}:user/",
+                    f"arn:{project.partition}:iam::{project.account_id}:role/",
+                )
+            )
+            and not re.search(r"@|\d{1,3}(?:\.\d{1,3}){3}", arn)
+        ):
+            grouped[arn].append(assignment)
+    rows = []
+    links = []
+    starts = {}
+    objectives = {}
+    considered = excluded = 0
+    origins_by_link = {}
+    for arn, assignments in sorted(grouped.items()):
+        if region not in (None, "global") or identity not in (None, arn):
+            continue
+        keys = {
+            key
+            for assignment in assignments
+            for key in (
+                assignment.get("assignment_evidence"),
+                assignment.get("document", {}).get("evidence_key"),
+            )
+            if (key, "global") in view
+        }
+        origins = [Origin(view[(key, "global")][1], key, "global") for key in sorted(keys)]
+        citations = _citation_footer(origins).split()
+        if not citations:
+            continue
+        policies = []
+        complete = documents is not None
+        for assignment in assignments:
+            try:
+                statements = (
+                    _assignment_statements(assignment, documents, unverified) if documents else None
+                )
+            except (KeyError, ValueError, TypeError):
+                statements = None
+            if statements is None:
+                complete = False
+            else:
+                policies.append({"Version": "2012-10-17", "Statement": statements})
+        boundary = next(
+            (
+                row
+                for row in fact.get("permissions_boundaries", ())
+                if row.get("identity_arn") == arn
+            ),
+            None,
+        )
+        for family, actions in _ACTIONS_BY_FAMILY.items():
+            kind = "persistence" if family == "network" else "trace_erasure"
+            if resource_type not in (None, kind, "security_control"):
+                continue
+            control = "network" if kind == "persistence" else family.split()[0]
+            objective = f"control:{control}"
+            if resources is not None and objective not in resources and arn not in resources:
+                continue
+            action = next(
+                (
+                    candidate
+                    for candidate in actions
+                    if complete
+                    and evaluate(
+                        policies, candidate, "*", condition_mode=ConditionMode.POSTURE
+                    ).status
+                    is DecisionStatus.ALLOW
+                ),
+                None,
+            )
+            if action and boundary and boundary.get("attachment") == "attached":
+                # An unresolved boundary is a gap, never evidence of a usable link.
+                action = None
+            if action:
+                link = PathLink(
+                    type="identity",
+                    source=arn,
+                    target=objective,
+                    mechanism="policy_escalation",
+                    evidence=tuple(sorted(keys)),
+                    status="deduced",
+                    api_actions=(action,),
+                    region="global",
+                )
+                links.append(link)
+                origins_by_link[link] = origins
+                starts[arn] = "identity"
+                objectives[objective] = kind
+                considered += 1
+            else:
+                excluded += 1
+                body = f"{t('excluded')} | {arn} | {objective} | {t('gap')}"
+                rows.append(
+                    _FactRow(
+                        " | ".join([_safe_text(body), *citations]), emitted=frozenset(citations)
+                    )
+                )
+    search = search_paths(links, starts=starts, objectives=objectives)
+    if candidate_result is not None:
+        candidate_result.append((search, origins_by_link))
+    for path in search.paths:
+        for link in path.links:
+            citations = _citation_footer(origins_by_link[link]).split()
+            body = (
+                f"{t('considered')} | {link.source} | {link.target} | "
+                f"identity / policy_escalation | {','.join(link.api_actions)} | {link.region} | "
+                f"{t('deduced')} | confirmable={str(path.confirmable).lower()}"
+            )
+            rows.append(
+                _FactRow(" | ".join([_safe_text(body), *citations]), emitted=frozenset(citations))
+            )
+    heading = f"8.7 | {get_item_title('8.7', language)}"
+    details = _pack_item_facts(item, rows or [_FactRow(t("empty"))], heading=heading)
+    summary = [
+        _FactRow(
+            t(
+                "summary",
+                considered=considered,
+                excluded=excluded,
+                truncated=search.limit_cut + max(search.capped, considered - len(search.paths)),
+            )
+        ),
+        _FactRow(t("limits")),
+        _FactRow(t("filters")),
+        *rows[:2],
+    ]
+    return _render_item_page(
+        item, [summary, *details], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _attack_component_pages(
+    directory,
+    item,
+    project,
+    page,
+    *,
+    region,
+    resource_type,
+    resources,
+    identity,
+    candidate_result=None,
+):
+    """8.5: hypothetical component compromise; saved role and network edges only."""
+    from drystone.facts.attack_paths import Mechanism, PathLink, PathSearch, search_paths
+    from drystone.facts.network_paths import EVIDENCE_KEYS as PATH_KEYS
+    from drystone.facts.network_paths import network_path
+
+    language = resolve_project_language(project.language)
+
+    def t(label, **values):
+        return engine_text(f"attack.component.{label}", language, **values)
+
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    snapshot = current_snapshot(directory)
+    if snapshot is None:
+        view = {}
+    else:
+        view, _ = _verified_fact_view(
+            directory, snapshot, (*PATH_KEYS, *ADMINISTRATIVE_PERMISSIONS_EVIDENCE_KEYS)
+        )
+    admin_view = {
+        key: value
+        for key, value in view.items()
+        if key[0] in ADMINISTRATIVE_PERMISSIONS_EVIDENCE_KEYS
+    }
+    admin = (
+        run_fact(
+            ADMINISTRATIVE_PERMISSIONS_FACT,
+            get_phase("phase-5"),
+            admin_view,
+            **scope,
+            unverified_sources=frozenset(),
+        )
+        if snapshot is not None
+        else {"identities": []}
+    )
+    objectives = {
+        row["identity_arn"]: "administration"
+        for row in admin["identities"]
+        if row.get("administrative_grants")
+        and isinstance(row.get("identity_arn"), str)
+        and row["identity_arn"].startswith(
+            f"arn:{project.partition}:iam::{project.account_id}:role/"
+        )
+    }
+    lambda_inventory = current_linked_inventory(directory, LAMBDA_KEY, **scope)
+    ec2_inventory = current_linked_inventory(directory, EC2_KEY, **scope)
+    tasks, _ = current_full_regional_sources(directory, ECS_TASKS_KEY, **scope)
+    definitions, _ = current_full_regional_sources(directory, ECS_DEFINITIONS_KEY, **scope)
+    authorization = current_full_collected_global_sources(directory, AUTHORIZATION_KEY, **scope)
+    roles = run_fact(
+        WORKLOAD_ROLES_FACT,
+        get_phase("phase-5"),
+        {},
+        **scope,
+        linked_inventory=lambda_inventory,
+        linked_ec2_inventory=ec2_inventory,
+        workload_authorization=authorization,
+        ecs_task_sources=tasks,
+        ecs_definition_sources=definitions,
+    )
+    observations = []
+    starts = {}
+    exclusions = []
+    for row in (*roles["records"], *roles["ecs_records"]):
+        identifier = row.get("function_arn") or row.get("instance_id") or row.get("task_arn")
+        where = row.get("region")
+        if not isinstance(identifier, str) or not isinstance(where, str):
+            continue
+        role = row.get("role_arn") or row.get("override_role_arn") or row.get("definition_role_arn")
+        role_ok = (
+            isinstance(role, str)
+            and role.startswith(f"arn:{project.partition}:iam::{project.account_id}:role/")
+            and (
+                row.get("assignment") == "observed"
+                or (row.get("role_type") == "task_role" and row.get("status") == "configured")
+            )
+        )
+        # Validate before any untrusted identifier reaches a saved path or a rendered row.
+        try:
+            PathLink(
+                type="network",
+                source=f"component:{identifier}",
+                target="component:probe",
+                mechanism="network_reach",
+                evidence=("ec2/network_interfaces",),
+                status="verified",
+                region=where,
+            )
+        except ValueError:
+            continue
+        # Workload inventories are linked to the inventory snapshot, not the full view.
+        cited = (
+            (
+                (Origin(row["snapshot"], row["key"], where),)
+                + tuple(
+                    Origin(source["snapshot"], source["key"], source["region"])
+                    for source in row.get("sources", {}).values()
+                    if isinstance(source, Mapping)
+                    and all(field in source for field in ("snapshot", "key", "region"))
+                )
+            )
+            if row.get("snapshot")
+            else ()
+        )
+        if not cited:
+            continue
+        source = view.get(("ec2/network_interfaces", where))
+        interfaces = records(source[0].data) if source else None
+        attached = bool(
+            interfaces
+            and any(
+                isinstance(eni.get("Attachment"), Mapping)
+                and eni["Attachment"].get("InstanceId") == identifier
+                for eni in interfaces
+            )
+        )
+        if attached:
+            cited = (*cited, Origin(source[1], "ec2/network_interfaces", where))
+        if not role_ok and not attached:
+            exclusions.append((identifier, where, t("no_role"), cited))
+            continue
+        observations.append((identifier, where, role if role_ok else None, cited))
+    # The source classification is deliberately distinct from internet exposure.
+    exposed = set()
+    if snapshot is not None:
+        from drystone.facts.exposure import exposure_fact
+
+        exposure_view, _ = _verified_fact_view(
+            directory, snapshot, EXPOSURE_SOURCES[EXPOSURE_ITEMS["2.1"]]
+        )
+        exposure = exposure_fact(EXPOSURE_ITEMS["2.1"], exposure_view, regions=project.regions)
+        exposed = {
+            (row["values"].get("resource"), row["region"])
+            for row in exposure["rows"]
+            if row["values"].get("exposure") == "effective"
+        }
+    links = []
+    origins = {}
+    for identifier, where, role, cited in observations:
+        kind = "exposed_component" if (identifier, where) in exposed else "assumed_compromise"
+        selected_start = (
+            region in (None, where)
+            and resource_type in (None, kind)
+            and (resources is None or identifier in resources)
+            and identity in (None, role)
+        )
+        node = f"component:{identifier}"
+        try:
+            # Validate untrusted identifiers before including them in a path or output.
+            if role:
+                link = PathLink(
+                    type="identity",
+                    source=node,
+                    target=role,
+                    mechanism=Mechanism.attached_role,
+                    evidence=tuple(
+                        sorted(
+                            {origin.key for origin in cited}
+                            | (
+                                {AUTHORIZATION_KEY}
+                                if authorization and identifier.startswith("i-")
+                                else set()
+                            )
+                        )
+                    ),
+                    # A binding does not establish access after hypothetical compromise.
+                    status="deduced",
+                    api_actions=(),
+                    region=where,
+                )
+                links.append(link)
+                origins[link] = (
+                    *cited,
+                    *(
+                        Origin(value[1], AUTHORIZATION_KEY, "global")
+                        for value in authorization[:1]
+                        if identifier.startswith("i-")
+                    ),
+                )
+        except ValueError:
+            continue
+        if selected_start:
+            starts[node] = kind
+    # Evaluate network reach between observed components using the phase-3 calculator.
+    network_entries = [entry for (key, _), (entry, _) in view.items() if key in PATH_KEYS]
+    network_unknown = 0
+    for source_id, source_region, _, _ in observations:
+        start = f"component:{source_id}"
+        if start not in starts:
+            continue
+        for target_id, target_region, _, _ in observations:
+            if source_id == target_id or source_region != target_region:
+                continue
+            try:
+                verdict = network_path(network_entries, source_id, target_id)
+            except (ValueError, KeyError, TypeError):
+                continue
+            if verdict.get("status") != "calculated" or verdict.get("verdict") != "reachable":
+                network_unknown += verdict.get("verdict") != "unreachable"
+                continue
+            refs = verdict.get("evidence_keys", ())
+            if not refs or any((r["key"], r["region"]) not in view for r in refs):
+                network_unknown += 1
+                continue
+            try:
+                link = PathLink(
+                    type="network",
+                    source=start,
+                    target=f"component:{target_id}",
+                    mechanism="network_reach",
+                    evidence=tuple(sorted({r["key"] for r in refs})),
+                    status="verified",
+                    api_actions=(),
+                    region=source_region,
+                )
+            except ValueError:
+                continue
+            links.append(link)
+            origins[link] = tuple(
+                Origin(view[(r["key"], r["region"])][1], r["key"], r["region"])
+                for r in refs
+                if (r["key"], r["region"]) in view
+            )
+    # The phase-7 store review supplies direct read signals; a network route alone
+    # never proves access to data inside a store.
+    regions, store_sources = current_account_inventory_sources(
+        directory,
+        **scope,
+        global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+        regional_keys=REGIONAL_DATA_STORES,
+    )
+    locations, _ = current_full_regional_sources(
+        directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+    )
+    store_inventory = data_store_inventory(regions, store_sources, next(iter(locations), None))
+    declarations = read_logbook(directory).sensitivity_declarations()
+    sensitive = [
+        store
+        for store in store_inventory.stores
+        if (decl := declarations.get(data_routes.store_key(store))) and decl.is_sensitive
+    ]
+    undeclared = [store for store in store_inventory.stores if store not in sensitive]
+    store_gaps = 0
+    guarded_routes = 0
+    declaration_refs = {}
+    if sensitive:
+        changes, iam, _ = _workload_code_change_review(directory, project)
+        saved = _data_access_sources(directory, project)
+        review = data_routes.store_access_routes(
+            sensitive, iam, saved["data_access_sources"], {}, changes, **scope
+        )
+        store_gaps = len(review.gaps)
+        for store in sensitive:
+            key = data_routes.store_key(store)
+            destination = f"store:{store.kind}/{store.region}/{store.resource}"
+            for signal in review.routes[key]:
+                if signal.route != "direct":
+                    continue
+                if signal.guarded:
+                    guarded_routes += 1
+                    continue
+                for role in {role for _, _, role, _ in observations if role}:
+                    if not data_routes.identity_matches(role, signal.identity, review.identities):
+                        continue
+                    citations = (*signal.origins, *data_routes.capture_origins(*store.sources))
+                    if not citations:
+                        continue
+                    try:
+                        link = PathLink(
+                            type="data",
+                            source=role,
+                            target=destination,
+                            mechanism="store_read",
+                            evidence=tuple(sorted({origin.key for origin in citations})),
+                            status="verified",
+                            api_actions=(signal.action,),
+                            region=store.region if store.region != "unknown" else "global",
+                        )
+                    except ValueError:
+                        continue
+                    objectives[destination] = "data_store"
+                    declaration_refs[destination] = declarations[key].note_seq
+                    links.append(link)
+                    origins[link] = citations
+    # The engine stops at an objective. Search the two objective classes independently
+    # so an administrative role can also be the step before a sensitive store.
+    searches = [
+        search_paths(links, starts=starts, objectives=selected)
+        for kind in ("administration", "data_store")
+        if (selected := {node: value for node, value in objectives.items() if value == kind})
+    ]
+    result = PathSearch(
+        paths=tuple(path for search in searches for path in search.paths),
+        capped=sum(search.capped for search in searches),
+        limit_cut=sum(search.limit_cut for search in searches),
+        exhausted=any(search.exhausted for search in searches),
+    )
+    if candidate_result is not None:
+        candidate_result.append((result, origins))
+    detail = []
+    for identifier, where, role, cited in observations:
+        node = f"component:{identifier}"
+        if node not in starts:
+            continue
+        tokens = _citation_footer(cited).split()
+        detail.append(
+            _FactRow(
+                " | ".join(
+                    [
+                        _safe_text(
+                            f"{t('considered')} | {starts[node]} | {where} | {identifier} | "
+                            f"{t('role_observed') if role else t('network_observed')}"
+                        ),
+                        *tokens,
+                    ]
+                ),
+                emitted=frozenset(tokens),
+            )
+        )
+    for objective, objective_kind in sorted(objectives.items()):
+        if objective_kind == "administration":
+            citations = (
+                (Origin(admin_view[(AUTHORIZATION_KEY, "global")][1], AUTHORIZATION_KEY, "global"),)
+                if (AUTHORIZATION_KEY, "global") in admin_view
+                else ()
+            )
+        else:
+            citations = origins[next(link for link in links if link.target == objective)]
+        tokens = _citation_footer(citations).split()
+        detail.append(
+            _FactRow(
+                " | ".join(
+                    [
+                        _safe_text(
+                            f"{t('considered')} | {objective_kind} | {objective}"
+                            + (
+                                f" | logbook #{declaration_refs[objective]}"
+                                if objective in declaration_refs
+                                else ""
+                            )
+                        ),
+                        *tokens,
+                    ]
+                ),
+                emitted=frozenset(tokens),
+            )
+        )
+    for store in undeclared:
+        citation = data_routes.capture_origins(*store.sources)
+        tokens = _citation_footer(citation).split()
+        candidate = f"store:{store.kind}/{store.region}/{store.resource}"
+        try:
+            PathLink(
+                type="data",
+                source="component:probe",
+                target=candidate,
+                mechanism="store_read",
+                evidence=("inventory/regions",),
+                status="verified",
+                region="global",
+            )
+        except ValueError:
+            candidate = f"store:{store.kind}/{store.region}/withheld"
+        detail.append(
+            _FactRow(
+                " | ".join(
+                    [_safe_text(f"{t('excluded')} | {candidate} | {t('undeclared')}"), *tokens]
+                ),
+                emitted=frozenset(tokens),
+            )
+        )
+    for start in sorted(starts):
+        if not any(path.start == start for path in result.paths):
+            cited = next(
+                (
+                    citations
+                    for identifier, _, _, citations in observations
+                    if f"component:{identifier}" == start
+                ),
+                (),
+            )
+            tokens = _citation_footer(cited).split()
+            detail.append(
+                _FactRow(
+                    " | ".join(
+                        [_safe_text(f"{t('excluded')} | {start} | {t('no_path')}"), *tokens]
+                    ),
+                    emitted=frozenset(tokens),
+                )
+            )
+    for path in result.paths:
+        cited = tuple(origin for link in path.links for origin in origins[link])
+        tokens = _citation_footer(cited).split()
+        detail.append(
+            _FactRow(
+                " | ".join(
+                    [
+                        _safe_text(
+                            f"{path.path_id} | {path.start_kind.value} | "
+                            f"{path.start} -> {path.objective} | "
+                            f"{path.status.value} | confirmable={str(path.confirmable).lower()}"
+                        ),
+                        *tokens,
+                    ]
+                ),
+                emitted=frozenset(tokens),
+            )
+        )
+        for link in path.links:
+            tokens = _citation_footer(origins[link]).split()
+            detail.append(
+                _FactRow(
+                    " | ".join(
+                        [
+                            _safe_text(
+                                f"{link.type.value} | {link.source} -> {link.target} | "
+                                f"{link.mechanism.value} | {link.status.value} | {link.region} | "
+                                f"actions={','.join(link.api_actions) or 'none'}"
+                            ),
+                            *tokens,
+                        ]
+                    ),
+                    emitted=frozenset(tokens),
+                )
+            )
+    if not result.paths:
+        detail.append(_FactRow(t("no_path")))
+    visible_exclusions = [
+        (identifier, where, reason, citations)
+        for identifier, where, reason, citations in exclusions
+        if region in (None, where)
+        and resource_type in (None, "assumed_compromise")
+        and (resources is None or identifier in resources)
+        and identity is None
+    ]
+    for identifier, where, reason, citations in visible_exclusions:
+        tokens = _citation_footer(citations).split()
+        detail.append(
+            _FactRow(
+                " | ".join(
+                    [_safe_text(f"{t('excluded')} | {identifier} | {where} | {reason}"), *tokens]
+                ),
+                emitted=frozenset(tokens),
+            )
+        )
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    pages = _pack_item_facts(item, detail, heading=heading)
+    summary = [
+        _FactRow(
+            t(
+                "summary",
+                starts=len(starts),
+                objectives=len(objectives),
+                candidates=len(result.paths),
+                excluded=len(visible_exclusions)
+                + len(undeclared)
+                + sum(not any(path.start == start for path in result.paths) for start in starts),
+                truncated=result.truncated,
+                pages=1 + len(pages),
+            )
+        ),
+        _FactRow(t("limits", exhausted=str(result.exhausted).lower())),
+        _FactRow(
+            t(
+                "coverage",
+                admin=len(admin.get("coverage_gaps", ())),
+                workloads=sum(
+                    row.get("status") not in (None, "collected", "collected_empty")
+                    for row in roles["records"]
+                    if "status" in row
+                ),
+                network=network_unknown,
+                guarded=guarded_routes,
+                stores=store_gaps
+                + sum(
+                    row.status not in ("collected", "collected_empty")
+                    for row in store_inventory.coverage
+                ),
+            )
+        ),
+        _FactRow(t("filters")),
+    ]
+    return _render_item_page(
+        item, [summary, *pages], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _attack_candidates(
+    directory, item, project, *, region=None, resource_type=None, resources=None, identity=None
+):
+    """Return the typed search and cited origins used by a phase-eight path page.
+
+    The page and the structured view share one calculation; no account calls occur.
+    """
+    handlers = {
+        "8.3": _attack_internet_data_pages,
+        "8.4": _attack_identity_admin_pages,
+        "8.5": _attack_component_pages,
+        "8.6": _attack_third_party_pages,
+        "8.7": _attack_erasure_pages,
+    }
+    result = []
+    handlers[item.id](
+        directory,
+        item,
+        project,
+        1,
+        region=region,
+        resource_type=resource_type,
+        resources=resources,
+        identity=identity,
+        candidate_result=result,
+    )
+    return result[0]
+
+
+def _attack_manual_supported(directory, judgement):
+    """Reject stale or historically unvalidated manual assertions in every consumer."""
+    from drystone.logbook.store import LogbookError, _normalize_manual_path
+
+    try:
+        return _normalize_manual_path(directory, judgement) == judgement
+    except LogbookError:
+        return False
+
+
+def _attack_validation_pages(
+    directory, item, project, page, *, region, resource_type, resources, identity
+):
+    """8.8: compare auditor judgement with current cited, typed candidate links."""
+    from drystone.facts.attack_paths import LinkStatus
+    from drystone.logbook.models import LegacyAttackPath
+
+    language = resolve_project_language(project.language)
+
+    def t(key, **params):
+        return engine_text(f"attack.validation.{key}", language, **params)
+
+    results = [
+        _attack_candidates(directory, candidate, project)
+        for candidate in get_phase("phase-8").items
+        if candidate.id in ("8.3", "8.4", "8.5", "8.6", "8.7")
+    ]
+    generated = {}
+    for search, origins in results:
+        for path in search.paths:
+            generated[path.path_id] = (path, origins)
+    saved = read_logbook(directory).by_type("attack_path")
+    judgements = {
+        row.entry.path_id: row.entry
+        for row in saved
+        if row.entry.path_id and not isinstance(row.entry, LegacyAttackPath)
+    }
+    rows = []
+    considered = excluded = 0
+    for identifier, (path, origins) in sorted(generated.items()):
+        if (
+            (region is not None and not any(link.region == region for link in path.links))
+            or (resource_type is not None and resource_type != path.objective_kind)
+            or (resources is not None and identifier not in resources)
+            or (identity is not None and identity != path.start)
+        ):
+            excluded += 1
+            continue
+        considered += 1
+        citations = tuple(origin for link in path.links for origin in origins[link])
+        fingerprint = sha256(
+            "|".join(
+                sorted(f"{origin.snapshot}/{origin.key}@{origin.region}" for origin in citations)
+            ).encode()
+        ).hexdigest()
+        judgement = judgements.get(identifier)
+        if judgement is not None and judgement.manual_links:
+            judgement = None  # Never label a generated chain with a different manual chain.
+        stale = judgement is not None and judgement.evidence_fingerprint not in (None, fingerprint)
+        state = judgement.state if judgement is not None else "considered"
+        if state == "confirmed" and (stale or not path.confirmable):
+            state = "to_revalidate" if stale else "not_confirmable"
+        rows.append(
+            _FactRow(
+                f"{identifier} | {path.start} -> {path.objective} | "
+                f"{t('state')}: {t(state)} | "
+                f"{t('confirmable')}: {str(path.confirmable).lower()} | "
+                f"fingerprint={fingerprint}"
+            )
+        )
+        for number, link in enumerate(path.links, 1):
+            tokens = frozenset(_citation_footer(origins[link]).split())
+            rows.append(
+                _FactRow(
+                    _safe_text(
+                        f"{number} | {link.type} / {link.mechanism} | "
+                        f"{link.source} -> {link.target} | {link.status} | "
+                        f"{','.join(link.api_actions)} | {link.region}",
+                        emitted=tokens,
+                    ),
+                    footer="".join(f"\n{token}" for token in sorted(tokens)),
+                    emitted=tokens,
+                )
+            )
+    # Manually proposed chains are never silently treated as generated findings.
+    for identifier, judgement in sorted(judgements.items()):
+        if not judgement.manual_links:
+            continue
+        links = judgement.manual_links
+        if not _attack_manual_supported(directory, judgement):
+            links = tuple(link.model_copy(update={"status": LinkStatus.deduced}) for link in links)
+        if (
+            (region is not None and not any(link.region == region for link in links))
+            or (resource_type is not None and resource_type != "manual")
+            or (resources is not None and identifier not in resources)
+            or (identity is not None and identity != links[0].source)
+        ):
+            excluded += 1
+            continue
+        considered += 1
+        snapshot = current_snapshot(directory)
+        cited = []
+        for link in links:
+            origins = []
+            for key in link.evidence:
+                current = snapshot.get((key, link.region)) if snapshot is not None else None
+                if current is not None:
+                    origins.append(Origin(current[1], key, link.region))
+            cited.extend(origins)
+            tokens = frozenset(_citation_footer(origins).split())
+            rows.append(
+                _FactRow(
+                    _safe_text(
+                        f"{identifier} | {link.type} / {link.mechanism} | "
+                        f"{link.source} -> {link.target} | {link.status} | "
+                        f"{link.region}",
+                        emitted=tokens,
+                    ),
+                    footer="".join(f"\n{token}" for token in sorted(tokens)),
+                    emitted=tokens,
+                )
+            )
+        fingerprint = sha256(
+            "|".join(
+                sorted(f"{origin.snapshot}/{origin.key}@{origin.region}" for origin in cited)
+            ).encode()
+        ).hexdigest()
+        stale = judgement.evidence_fingerprint not in (None, fingerprint) or len(cited) != sum(
+            len(link.evidence) for link in links
+        )
+        valid = _attack_manual_supported(directory, judgement)
+        state = "not_confirmable" if not valid else "to_revalidate" if stale else judgement.state
+        rows.append(
+            _FactRow(f"{identifier} | {t('state')}: {t(state)} | fingerprint={fingerprint}")
+        )
+    for record in saved:
+        legacy = record.entry
+        if not isinstance(legacy, LegacyAttackPath):
+            continue
+        if (
+            (region is not None and not any(link.region == region for link in legacy.manual_links))
+            or (resource_type is not None and resource_type != "manual")
+            or (resources is not None and legacy.path_id not in resources)
+            or (
+                identity is not None
+                and not any(link.source == identity for link in legacy.manual_links)
+            )
+        ):
+            excluded += 1
+            continue
+        considered += 1
+        from drystone.privacy.redact import Redactor
+
+        redactor = Redactor()
+        rows.append(
+            _FactRow(
+                _safe_text(
+                    f"{legacy.path_id or legacy.id} | {t('legacy')} | "
+                    f"{redactor.redact(legacy.text)} | {redactor.redact(legacy.reason)}"
+                )
+            )
+        )
+    summary = [
+        _FactRow(
+            t(
+                "summary",
+                considered=considered,
+                excluded=excluded,
+                truncated=sum(search.truncated for search, _ in results),
+            )
+        ),
+        _FactRow(t("limits")),
+        _FactRow(t("filters")),
+    ]
+    detail = _pack_item_facts(item, rows, heading=f"8.8 | {get_item_title('8.8', language)}")
+    return _render_item_page(
+        item,
+        [summary, *detail],
+        page,
+        project.account_id,
+        heading=f"8.8 | {get_item_title('8.8', language)}",
+        language=language,
+    )
+
+
+def _attack_detectability_pages(directory, item, project, page, *, region, resources):
+    """9.10: saved, current, auditor-confirmed links only; no account operations."""
+    from drystone.facts.attack_paths import LinkStatus
+
+    language = resolve_project_language(project.language)
+
+    def t(key, **params):
+        return engine_text(f"attack.detect.{key}", language, **params)
+
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    view = read_logbook(directory)
+    if phase_lifecycle_status("phase-8", view) is not PhaseStatus.closed:
+        return _wrapped(_FACT_SOURCE, engine_text("phase9.pending.item", language))
+    snapshot = current_snapshot(directory)
+    searches = [
+        _attack_candidates(directory, candidate, project)
+        for candidate in get_phase("phase-8").items
+        if candidate.id in ("8.3", "8.4", "8.5", "8.6", "8.7")
+    ]
+    generated = {
+        path.path_id: (path.links, origins) for search, origins in searches for path in search.paths
+    }
+    truncated = sum(search.truncated for search, _ in searches)
+    exhausted = sum(search.exhausted for search, _ in searches)
+    trails_regions, _outside, trail_sources = _trail_review_sources(directory, project)
+    trails = trail_log.trail_review(trails_regions, trail_sources)
+    alert_sources, scope, confirmed = _detection_sources(directory, project, alert_chain.CHAIN_KEYS)
+    alarms = alert_chain.alert_chains(
+        alert_sources,
+        scope,
+        account_id=project.account_id,
+        partition=project.partition,
+        confirmed=confirmed,
+    )
+    rows = []
+    considered = excluded = stale = confirmed_total = 0
+    from drystone.logbook.models import LegacyAttackPath
+
+    for record in view.by_type("attack_path"):
+        judgement = record.entry
+        if (
+            isinstance(judgement, LegacyAttackPath)
+            or judgement.state != "confirmed"
+            or not judgement.path_id
+        ):
+            excluded += 1
+            continue
+        confirmed_total += 1
+        if judgement.manual_links:
+            if not _attack_manual_supported(directory, judgement):
+                stale += 1
+                continue
+            links = judgement.manual_links
+            origins = {
+                link: tuple(
+                    Origin(snapshot[(key, link.region)][1], key, link.region)
+                    for key in link.evidence
+                    if snapshot is not None and (key, link.region) in snapshot
+                )
+                for link in links
+            }
+        elif judgement.path_id in generated:
+            links, origins = generated[judgement.path_id]
+        else:
+            excluded += 1
+            continue
+        fingerprint = sha256(
+            "|".join(
+                sorted(
+                    f"{origin.snapshot}/{origin.key}@{origin.region}"
+                    for link in links
+                    for origin in origins[link]
+                )
+            ).encode()
+        ).hexdigest()
+        if fingerprint != judgement.evidence_fingerprint or any(
+            link.status != LinkStatus.verified or len(origins[link]) != len(link.evidence)
+            for link in links
+        ):
+            stale += 1
+            continue
+        if (region is not None and not any(link.region == region for link in links)) or (
+            resources is not None and judgement.path_id not in resources
+        ):
+            excluded += 1
+            continue
+        considered += 1
+        rows.append(_FactRow(t("path", path=judgement.path_id, links=len(links))))
+        for number, link in enumerate(links, 1):
+            tokens = frozenset(_citation_footer(origins[link]).split())
+            for action in link.api_actions or (None,):
+                # Saved selectors only establish management-event coverage; data-event
+                # resource selectors and actual delivery are not verified here.
+                candidates = [
+                    trail
+                    for trail in trails.trails
+                    if trail.state == "logging"
+                    and trail.management == "yes"
+                    and trail.scope in ("multi", "organization", "single")
+                    and (trail.scope != "single" or trail.home_region == link.region)
+                    and (trail.scope == "single" or link.region in trails_regions)
+                    and action is not None
+                    and link.region != "global"
+                    and action.partition(":")[2]
+                    not in {
+                        "GetObject",
+                        "PutObject",
+                        "DeleteObject",
+                        "GetItem",
+                        "PutItem",
+                        "DeleteItem",
+                    }
+                    and action.partition(":")[0].lower() + ".amazonaws.com"
+                    not in trail.excluded_sources
+                ]
+                logged = t("potential") if candidates else t("unknown")
+                event = action.partition(":")[2] if action else ""
+                matching = [
+                    chain
+                    for chain in alarms.chains
+                    if chain.region == link.region
+                    and event in chain.events
+                    and chain.reaches_confirmed
+                ]
+                notification = t("potential") if matching else t("unknown")
+                evidence = (
+                    tuple(origins[link])
+                    + tuple(
+                        Origin(source.snapshot, source.entry.key, source.region)
+                        for trail in candidates
+                        for source in trail.sources
+                        if source.snapshot and source.entry
+                    )
+                    + tuple(
+                        Origin(source.snapshot, source.entry.key, source.region)
+                        for chain in matching
+                        for source in chain.sources.values()
+                        if source.snapshot and source.entry
+                    )
+                )
+                cited = frozenset(_citation_footer(evidence).split()) | tokens
+                rows.append(
+                    _FactRow(
+                        _safe_text(
+                            t(
+                                "link",
+                                number=number,
+                                kind=link.type,
+                                source=link.source,
+                                target=link.target,
+                                action=action or t("no_action"),
+                                region=link.region,
+                                logged=logged,
+                                notification=notification,
+                            ),
+                            emitted=cited,
+                        ),
+                        footer="".join(f"\n{token}" for token in sorted(cited)),
+                        emitted=cited,
+                    )
+                )
+    summary = [
+        _FactRow(
+            t(
+                "summary",
+                considered=considered,
+                excluded=excluded,
+                stale=stale,
+                truncated=truncated,
+                exhausted=exhausted,
+            )
+        ),
+        _FactRow(t("filters")),
+        _FactRow(t("limits")),
+    ]
+    if not considered:
+        summary.append(_FactRow(t("none") if confirmed_total == 0 else t("no_current")))
+    pages = _pack_item_facts(item, rows, heading=heading, compact=True) if rows else []
+    if pages:
+        summary.append(_FactRow(t("pages", count=len(pages) + 1)))
+    return _render_item_page(
+        item, [summary, *pages], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _attack_minimum_cut_pages(
+    directory, item, project, page, *, region, resource_type, resources, identity
+):
+    """8.9: greedy link cut of current, all-verified auditor-confirmed paths only."""
+    from drystone.facts.attack_paths import LinkStatus
+
+    language = resolve_project_language(project.language)
+
+    def t(key, **params):
+        return engine_text(f"attack.cut.{key}", language, **params)
+
+    searches = [
+        _attack_candidates(directory, candidate, project)
+        for candidate in get_phase("phase-8").items
+        if candidate.id in ("8.3", "8.4", "8.5", "8.6", "8.7")
+    ]
+    generated = {
+        path.path_id: (path.links, origins) for search, origins in searches for path in search.paths
+    }
+    snapshot = current_snapshot(directory)
+    eligible = {}
+    excluded = 0
+    from drystone.logbook.models import LegacyAttackPath
+
+    for record in read_logbook(directory).by_type("attack_path"):
+        judgement = record.entry
+        if (
+            isinstance(judgement, LegacyAttackPath)
+            or judgement.state != "confirmed"
+            or not judgement.path_id
+        ):
+            excluded += 1
+            continue
+        identifier = judgement.path_id
+        if judgement.manual_links:
+            if not _attack_manual_supported(directory, judgement):
+                excluded += 1
+                continue
+            links = judgement.manual_links
+            origins = {}
+            for link in links:
+                cited = []
+                for key in link.evidence:
+                    current = snapshot.get((key, link.region)) if snapshot is not None else None
+                    if current is not None:
+                        cited.append(Origin(current[1], key, link.region))
+                origins[link] = tuple(cited)
+        elif identifier in generated:
+            links, origins = generated[identifier]
+        else:
+            excluded += 1
+            continue
+        if any(
+            link.status != LinkStatus.verified or len(origins[link]) != len(link.evidence)
+            for link in links
+        ):
+            excluded += 1
+            continue
+        fingerprint = sha256(
+            "|".join(
+                sorted(
+                    f"{origin.snapshot}/{origin.key}@{origin.region}"
+                    for link in links
+                    for origin in origins[link]
+                )
+            ).encode()
+        ).hexdigest()
+        if fingerprint != judgement.evidence_fingerprint:
+            excluded += 1
+            continue
+        if (
+            (region is not None and not any(link.region == region for link in links))
+            or (
+                resource_type is not None
+                and resource_type != ("manual" if judgement.manual_links else "generated")
+            )
+            or (resources is not None and identifier not in resources)
+            or (identity is not None and identity != links[0].source)
+        ):
+            excluded += 1
+            continue
+        eligible[identifier] = (links, origins)
+
+    # One verified link suffices to interrupt each chain. Greedy set cover chooses
+    # the link present in the most as-yet-uncovered confirmed paths; no cost is known.
+    coverage = {}
+    for identifier, (links, _origins) in eligible.items():
+        for link in links:
+            coverage.setdefault(link, set()).add(identifier)
+    remaining = set(eligible)
+    chosen = []
+    while remaining:
+        link = min(
+            (link for link, paths in coverage.items() if paths & remaining),
+            key=lambda link: (-len(coverage[link] & remaining), link.model_dump_json()),
+        )
+        chosen.append(link)
+        remaining -= coverage[link]
+    rows = []
+    for identifier, (links, origins) in sorted(eligible.items()):
+        selected = next(link for link in chosen if link in links)
+        tokens = frozenset(_citation_footer(origins[selected]).split())
+        rows.append(
+            _FactRow(
+                _safe_text(
+                    f"{identifier} | {t('per_path')} | {selected.source} -> {selected.target} "
+                    f"| {selected.type}/{selected.mechanism} | {selected.region} "
+                    f"| {t('breaks', count=len(coverage[selected]))}",
+                    emitted=tokens,
+                ),
+                footer="".join(f"\n{token}" for token in sorted(tokens)),
+                emitted=tokens,
+            )
+        )
+    for link in chosen:
+        # Only count paths not already covered by an earlier fix for the ordering.
+        identifiers = sorted(coverage[link])
+        origins = next(origins[link] for links, origins in eligible.values() if link in links)
+        tokens = frozenset(_citation_footer(origins).split())
+        rows.append(
+            _FactRow(
+                _safe_text(
+                    f"{t('priority')} | {link.source} -> {link.target} | "
+                    f"{t('breaks', count=len(identifiers))} | {','.join(identifiers)}",
+                    emitted=tokens,
+                ),
+                footer="".join(f"\n{token}" for token in sorted(tokens)),
+                emitted=tokens,
+            )
+        )
+    summary = [
+        _FactRow(
+            t(
+                "summary",
+                confirmed=len(eligible),
+                excluded=excluded,
+                truncated=sum(search.truncated for search, _ in searches),
+            )
+        ),
+        _FactRow(t("limits")),
+        _FactRow(t("filters")),
+    ]
+    heading = f"8.9 | {get_item_title('8.9', language)}"
+    return _render_item_page(
+        item,
+        [summary, *_pack_item_facts(item, rows, heading=heading)],
+        page,
+        project.account_id,
+        heading=heading,
+        language=language,
+    )
+
+
+def _attack_inventory_pages(
+    directory, item, project, page, *, region, resource_type, resources, identity
+):
+    """8.1/8.2: bounded projections of verified, saved evidence; never test a route."""
+    language = resolve_project_language(project.language)
+
+    def t(key, **values):
+        return engine_text(f"attack.{key}", language, **values)
+
+    def cited(body, origins):
+        tokens = _citation_footer(origins).split()
+        # Never pass an email or an address embedded in an inventory identifier onward.
+        body = re.sub(
+            r"(?<![\w@])[^\s|@]+@[^\s|@]+|(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)",
+            lambda match: "redacted-" + sha256(match.group().encode()).hexdigest()[:12],
+            body,
+        )
+        return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
+
+    def selected(kind, where, identifier):
+        return (
+            region in (None, where)
+            and resource_type in (None, kind)
+            and (resources is None or identifier in resources)
+            and (identity is None or identity == identifier)
+        )
+
+    rows = []
+    considered = excluded = 0
+    if item.id == "8.2":
+        scope = {"account_id": project.account_id, "partition": project.partition}
+        regions, sources = current_account_inventory_sources(
+            directory,
+            **scope,
+            global_keys=(DATA_STORE_REGIONS, DATA_STORE_BUCKETS),
+            regional_keys=REGIONAL_DATA_STORES,
+        )
+        locations, _ = current_full_regional_sources(
+            directory, DATA_STORE_LOCATIONS, **scope, global_key=True
+        )
+        inventory = data_store_inventory(regions, sources, next(iter(locations), None))
+        logbook = read_logbook(directory)
+        declarations = logbook.sensitivity_declarations()
+        for store in inventory.stores:
+            if not selected(store.kind, store.region, store.resource):
+                continue
+            declaration = declarations.get((store.kind, store.region, store.resource))
+            accepted = declaration is not None and declaration.sensitive == "yes"
+            considered += int(accepted)
+            excluded += int(not accepted)
+            origins = (
+                Origin(source.snapshot, source.entry.key, source.region)
+                for source in store.sources
+                if source.snapshot and source.entry
+            )
+            rows.append(
+                cited(
+                    f"{t('considered') if accepted else t('excluded')} | {store.kind} | "
+                    f"{store.region} | {store.resource} | "
+                    f"{'logbook #' + str(declaration.note_seq) if accepted else t('undeclared')}",
+                    origins,
+                )
+            )
+        for coverage in (inventory.scope, *inventory.coverage):
+            if coverage.status in ("collected", "collected_empty"):
+                continue
+            if region not in (None, coverage.source.region) or resource_type not in (
+                None,
+                coverage.kind,
+            ):
+                continue
+            excluded += 1
+            source = coverage.source
+            rows.append(
+                cited(
+                    f"{t('excluded')} | {coverage.kind} | {source.region} | "
+                    f"{t('missing')} ({coverage.status})",
+                    (Origin(source.snapshot, source.entry.key, source.region),)
+                    if source.snapshot and source.entry
+                    else (),
+                )
+            )
+        if logbook.problems:
+            excluded += 1
+            rows.append(_FactRow(f"{t('excluded')} | {t('missing')} (logbook)"))
+        if resource_type in (None, "security_control") and identity is None:
+            from drystone.facts.security_services import summarize_security_services
+
+            control_keys = {
+                "guardduty": "guardduty/detectors",
+                "securityhub": "securityhub/hub",
+                "config": "config/recorders",
+                "inspector": "inspector2/account_status",
+                "macie": "macie2/session",
+                "cloudtrail": "cloudtrail/management_event_coverage",
+                "access_analyzer": "accessanalyzer/analyzers",
+            }
+            snapshot = current_snapshot(directory)
+            if snapshot is None:
+                excluded += 1
+                rows.append(_FactRow(f"{t('excluded')} | security_control | {t('missing')}"))
+            else:
+                view, _ = _verified_fact_view(directory, snapshot, control_keys.values())
+                entries = [
+                    entry for (key, _), (entry, _) in view.items() if key in control_keys.values()
+                ]
+                controls = summarize_security_services(entries)
+                for where in project.regions:
+                    if region not in (None, where):
+                        continue
+                    for name, key in control_keys.items():
+                        if resources is not None and name not in resources:
+                            continue
+                        finding = controls.get(where, {}).get(name, {})
+                        state = (
+                            finding.get("status")
+                            if name not in ("cloudtrail", "access_analyzer")
+                            else finding.get("covered" if name == "cloudtrail" else "exists")
+                        )
+                        accepted = state in ("enabled", True)
+                        considered += int(accepted)
+                        excluded += int(not accepted)
+                        source = view.get((key, where))
+                        state_label = (
+                            t("enabled")
+                            if accepted
+                            else t("missing")
+                            if state in (None, "unknown")
+                            else t("disabled")
+                        )
+                        rows.append(
+                            cited(
+                                f"{t('considered') if accepted else t('excluded')} | "
+                                f"security_control | {where} | {name} | {state_label}",
+                                (Origin(source[1], key, where),) if source else (),
+                            )
+                        )
+    else:
+        # 8.1 begins with saved 2.1 public-entry observations. Observations without a
+        # supported public signal are exclusions rather than inferred reachability.
+        from drystone.facts.exposure import exposure_fact
+
+        snapshot = current_snapshot(directory)
+        if snapshot is None:
+            excluded += 1
+            rows.append(_FactRow(f"{t('excluded')} | public_entry | {t('missing')}"))
+        else:
+            keys = EXPOSURE_SOURCES[EXPOSURE_ITEMS["2.1"]]
+            view, _ = _verified_fact_view(directory, snapshot, keys)
+            fact = exposure_fact(EXPOSURE_ITEMS["2.1"], view, regions=project.regions)
+            for observation in fact["rows"]:
+                values = observation["values"]
+                where = observation["region"]
+                identifier = next(
+                    (
+                        values[k]
+                        for k in ("resource", "instance", "interface", "load_balancer", "api")
+                        if isinstance(values.get(k), str)
+                    ),
+                    None,
+                )
+                if identifier is None:
+                    continue
+                accepted = values.get("exposure") == "effective"
+                origins = tuple(
+                    Origin(view[ref][1], ref[0], ref[1])
+                    for ref in observation.get("evidence_keys", ())
+                    if ref in view
+                )
+                kinds = ["public_entry"]
+                if accepted and values.get("resource_kind") == "compute":
+                    kinds.append("exposed_component")
+                for kind in kinds:
+                    if not selected(kind, where, identifier):
+                        continue
+                    considered += int(accepted)
+                    excluded += int(not accepted)
+                    rows.append(
+                        cited(
+                            f"{t('considered') if accepted else t('excluded')} | {kind} | "
+                            f"{where} | {identifier}" + ("" if accepted else f" | {t('missing')}"),
+                            origins,
+                        )
+                    )
+            for gap in fact["coverage"]:
+                if gap.get("unknown") and region in (None, gap["region"]):
+                    excluded += 1
+                    rows.append(_FactRow(f"{t('excluded')} | {gap['region']} | {t('missing')}"))
+    if item.id == "8.1" and resource_type in (None, "assumed_compromise"):
+        scope = {"account_id": project.account_id, "partition": project.partition}
+        lambda_inventory = current_linked_inventory(directory, LAMBDA_KEY, **scope)
+        ec2_inventory = current_linked_inventory(directory, EC2_KEY, **scope)
+        ecs_tasks, _ = current_full_regional_sources(directory, ECS_TASKS_KEY, **scope)
+        ecs_definitions, _ = current_full_regional_sources(directory, ECS_DEFINITIONS_KEY, **scope)
+        authorization = current_full_collected_global_sources(directory, AUTHORIZATION_KEY, **scope)
+        roles = run_fact(
+            WORKLOAD_ROLES_FACT,
+            get_phase("phase-5"),
+            {},
+            **scope,
+            linked_inventory=lambda_inventory,
+            linked_ec2_inventory=ec2_inventory,
+            workload_authorization=authorization,
+            ecs_task_sources=ecs_tasks,
+            ecs_definition_sources=ecs_definitions,
+        )
+        network_snapshot = current_snapshot(directory)
+        network_view = (
+            _verified_fact_view(directory, network_snapshot, ("ec2/network_interfaces",))[0]
+            if network_snapshot is not None
+            else {}
+        )
+        for observation in (*roles["records"], *roles["ecs_records"]):
+            identifier = (
+                observation.get("function_arn")
+                or observation.get("instance_id")
+                or observation.get("task_arn")
+            )
+            where = observation.get("region")
+            if not isinstance(identifier, str) or not selected(
+                "assumed_compromise", where, identifier
+            ):
+                continue
+            accepted = observation.get("assignment") == "observed" or (
+                observation.get("role_type") == "task_role"
+                and observation.get("status") == "configured"
+            )
+            if not accepted:
+                source = network_view.get(("ec2/network_interfaces", where))
+                interfaces = records(source[0].data) if source else None
+                if (
+                    observation.get("instance_id")
+                    and interfaces
+                    and any(
+                        isinstance(interface.get("Attachment"), Mapping)
+                        and interface["Attachment"].get("InstanceId") == observation["instance_id"]
+                        for interface in interfaces
+                    )
+                ):
+                    excluded += 1
+                    rows.append(
+                        cited(
+                            f"{t('excluded')} | {t('assumed_compromise')} | {where} | "
+                            f"{identifier} | {t('network_only_limit')}",
+                            (Origin(source[1], "ec2/network_interfaces", where),),
+                        )
+                    )
+                continue
+            role_arn = (
+                observation.get("role_arn")
+                or observation.get("override_role_arn")
+                or observation.get("definition_role_arn")
+            )
+            if not isinstance(role_arn, str) or not role_arn.startswith(
+                f"arn:{project.partition}:iam::{project.account_id}:role/"
+            ):
+                continue
+            source = observation.get("snapshot")
+            key = observation.get("key")
+            if not source or not key:
+                continue
+            considered += 1
+            rows.append(
+                cited(
+                    f"{t('considered')} | {t('assumed_compromise')} | {where} | {identifier}",
+                    (Origin(source, key, where),),
+                )
+            )
+    if item.id == "8.1" and resource_type in (None, "external_account"):
+        review = _shared_account_sources(directory, project)
+        seen = set()
+        for route_row in review.rows:
+            if not re.fullmatch(r"[0-9]{12}", route_row.account):
+                continue
+            if not selected("external_account", route_row.region, route_row.account):
+                continue
+            key = (route_row.account, route_row.region)
+            if key in seen:
+                continue
+            seen.add(key)
+            considered += 1
+            origins = (
+                Origin(source.snapshot, source.key, source.region)
+                for source in route_row.sources
+                if source.snapshot
+            )
+            rows.append(
+                cited(
+                    f"{t('considered')} | external_account | {route_row.region} | "
+                    f"{route_row.account}",
+                    origins,
+                )
+            )
+        for coverage in review.coverage:
+            if coverage.status in ("collected", "collected_empty"):
+                continue
+            if region not in (None, coverage.source.region):
+                continue
+            excluded += 1
+            source = coverage.source
+            rows.append(
+                cited(
+                    f"{t('excluded')} | external_account | {source.region} | "
+                    f"{t('missing')} ({coverage.status})",
+                    (Origin(source.snapshot, source.key, source.region),)
+                    if source.snapshot
+                    else (),
+                )
+            )
+    if item.id == "8.1" and resource_type in (None, "external_account"):
+        from drystone.facts.iam.evaluate import ConditionMode, DecisionStatus, evaluate
+
+        snapshot = current_snapshot(directory)
+        if snapshot is not None:
+            view, _ = _verified_fact_view(directory, snapshot, ("iam/authorization_details",))
+            auth = view.get(("iam/authorization_details", "global"))
+            if auth and isinstance(auth[0].data, Mapping):
+                for role in auth[0].data.get("RoleDetailList", ()):
+                    if not isinstance(role, Mapping):
+                        continue
+                    trust, arn = role.get("AssumeRolePolicyDocument"), role.get("Arn")
+                    if not isinstance(arn, str) or not isinstance(trust, Mapping):
+                        continue
+                    for account in sorted(
+                        _attack_trust_accounts(trust, project.partition, project.account_id)
+                    ):
+                        if not selected("external_account", "global", account):
+                            continue
+                        principal = f"arn:{project.partition}:iam::{account}:root"
+                        decision = evaluate(
+                            [trust],
+                            "sts:AssumeRole",
+                            arn,
+                            principal=principal,
+                            condition_mode=ConditionMode.POSTURE,
+                            implicit_resource=True,
+                        ).status
+                        if decision is not DecisionStatus.ALLOW:
+                            excluded += 1
+                            continue
+                        considered += 1
+                        rows.append(
+                            cited(
+                                f"{t('considered')} | external_account | global | {account}",
+                                (Origin(auth[1], "iam/authorization_details", "global"),),
+                            )
+                        )
+    if item.id == "8.1" and resource_type in (None, "identity"):
+        snapshot = current_snapshot(directory)
+        if snapshot is not None:
+            view, unverified = _verified_fact_view(
+                directory, snapshot, BROAD_PERMISSIONS_EVIDENCE_KEYS
+            )
+            fact = run_fact(
+                BROAD_PERMISSIONS_FACT,
+                get_phase("phase-5"),
+                view,
+                account_id=project.account_id,
+                unverified_sources=unverified,
+            )
+            entries = {key: entry for (key, where), (entry, _) in view.items() if where == "global"}
+            summary = PermissionSummary("5.3", fact, entries)
+            for name, arn in sorted(summary.identities.items()):
+                identifier = arn or name
+                if not selected("identity", "global", identifier):
+                    continue
+                count = summary.totals(summary.by_identity[name])
+                if not count.signals and not count.gaps:
+                    continue
+                accepted = count.signals > 0
+                considered += int(accepted)
+                excluded += int(not accepted)
+                problem, matching = summary.filtered(identity=name, policy=None, family=None)
+                keys = (
+                    {key for _, sources in matching for key in sources}
+                    if problem is None
+                    else set()
+                )
+                origins = (
+                    Origin(view[(key, "global")][1], key, "global")
+                    for key in sorted(keys)
+                    if (key, "global") in view
+                )
+                rows.append(
+                    cited(
+                        f"{t('considered') if accepted else t('excluded')} | identity | global | "
+                        f"{identifier} | {t('broad_state') if accepted else t('missing')}",
+                        origins,
+                    )
+                )
+    if item.id == "8.1" and resource_type in (None, "identity"):
+        snapshot = current_snapshot(directory)
+        if snapshot is not None:
+            view, unverified = _verified_fact_view(
+                directory, snapshot, PERMISSIONS_LIMITS_EVIDENCE_KEYS
+            )
+            fact = run_fact(
+                PRIVILEGE_CHANGE_FACT,
+                get_phase("phase-5"),
+                view,
+                account_id=project.account_id,
+                unverified_sources=unverified,
+            )
+            for assignment in fact["assignments"]:
+                if not assignment["signals"]:
+                    continue
+                identifier = assignment.get("identity_arn")
+                if not isinstance(identifier, str) or not selected(
+                    "identity", "global", identifier
+                ):
+                    continue
+                considered += 1
+                keys = {
+                    assignment.get("assignment_evidence"),
+                    assignment.get("document", {}).get("evidence_key"),
+                }
+                origins = (
+                    Origin(view[(key, "global")][1], key, "global")
+                    for key in sorted(keys - {None})
+                    if (key, "global") in view
+                )
+                rows.append(
+                    cited(
+                        f"{t('considered')} | identity | global | {identifier} | "
+                        f"{t('privilege_state')}",
+                        origins,
+                    )
+                )
+            for _gap in fact["assignment_gaps"] if region in (None, "global") else ():
+                excluded += 1
+                rows.append(_FactRow(f"{t('excluded')} | identity | {t('missing')}"))
+    # The phase-5 evaluator supplies administrative signals, not a full-access verdict.
+    # Its assignment rows also make an identity a plausible starting position.
+    if identity is None or resource_type in (None, "identity", "administration"):
+        snapshot = current_snapshot(directory)
+        if snapshot is None:
+            excluded += 1
+            rows.append(_FactRow(f"{t('excluded')} | identity | {t('missing')}"))
+        else:
+            view, unverified = _verified_fact_view(
+                directory, snapshot, ADMINISTRATIVE_PERMISSIONS_EVIDENCE_KEYS
+            )
+            fact = run_fact(
+                ADMINISTRATIVE_PERMISSIONS_FACT,
+                get_phase("phase-5"),
+                view,
+                account_id=project.account_id,
+                partition=project.partition,
+                unverified_sources=unverified,
+            )
+            for principal in fact["identities"]:
+                identifier = principal.get("identity_arn")
+                if not isinstance(identifier, str) or not selected(
+                    "administration" if item.id == "8.2" else "identity", "global", identifier
+                ):
+                    continue
+                accepted = bool(principal["administrative_grants"])
+                considered += int(accepted)
+                excluded += int(not accepted)
+                keys = {"iam/authorization_details"}
+                keys.update(
+                    grant["document"]["evidence_key"]
+                    for grant in principal["administrative_grants"]
+                    if grant.get("document", {}).get("evidence_key")
+                )
+                origins = (
+                    Origin(view[(key, "global")][1], key, "global")
+                    for key in sorted(keys)
+                    if (key, "global") in view
+                )
+                unresolved = (
+                    fact["assignment_coverage"] != "complete"
+                    or principal["evaluated_request"]["grant_observation"] == "unknown"
+                )
+                state_label = (
+                    t("admin_state") if accepted else t("missing") if unresolved else t("no_signal")
+                )
+                rows.append(
+                    cited(
+                        f"{t('considered') if accepted else t('excluded')} | "
+                        f"{'administration' if item.id == '8.2' else 'identity'} | global | "
+                        f"{identifier} | {state_label}",
+                        origins,
+                    )
+                )
+            for _gap in fact["coverage_gaps"] if region in (None, "global") else ():
+                excluded += 1
+                rows.append(_FactRow(f"{t('excluded')} | identity | {t('missing')}"))
+    if (
+        item.id == "8.2"
+        and region in (None, "global")
+        and resource_type in (None, "account_administration")
+        and identity is None
+        and (resources is None or "account:administration" in resources)
+    ):
+        _signals, fact, view = _attack_admin_signals(directory, project)
+        keys = (
+            sorted(
+                {
+                    key
+                    for assignment in fact["assignments"]
+                    if assignment["signals"]
+                    for key in (
+                        assignment.get("assignment_evidence"),
+                        assignment.get("document", {}).get("evidence_key"),
+                    )
+                    if (key, "global") in view
+                }
+            )
+            if fact is not None
+            else []
+        )
+        if keys:
+            considered += 1
+            origins = (
+                Origin(view[(key, "global")][1], key, "global")
+                for key in keys
+                if (key, "global") in view
+            )
+            rows.append(
+                cited(
+                    f"{t('considered')} | account_administration | global | "
+                    f"account:administration | {t('account_admin')} | {t('admin_state')}",
+                    origins,
+                )
+            )
+        elif fact is not None and fact["coverage"] != "complete":
+            excluded += 1
+            rows.append(_FactRow(f"{t('excluded')} | account_administration | {t('missing')}"))
+    details = _pack_item_facts(
+        item,
+        rows or [_FactRow(t("no_rows"))],
+        heading=f"{item.id} | {get_item_title(item.id, language)}",
+    )
+    summary = [
+        _FactRow(t("summary", considered=considered, excluded=excluded, pages=1 + len(details))),
+        _FactRow(t("plan_limits")),
+        _FactRow(t("filters")),
+    ]
+    if item.id == "8.2":
+        summary.append(_FactRow(t("admin_limit")))
+    summary.extend(rows[:2])
+    return _render_item_page(
+        item,
+        [summary, *details],
+        page,
+        project.account_id,
+        heading=f"{item.id} | {get_item_title(item.id, language)}",
+        language=language,
+    )
+
+
 def _data_store_inventory_pages(
     directory, item, project, page, *, region, resource_type, resources
 ):
@@ -3899,6 +7652,48 @@ def _shared_account_pages(
         return _FactRow(" | ".join([_safe_text(body), *tokens]), emitted=frozenset(tokens))
 
     review = _shared_account_sources(directory, project)
+    trust_note = _FactRow(text("iam_trust_unavailable"))
+    trust_view = current_snapshot(directory)
+    if trust_view is not None:
+        verified, unverified = _verified_fact_view(
+            directory, trust_view, CROSS_ACCOUNT_TRUST_EVIDENCE_KEYS
+        )
+        scoped = _verified_trust_scope(directory, verified, project)
+        trust_entries = {
+            key: entry for (key, region), (entry, _) in verified.items() if region == "global"
+        }
+        if AUTHORIZATION_KEY in scoped:
+            from drystone.facts.iam.cross_account_trust import _organization_context
+            from drystone.facts.iam.external_access import external_access
+
+            context, _, _ = _organization_context(
+                trust_entries, project.account_id, project.partition, scoped, unverified
+            )
+            fact = external_access(
+                trust_entries,
+                management_account_id=context.get("management_account_id"),
+                management_evidence_keys=tuple(context.get("management_evidence_keys", ())),
+            )
+            counts = fact["account_counts"]
+            origins = [
+                Origin(verified[key, "global"][1], key, "global")
+                for key in fact["evidence_keys"]
+                if (key, "global") in verified
+            ]
+            tokens = _citation_footer(origins).split()
+            trust_note = _FactRow(
+                " | ".join(
+                    [
+                        text(
+                            "iam_trust_counts",
+                            total=counts["cross_account_total_including_management"],
+                            management=counts["within_organization"],
+                        ),
+                        *tokens,
+                    ]
+                ),
+                emitted=frozenset(tokens),
+            )
     visible = [
         row
         for row in review.rows
@@ -3918,6 +7713,7 @@ def _shared_account_pages(
                 accounts=len({r.account for r in visible}),
             )
         ),
+        trust_note,
         *(
             _FactRow(text(label))
             for label in ("filters", "public", "limits", "out_of_scope", "findings")
@@ -4321,7 +8117,17 @@ def _propose_key_policy_findings(directory, project):
 
 
 def _store_access_routes_pages(
-    directory, item, project, page, *, region, resource_type, resources, identity, route
+    directory,
+    item,
+    project,
+    page,
+    *,
+    region,
+    resource_type,
+    resources,
+    identity,
+    route,
+    grouped=False,
 ):
     language = resolve_project_language(project.language)
 
@@ -4371,6 +8177,23 @@ def _store_access_routes_pages(
     review = data_routes.store_access_routes(
         stores, iam, evidence["data_access_sources"], settings, changes, **scope
     )
+    if grouped:
+        grouped_rows = defaultdict(set)
+        for store in stores:
+            for signal in review.routes[data_routes.store_key(store)]:
+                name = review.identities.get(signal.identity, signal.identity)
+                if data_routes.iam_identity(name):
+                    grouped_rows[name].update(data_routes.capture_origins(*store.sources))
+                    grouped_rows[name].update(signal.origins)
+        limits = [f"7.5: {len(review.gaps)} route gaps"]
+        limits.extend(
+            f"7.5: {row.kind} {row.status}"
+            for row in (inventory.scope, *inventory.coverage)
+            if row.status not in ("collected", "collected_empty")
+        )
+        if workload_reason:
+            limits.append(f"7.5: {workload_reason}")
+        return grouped_rows, limits
     heading = f"{item.id} | {get_item_title(item.id, language)}"
 
     def cited(body, *origins):
@@ -4978,6 +8801,63 @@ def _store_encryption_pages(directory, item, project, page, *, region, resource_
         )
         if unknown_certs:
             summary.append(_FactRow(text("unknown_certs", count=unknown_certs)))
+    viewer_rows = []
+    if not rest:
+        cf_key = GLOBAL_EDGE_KEYS[0]
+        captures, _ = current_full_regional_sources(
+            directory,
+            cf_key,
+            account_id=project.account_id,
+            partition=project.partition,
+            global_key=True,
+        )
+        capture = next(iter(captures), None)
+        summary.append(_FactRow(text("transit.viewer_limit")))
+        if capture is None or capture.status != "collected" or capture.entry is None:
+            summary.append(_FactRow(text("transit.viewer_missing")))
+        else:
+            view = {(cf_key, "global"): (capture.entry, capture.snapshot)}
+            candidates = list(cloudfront_tls_rows(view))
+            selected_viewers = [
+                row
+                for row in candidates
+                if region in (None, "global")
+                and resource_type is None
+                and (selected is None or row["values"]["resource"] in selected)
+            ]
+            summary.append(
+                cited(
+                    text(
+                        "transit.viewer_summary",
+                        count=len(selected_viewers),
+                        encrypted=sum(
+                            row["values"]["viewer_leg"] == "encrypted" for row in selected_viewers
+                        ),
+                        plaintext=sum(
+                            row["values"]["viewer_leg"] == "not_encrypted"
+                            for row in selected_viewers
+                        ),
+                        unknown=sum(
+                            row["values"]["viewer_leg"] == "not_checked" for row in selected_viewers
+                        ),
+                    ),
+                    capture,
+                )
+            )
+            viewer_rows = [
+                cited(
+                    text(
+                        "transit.viewer_row",
+                        resource=row["values"]["resource"],
+                        leg=engine_text(
+                            f"exposure.edge.viewer_leg.{row['values']['viewer_leg']}", language
+                        ),
+                        policies=", ".join(row["values"]["viewer_policies"]) or "—",
+                    ),
+                    capture,
+                )
+                for row in selected_viewers
+            ]
     if review.not_applicable and all(value is None for value in (region, resource_type, resources)):
         witnesses = [row.source for row in review.coverage if row.kind in ("regions", "s3_bucket")]
         summary.append(cited(text("not_applicable"), *witnesses))
@@ -5030,7 +8910,7 @@ def _store_encryption_pages(directory, item, project, page, *, region, resource_
         )
         for row in review.coverage
     ]
-    details = _pack_item_facts(item, chain(rows, defaults, coverage), heading=heading)
+    details = _pack_item_facts(item, chain(rows, defaults, viewer_rows, coverage), heading=heading)
     summary.append(
         _FactRow(engine_text("data.inventory.details", language, total=1 + len(details)))
     )
@@ -5713,6 +9593,929 @@ def _propose_credential_findings(directory, project):
     return engine_text(f"data.credentials.{notice}", language) if notice else None
 
 
+_DETECTION_TYPES = {
+    detection.COVERAGE_ITEM: (
+        "guardduty",
+        "securityhub",
+        "config",
+        "config_delivery",
+        "config_aggregator",
+    ),
+    detection.FINDINGS_ITEM: ("guardduty", "securityhub", "config_rules"),
+}
+_DETECTION_CATEGORY = "detection_service_off"
+_DETECTION_STATES = {"enabled", "not_enabled", "unknown", "not_configured", "delivering", "failing"}
+
+
+def _detection_sources(directory, project, keys):
+    scope = {"account_id": project.account_id, "partition": project.partition}
+    _, inventory = current_account_inventory_sources(
+        directory, **scope, global_keys=(DATA_STORE_REGIONS,), regional_keys=()
+    )
+    sources = {}
+    for key in keys:
+        rows, _ = current_full_regional_sources(directory, key, **scope)
+        sources.update(((key, row.region), row) for row in rows)
+    region_source = inventory.get(
+        (DATA_STORE_REGIONS, "global"), RegionalCaptureEvidence("global", "not_collected")
+    )
+    confirmed = current_full_capture_regions(directory, **scope)
+    return sources, region_source, confirmed
+
+
+def _present(src, *keys):
+    """Saved sources for the given keys in one region; absent keys are simply not cited."""
+    return [src[key] for key in keys if key in src]
+
+
+def _detection_text(language):
+    def text(key, **values):
+        return engine_text(f"detection.{key}", language, **values)
+
+    return text
+
+
+def _detection_label(text, key):
+    return text(f"state.{key}") if key in _DETECTION_STATES else text(f"status.{key}")
+
+
+def _detection_pairs(pairs, text):
+    shown = [f"{label}={count}" for label, count in pairs if count]
+    return ", ".join(shown) if shown else text("none")
+
+
+def _detection_coverage_rows(review, region, resource_type, text):
+    rows = []
+    for current in review.regions:
+        if region not in (None, current.region):
+            continue
+        src = current.sources
+
+        if resource_type in (None, "guardduty"):
+            features = ", ".join(current.guard[1]) or text("none")
+            body = text(
+                "row.guard",
+                region=current.region,
+                state=_detection_label(text, current.guard[0]),
+                features=features,
+            )
+            rows.append(_discovery_cited(body, *_present(src, detection.GUARD)))
+        if resource_type in (None, "securityhub"):
+            body = text(
+                "row.hub",
+                region=current.region,
+                state=_detection_label(text, current.hub[0]),
+                ready=current.hub[1],
+            )
+            rows.append(_discovery_cited(body, *_present(src, detection.HUB)))
+        if resource_type in (None, "config"):
+            body = text(
+                "row.recorder",
+                region=current.region,
+                state=_detection_label(text, current.recorder),
+            )
+            rows.append(_discovery_cited(body, *_present(src, detection.RECORDERS)))
+        if resource_type in (None, "config_delivery"):
+            body = text(
+                "row.delivery",
+                region=current.region,
+                state=_detection_label(text, current.delivery[0]),
+                channels=current.delivery[1],
+            )
+            rows.append(_discovery_cited(body, *_present(src, detection.DELIVERY)))
+        if resource_type in (None, "config_aggregator"):
+            body = text(
+                "row.aggregator",
+                region=current.region,
+                count=current.aggregators[0],
+                all_regions=text("yes" if current.aggregators[1] else "no"),
+            )
+            rows.append(_discovery_cited(body, *_present(src, detection.AGGREGATORS)))
+        if resource_type is None:
+            resources = (
+                text("row.resources_count", count=current.resources)
+                if current.resources
+                else text("row.resources_none")
+            )
+            if current.resources is None:
+                resources = text("status.unknown")
+            rows.append(
+                _discovery_cited(
+                    text("row.resources", region=current.region, state=resources),
+                    *_present(src, *detection.RESOURCE_KEYS),
+                )
+            )
+            for key, status in current.limits:
+                rows.append(
+                    _FactRow(
+                        text(
+                            "row.limit",
+                            region=current.region,
+                            evidence=key,
+                            status=_detection_label(text, status),
+                        )
+                    )
+                )
+    return rows
+
+
+def _detection_findings_rows(review, region, resource_type, text):
+    rows = []
+    for current in review.regions:
+        if region not in (None, current.region):
+            continue
+        src = current.sources
+
+        if resource_type in (None, "guardduty") and current.guard is not None:
+            detectors, counts = current.guard
+            body = text(
+                "row.findings_guard",
+                region=current.region,
+                detectors=detectors,
+                counts=_detection_pairs(counts, text),
+            )
+            rows.append(_discovery_cited(body, *_present(src, detection.GUARD_STATS)))
+        if resource_type in (None, "securityhub") and current.hub_open is not None:
+            body = text(
+                "row.findings_hub",
+                region=current.region,
+                open=_detection_pairs(current.hub_open, text),
+                high_ages=_detection_pairs(current.hub_open_high_ages, text),
+                types=_detection_pairs(current.hub_types, text),
+                workflows=_detection_pairs(current.hub_workflows, text),
+                ages=_detection_pairs(current.hub_ages, text),
+            )
+            rows.append(_discovery_cited(body, *_present(src, detection.FINDINGS)))
+        if resource_type in (None, "config_rules") and current.rules is not None:
+            body = text(
+                "row.findings_rules",
+                region=current.region,
+                counts=_detection_pairs(current.rules, text),
+            )
+            rows.append(_discovery_cited(body, *_present(src, detection.RULES)))
+        if resource_type is None:
+            for key, status in current.limits:
+                rows.append(
+                    _FactRow(
+                        text(
+                            "row.limit",
+                            region=current.region,
+                            evidence=key,
+                            status=_detection_label(text, status),
+                        )
+                    )
+                )
+    return rows
+
+
+def _detection_tail(item, heading, summary, details, preview, language, page, project):
+    text = _detection_text(language)
+    detail_pages = _pack_item_facts(item, details, heading=heading, compact=True) if details else []
+    if detail_pages:
+        summary.append(_FactRow(text("details", total=1 + len(detail_pages))))
+
+    def size(rows):
+        return len(heading) + sum(len(row.body) + 1 for row in rows)
+
+    for row in preview:
+        if size([*summary, row]) > _EVIDENCE_PAGE_PAYLOAD:
+            break
+        summary.append(row)
+    return _render_item_page(
+        item, [summary, *detail_pages], page, project.account_id, heading=heading, language=language
+    )
+
+
+def _detection_pages(directory, item, project, page, *, region, resource_type):
+    language = resolve_project_language(project.language)
+    text = _detection_text(language)
+    coverage = item.id == detection.COVERAGE_ITEM
+    keys = (
+        (*detection.COVERAGE_KEYS, *detection.RESOURCE_KEYS) if coverage else detection.FINDING_KEYS
+    )
+    sources, scope, confirmed = _detection_sources(directory, project, keys)
+    if coverage:
+        review = detection.detection_coverage(sources, scope, confirmed=confirmed)
+        rows = _detection_coverage_rows(review, region, resource_type, text)
+        summary_text = text(
+            "coverage.summary_in_scope",
+            regions=len(review.regions),
+            guard=sum(1 for current in review.regions if current.guard[0] == "enabled"),
+            hub=sum(1 for current in review.regions if current.hub[0] == "enabled"),
+            recorder=sum(1 for current in review.regions if current.recorder == "enabled"),
+            gaps=sum(
+                1 for current in review.regions if current.resources and current.off_services()
+            ),
+        )
+        filters, limits = text("coverage.filters"), text("coverage.limits")
+    else:
+        review = detection.detection_findings(sources, scope, confirmed=confirmed)
+        rows = _detection_findings_rows(review, region, resource_type, text)
+        open_high = sum(
+            count
+            for current in review.regions
+            for label, count in (current.hub_open or ())
+            if label in ("CRITICAL", "HIGH")
+        )
+        open_high += sum(
+            count
+            for current in review.regions
+            for label, count in (current.guard[1] if current.guard else ())
+            if label in ("CRITICAL", "HIGH")
+        )
+        noncompliant = sum(
+            count
+            for current in review.regions
+            for label, count in (current.rules or ())
+            if label == "NON_COMPLIANT"
+        )
+        summary_text = text(
+            "findings.summary", rows=len(rows), high=open_high, noncompliant=noncompliant
+        )
+        filters, limits = text("findings.filters"), text("findings.limits")
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = [_FactRow(summary_text), _FactRow(filters), _FactRow(limits)]
+    summary.extend(_scope_rows(_logsrc_text(language), review.regions, review.out_of_scope))
+    if not rows:
+        summary.append(_FactRow(text("no_rows")))
+    return _detection_tail(item, heading, summary, rows, rows[:2], language, page, project)
+
+
+def _propose_detection_gaps(directory, project):
+    """Append one provisional medium finding per region with a service off and resources."""
+
+    class SkipProposal(ValueError):
+        pass
+
+    sources, scope, confirmed = _detection_sources(
+        directory, project, (*detection.COVERAGE_KEYS, *detection.RESOURCE_KEYS)
+    )
+    review = detection.detection_coverage(sources, scope, confirmed=confirmed)
+    language = resolve_project_language(project.language)
+    text = _detection_text(language)
+    for current in review.regions:
+        off = current.off_services()
+        if not off or not current.resources:
+            continue
+        services = ", ".join(detection.SERVICES[name] for name in off)
+        description = text(
+            "proposal.row", region=current.region, services=services, count=current.resources
+        )
+        citations = tuple(
+            dict.fromkeys(
+                SnapshotCitation(
+                    snapshot=source.snapshot, key=source.entry.key, region=source.region
+                )
+                for source in current.sources.values()
+                if source.snapshot and source.entry
+            )
+        )
+
+        def guard(view, description=description):
+            if any(
+                isinstance(entry, ProposedFinding)
+                and entry.phase_id == "phase-9"
+                and entry.category == _DETECTION_CATEGORY
+                and entry.description == description
+                for entry in view.entries
+            ):
+                raise SkipProposal
+
+        with suppress(SkipProposal):
+            append(
+                directory,
+                {
+                    "type": "proposed_finding",
+                    "origin": "engine_proposed",
+                    "category": _DETECTION_CATEGORY,
+                    "phase_id": "phase-9",
+                    "item_id": detection.COVERAGE_ITEM,
+                    "severity": "medium",
+                    "title": text("proposal.title"),
+                    "description": description,
+                    "citations": citations,
+                },
+                guard=guard,
+            )
+
+
+def _service_topic_state(data, token, topic_token):
+    """Only a complete, well-formed SNS region can prove an absent subscription."""
+    if not isinstance(data, (list, tuple)) or not isinstance(token, str) or len(token) != 64:
+        return None
+    matches = []
+    for row in data:
+        if not isinstance(row, Mapping) or not isinstance(row.get("TopicArn"), str):
+            return None
+        if topic_token(row["TopicArn"]) == token:
+            matches.append(row)
+    if len(matches) > 1:
+        return None
+    if not matches:
+        return "unconfirmed"
+    subscriptions = matches[0].get("Subscriptions")
+    if not isinstance(subscriptions, (list, tuple)):
+        return None
+    for sub in subscriptions:
+        if (
+            not isinstance(sub, Mapping)
+            or sub.get("State") not in ("confirmed", "pending", "unknown")
+            or not isinstance(sub.get("Protocol"), str)
+            or type(sub.get("Count")) is not int
+            or sub["Count"] < 1
+        ):
+            return None
+    return (
+        "confirmed" if any(sub["State"] == "confirmed" for sub in subscriptions) else "unconfirmed"
+    )
+
+
+def _service_event_pages(directory, item, project, page, *, region, resource_type):
+    from drystone.collect.aws.directory_event_topics import KEY as DS_KEY
+    from drystone.collect.aws.rds_event_subscriptions import KEY, topic_token
+
+    language = resolve_project_language(project.language)
+    es = language == "es"
+    sources, scope, confirmed = _detection_sources(
+        directory, project, (KEY, DS_KEY, alert_chain.TOPICS)
+    )
+    from drystone.facts.data_store_inventory import confirmed_region_scope, enabled_region_coverage
+
+    captured = {r for _, r in sources}
+    if confirmed:
+        enabled, status, outside = confirmed_region_scope(scope, confirmed)
+    else:
+        enabled, status = enabled_region_coverage(scope, captured)
+        outside = ()
+    regions = sorted(enabled | captured)
+    rows = []
+    limits = []
+    counts = {"total": 0, "confirmed": 0, "unconfirmed": 0, "external": 0, "unchecked": 0}
+    ds_counts = {
+        "regions_with_directories": 0,
+        "total": 0,
+        "confirmed": 0,
+        "unconfirmed": 0,
+        "external": 0,
+        "unchecked": 0,
+    }
+    if status != "collected":
+        limits.append(("global", "inventory/regions", status))
+    for current in regions:
+        event = sources.get((KEY, current))
+        sns = sources.get((alert_chain.TOPICS, current))
+        if (
+            event is None
+            or event.status != "collected"
+            or not event.entry
+            or not isinstance(event.entry.data, (list, tuple))
+        ):
+            limits.append((current, KEY, event.status if event else "not_collected"))
+            continue
+        for observation in event.entry.data:
+            if not isinstance(observation, Mapping):
+                limits.append((current, KEY, "malformed"))
+                continue
+            counts["total"] += 1
+            if observation.get("topic") == "external":
+                state = "external"
+            elif (
+                sns is None
+                or sns.status != "collected"
+                or not sns.entry
+                or not isinstance(sns.entry.data, (list, tuple))
+            ):
+                state = "unchecked"
+                limits.append((current, alert_chain.TOPICS, sns.status if sns else "not_collected"))
+            else:
+                state = _service_topic_state(
+                    sns.entry.data, observation.get("topic_token"), topic_token
+                )
+                if state is None:
+                    state = "unchecked"
+                    limits.append((current, alert_chain.TOPICS, "malformed"))
+            counts[state] += 1
+            if region not in (None, current) or resource_type not in (
+                None,
+                observation.get("source_type"),
+            ):
+                continue
+            label = {
+                "confirmed": "confirmada" if es else "confirmed",
+                "unconfirmed": "sin confirmación" if es else "no confirmed subscription",
+                "external": "externo" if es else "external",
+                "unchecked": "sin comprobar" if es else "not checked",
+            }[state]
+            body = (
+                f"{current}: {'activo' if observation.get('enabled') else 'inactivo'}"
+                if es
+                else f"{current}: {'enabled' if observation.get('enabled') else 'disabled'}"
+            )
+            topic_label = (
+                observation.get("topic_account_id") or observation.get("topic_alias")
+                if state == "external"
+                else ("propio" if es else "own")
+            )
+            body += (
+                f"; {observation.get('source_type')}; {observation.get('source_count')} "
+                f"{'orígenes' if es else 'sources'}; "
+                f"{', '.join(observation.get('categories', []))}; {topic_label}; {label}"
+            )
+            rows.append(
+                _discovery_cited(
+                    body, *([event, sns] if state in ("confirmed", "unconfirmed") else [event])
+                )
+            )
+    for current in regions:
+        event = sources.get((DS_KEY, current))
+        sns = sources.get((alert_chain.TOPICS, current))
+        if (
+            event is None
+            or event.status != "collected"
+            or not event.entry
+            or not isinstance(event.entry.data, Mapping)
+        ):
+            limits.append((current, DS_KEY, event.status if event else "not_collected"))
+            continue
+        data = event.entry.data
+        if not isinstance(data.get("has_directories"), bool) or not isinstance(
+            data.get("topics"), (list, tuple)
+        ):
+            limits.append((current, DS_KEY, "malformed"))
+            continue
+        ds_counts["regions_with_directories"] += int(data["has_directories"])
+        if (
+            not data["has_directories"]
+            and region in (None, current)
+            and resource_type in (None, "directory")
+        ):
+            rows.append(
+                _discovery_cited(
+                    f"{current}: " + ("sin directorios" if es else "no directories"), event
+                )
+            )
+        for observation in data["topics"]:
+            if not isinstance(observation, Mapping):
+                limits.append((current, DS_KEY, "malformed"))
+                continue
+            ds_counts["total"] += 1
+            if observation.get("topic") == "external":
+                state = "external"
+            elif (
+                sns is None
+                or sns.status != "collected"
+                or not sns.entry
+                or not isinstance(sns.entry.data, (list, tuple))
+            ):
+                state = "unchecked"
+                limits.append((current, alert_chain.TOPICS, sns.status if sns else "not_collected"))
+            else:
+                state = _service_topic_state(
+                    sns.entry.data, observation.get("topic_token"), topic_token
+                )
+                if state is None:
+                    state = "unchecked"
+                    limits.append((current, alert_chain.TOPICS, "malformed"))
+            ds_counts[state] += 1
+            if region not in (None, current) or resource_type not in (None, "directory"):
+                continue
+            label = {
+                "confirmed": "confirmada" if es else "confirmed",
+                "unconfirmed": "sin confirmación" if es else "no confirmed subscription",
+                "external": "externo" if es else "external",
+                "unchecked": "sin comprobar" if es else "not checked",
+            }[state]
+            body = (
+                f"{current}: Directory Service; "
+                + ("activo" if observation.get("enabled") else "inactivo")
+                if es
+                else f"{current}: Directory Service; "
+                + ("enabled" if observation.get("enabled") else "disabled")
+            )
+            topic_label = (
+                observation.get("topic_account_id") or observation.get("topic_alias")
+                if state == "external"
+                else ("propio" if es else "own")
+            )
+            body += f"; {topic_label}; {label}"
+            rows.append(
+                _discovery_cited(
+                    body, *([event, sns] if state in ("confirmed", "unconfirmed") else [event])
+                )
+            )
+    for current, key, state in dict.fromkeys(limits):
+        rows.append(_FactRow(f"{current}: {key}: {state} ({'límite' if es else 'limit'})"))
+    labels = (
+        {
+            "regions_with_directories": "regiones_con_directorios",
+            "total": "total",
+            "confirmed": "confirmadas",
+            "unconfirmed": "sin_confirmación",
+            "external": "externas",
+            "unchecked": "sin_comprobar",
+        }
+        if es
+        else {}
+    )
+    summary = [
+        _FactRow(
+            ("Notificaciones RDS" if es else "RDS notifications")
+            + ": "
+            + ", ".join(f"{labels.get(key, key)}={value}" for key, value in counts.items())
+        ),
+        _FactRow(
+            ("Directory Service: " if not es else "Servicio de directorio: ")
+            + ", ".join(f"{labels.get(key, key)}={value}" for key, value in ds_counts.items())
+        ),
+        _FactRow(
+            "Filtros: región exacta y tipo de origen (directory para Directory Service)."
+            if es
+            else "Filters: exact region and source type (directory for Directory Service)."
+        ),
+        _FactRow("Límites: " if es else "Limits: " + ""),
+    ]
+    summary[-1] = _FactRow(
+        ("Límites: " if es else "Limits: ")
+        + (
+            "; ".join(f"{r}: {key}: {s}" for r, key, s in dict.fromkeys(limits))
+            or ("ninguno" if es else "none")
+        )
+    )
+    summary.extend(_scope_rows(_logsrc_text(language), regions, outside))
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    return _detection_tail(item, heading, summary, rows, [], language, page, project)
+
+
+_ALERT_ITEMS = (alert_chain.ITEM_ALARMS, alert_chain.ITEM_TOPICS, alert_chain.ITEM_LEAD)
+_ALERT_STATUSES = ("not_collected", "access_denied", "error", "malformed", "service_disabled")
+
+
+def _alert_text(language):
+    def text(key, **values):
+        return engine_text(f"alert.{key}", language, **values)
+
+    return text
+
+
+def _alert_status(text, status):
+    return text(f"status.{status}") if status in _ALERT_STATUSES else text("status.unknown")
+
+
+def _alert_limit_rows(review, region, text):
+    return [
+        _FactRow(
+            text(
+                "row.limit",
+                region=current,
+                evidence=key,
+                status=_alert_status(text, status),
+            )
+        )
+        for current, key, status in review.limits
+        if region in (None, current)
+    ]
+
+
+def _alert_family_rows(review, region, family, text):
+    rows = _alert_limit_rows(review, region, text) if family is None else []
+    limited = {current for current, _, _ in review.limits}
+    for current_region in review.regions:
+        if region not in (None, current_region):
+            continue
+        src = {
+            key: review.sources[key, current_region]
+            for key in alert_chain.CHAIN_KEYS
+            if (key, current_region) in review.sources
+        }
+        for name in alert_chain.FAMILIES:
+            if family not in (None, name):
+                continue
+            label = text(f"family.{name}")
+            found = [c for c in review.chains if c.region == current_region and c.family == name]
+            if not found and current_region not in limited:
+                rows.append(
+                    _discovery_cited(
+                        text("row.family_missing", family=label, region=current_region),
+                        *_present(src, alert_chain.FILTERS),
+                    )
+                )
+            for item_chain in found:
+                root = text("yes" if item_chain.root else "no")
+                rows.append(
+                    _discovery_cited(
+                        text("row.pattern", family=label, region=current_region, root=root),
+                        *_present(src, alert_chain.FILTERS),
+                    )
+                )
+                rows.append(
+                    _discovery_cited(
+                        text(
+                            "row.alarm",
+                            family=label,
+                            region=current_region,
+                            state=text(f"alarm.{item_chain.alarm}"),
+                        ),
+                        *_present(src, alert_chain.ALARMS),
+                    )
+                )
+                rows.append(
+                    _discovery_cited(
+                        text(
+                            "row.action",
+                            family=label,
+                            region=current_region,
+                            action=text(f"action.{item_chain.action}"),
+                            covered=text("yes" if item_chain.covered else "no"),
+                        ),
+                        *_present(src, alert_chain.ALARMS),
+                    )
+                )
+                if item_chain.action == "topic":
+                    rows.append(
+                        _discovery_cited(
+                            text(
+                                "row.subscription",
+                                family=label,
+                                region=current_region,
+                                confirmed_label=text("count.confirmed"),
+                                confirmed=item_chain.confirmed,
+                                pending_label=text("count.pending"),
+                                pending=item_chain.pending,
+                            ),
+                            *_present(src, alert_chain.TOPICS),
+                        )
+                    )
+    return rows
+
+
+def _alert_topic_rows(review, region, text):
+    rows = _alert_limit_rows(review, region, text)
+    for topic in review.topics:
+        if region not in (None, topic.region):
+            continue
+        flags = []
+        if topic.confirmed == 0:
+            flags.append(text("topic.none"))
+        elif topic.confirmed == 1 and topic.links:
+            flags.append(text("topic.single"))
+        if not topic.links:
+            flags.append(text("topic.unlinked"))
+        body = text(
+            "row.topic",
+            region=topic.region,
+            name=topic.name,
+            confirmed_label=text("count.confirmed"),
+            confirmed=topic.confirmed,
+            pending_label=text("count.pending"),
+            pending=topic.pending,
+            links=topic.links,
+            flags=", ".join(flags),
+        )
+        rows.append(_discovery_cited(body, topic.source) if topic.source else _FactRow(body))
+    for current, count in review.outside.items():
+        if region not in (None, current):
+            continue
+        alarm_source = review.sources.get((alert_chain.ALARMS, current))
+        rows.append(
+            _discovery_cited(
+                text("row.outside", region=current, count=count),
+                *([alarm_source] if alarm_source else []),
+            )
+        )
+    return rows
+
+
+def _alert_lead_rows(review, text):
+    topics = len(review.topics)
+    confirmed = sum(1 for topic in review.topics if topic.confirmed)
+    chains = sum(1 for chain in review.chains if chain.covered)
+    cited = [source for source in review.sources.values() if source.snapshot and source.entry]
+    return [
+        _discovery_cited(
+            text("lead.summary"),
+            *cited,
+        ),
+        _discovery_cited(
+            text("lead.counts", confirmed=confirmed, topics=topics, chains=chains),
+            *cited,
+        ),
+    ]
+
+
+def _alert_pages(directory, item, project, page, *, region, resource_type):
+    language = resolve_project_language(project.language)
+    text = _alert_text(language)
+    sources, scope, confirmed = _detection_sources(directory, project, alert_chain.CHAIN_KEYS)
+    review = alert_chain.alert_chains(
+        sources,
+        scope,
+        account_id=project.account_id,
+        partition=project.partition,
+        confirmed=confirmed,
+    )
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    if item.id == alert_chain.ITEM_ALARMS:
+        covered = {chain.family for chain in review.chains if chain.covered}
+        summary_rows = [
+            _FactRow(
+                text(
+                    "summary.alarm",
+                    covered=len(covered),
+                    total=len(alert_chain.FAMILIES),
+                    root=text("yes" if any(c.root and c.covered for c in review.chains) else "no"),
+                    logging=text(
+                        "yes" if any(c.trail and c.covered for c in review.chains) else "no"
+                    ),
+                    reach=sum(1 for chain in review.chains if chain.reaches_confirmed),
+                )
+            ),
+            _FactRow(text("filters.alarm")),
+            _FactRow(text("limits.alarm")),
+            _FactRow(text("limits.negated")),
+        ]
+        if any(chain.unverifiable for chain in review.chains):
+            summary_rows.append(_FactRow(text("limits.unverified")))
+        rows = _alert_family_rows(review, region, resource_type, text)
+    elif item.id == alert_chain.ITEM_TOPICS:
+        summary_rows = [
+            _FactRow(
+                text(
+                    "summary.topic",
+                    topics=len(review.topics),
+                    confirmed=sum(1 for topic in review.topics if topic.confirmed),
+                    none=sum(1 for topic in review.topics if not topic.confirmed),
+                    single=sum(
+                        1 for topic in review.topics if topic.confirmed == 1 and topic.links
+                    ),
+                    outside=sum(review.outside.values()),
+                )
+            ),
+            _FactRow(text("filters.topic")),
+            _FactRow(text("limits.topic")),
+        ]
+        rows = _alert_topic_rows(review, region, text)
+    else:
+        summary_rows = [
+            _FactRow(text("lead.notice")),
+            _FactRow(text("filters.lead")),
+            _FactRow(text("limits.lead")),
+        ]
+        rows = _alert_lead_rows(review, text)
+    summary_rows.extend(_scope_rows(_logsrc_text(language), review.regions, review.out_of_scope))
+    if not rows:
+        summary_rows.append(_FactRow(text("no_rows")))
+    return _detection_tail(item, heading, summary_rows, rows, rows[:2], language, page, project)
+
+
+def _propose_alert_chain_gaps(directory, project):
+    """Append one provisional medium finding per uncovered target, only with complete evidence."""
+
+    class SkipProposal(ValueError):
+        pass
+
+    sources, scope, confirmed = _detection_sources(directory, project, alert_chain.CHAIN_KEYS)
+    review = alert_chain.alert_chains(
+        sources,
+        scope,
+        account_id=project.account_id,
+        partition=project.partition,
+        confirmed=confirmed,
+    )
+    language = resolve_project_language(project.language)
+    text = _alert_text(language)
+    citations = tuple(
+        dict.fromkeys(
+            SnapshotCitation(snapshot=source.snapshot, key=source.entry.key, region=source.region)
+            for source in review.sources.values()
+            if source.snapshot and source.entry
+        )
+    )
+    for target, reason in alert_chain.proposed_gaps(review):
+        description = text(f"proposal.{reason}", target=text(f"target.{target}"))
+
+        def guard(view, description=description):
+            if any(
+                isinstance(entry, ProposedFinding)
+                and entry.phase_id == "phase-9"
+                and entry.category == alert_chain.CATEGORY
+                and entry.description == description
+                for entry in view.entries
+            ):
+                raise SkipProposal
+
+        with suppress(SkipProposal):
+            append(
+                directory,
+                {
+                    "type": "proposed_finding",
+                    "origin": "engine_proposed",
+                    "category": alert_chain.CATEGORY,
+                    "phase_id": "phase-9",
+                    "item_id": alert_chain.ITEM_ALARMS,
+                    "severity": "medium",
+                    "title": text("proposal.title", target=text(f"target.{target}")),
+                    "description": description,
+                    "citations": citations,
+                },
+                guard=guard,
+            )
+
+
+def _inventory_item_pages(item, view, project, page, *, region, resource_type):
+    """Keep inventory counts and coverage independently citable and bounded."""
+    language = resolve_project_language(project.language)
+
+    def text(en, es):
+        return en if language == "en" else es
+
+    entries = sorted(
+        (
+            (key, place, entry, snapshot)
+            for (key, place), (entry, snapshot) in view.items()
+            if key.startswith("inventory/") and key != "inventory/regions"
+        ),
+        key=lambda row: (row[1], row[0]),
+    )
+    regions = view.get(("inventory/regions", "global"))
+    if regions is None:
+        return _wrapped(
+            _FACT_SOURCE,
+            text(
+                "Limit: region inventory unavailable.",
+                "Límite: inventario de regiones no disponible.",
+            ),
+        )
+    if region is not None and region not in {place for _, place, _, _ in entries} | {"global"}:
+        return _wrapped(_FACT_SOURCE, text("No matching region.", "No hay región coincidente."))
+    if resource_type is not None and resource_type not in {
+        key.removeprefix("inventory/") for key, _, _, _ in entries
+    }:
+        return _wrapped(
+            _FACT_SOURCE, text("No matching resource type.", "No hay tipo de recurso coincidente.")
+        )
+    proposal = run_fact("drystone.facts.inventory:propose_inventory", get_phase("phase-1"), view)
+    selected = [
+        (key, place, entry, snapshot)
+        for key, place, entry, snapshot in entries
+        if (region is None or region == place)
+        and (resource_type is None or resource_type == key.removeprefix("inventory/"))
+    ]
+    limits = [
+        (key, place, entry.status.value)
+        for key, place, entry, _ in entries
+        if entry.status.value != "collected"
+    ]
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    summary = _FactRow(
+        text("Inventory: ", "Inventario: ")
+        + f"{len(selected)} / {len(entries)} "
+        + text(
+            "type-region entries. Detail starts on page 2. ",
+            "entradas de tipo y región. Detalle desde página 2. ",
+        )
+        + text(
+            "Limit: non-default counts exclude default VPC network objects; ",
+            "Límite: los recuentos excluyen objetos de red de VPC predeterminada; ",
+        )
+        + text(
+            "uncollected entries are unknown, not zero. ",
+            "las entradas no recogidas son desconocidas, no cero. ",
+        )
+        + text("Coverage gaps: ", "Brechas de cobertura: ")
+        + (
+            ", ".join(f"{key}@{place}: {status}" for key, place, status in limits)
+            if limits
+            else text("none recorded.", "ninguna registrada.")
+        )
+    )
+    # The complete coverage index can itself span pages; detail starts after it.
+    coverage = _pack_item_facts(item, (summary,), heading=heading)
+    rows = []
+    for key, place, entry, snapshot in selected:
+        counts = (
+            proposal["global_counts"]
+            if place == "global"
+            else proposal["non_default_regional_counts"].get(place, {})
+        )
+        count = counts.get(key)
+        value = str(count) if entry.status.value == "collected" and count is not None else "unknown"
+        citation = _citation_footer((Origin(snapshot, key, place),))
+        rows.append(
+            _FactRow(
+                f"{place} | {key.removeprefix('inventory/')} | {value} | {entry.status.value}",
+                citation,
+            )
+        )
+    details = _pack_item_facts(
+        item,
+        rows or [_FactRow(text("No matching entries.", "No hay entradas coincidentes."))],
+        heading=heading,
+    )
+    return _render_item_page(
+        item, coverage + details, page, project.account_id, heading=heading, language=language
+    )
+
+
 def _item_fact_heading(item: Item) -> str:
     return f"Item {item.id} | Evidence status and facts"
 
@@ -5763,6 +10566,81 @@ def _paginated_item_facts(item: Item, rows: Iterable[_FactRow], page: int, accou
     return _render_item_page(item, _pack_item_facts(item, rows), page, account_id)
 
 
+# Only set during a report's first page read. The context is propagated to sync MCP tools
+# by the in-memory transport, and reset after the call; conversational reads never cache.
+_REPORT_PAGE_CAPTURE: ContextVar[dict | None] = ContextVar("report_page_capture", default=None)
+_COMPUTE_SCOPE_ROW: ContextVar[_FactRow | None] = ContextVar("compute_scope_row", default=None)
+
+
+def _compute_inventory_scope_row(directory, project):
+    keys = (
+        "inventory/ec2_instances",
+        "inventory/lambda_functions",
+        "inventory/ecr_repositories",
+        "inventory/ecs_clusters",
+        "inventory/eks_clusters",
+    )
+    regions, sources = current_account_inventory_sources(
+        directory,
+        account_id=project.account_id,
+        partition=project.partition,
+        global_keys=(),
+        regional_keys=keys,
+    )
+    confirmed = set(
+        current_full_capture_regions(
+            directory, account_id=project.account_id, partition=project.partition
+        )
+    )
+    outside = [r for r in regions if r not in confirmed]
+    if not outside:
+        return None
+    totals = Counter()
+    missing = 0
+    origins = []
+    for region in outside:
+        for key in keys:
+            row = sources[key, region]
+            data = row.entry.data if row.entry is not None else None
+            if row.status != "collected" or not isinstance(data, Mapping):
+                missing += 1
+                continue
+            count = data.get("count")
+            if not isinstance(count, int) or count < 0:
+                missing += 1
+                continue
+            totals[key] += count
+            if row.snapshot:
+                origins.append(Origin(row.snapshot, key, region))
+    language = resolve_project_language(project.language)
+    body = engine_text(
+        "compute.outside_inventory",
+        language,
+        regions=len(outside),
+        missing=missing,
+        instances=totals[keys[0]],
+        functions=totals[keys[1]],
+        repositories=totals[keys[2]],
+        ecs=totals[keys[3]],
+        eks=totals[keys[4]],
+    )
+    # The full set is queryable through the evidence index; keep page one bounded.
+    cited = origins[:10]
+    return _FactRow(body, _citation_footer(cited))
+
+
+def render_report_cached_page(captured: dict, page: int) -> str:
+    """Render a later page from one report's already computed item facts."""
+    return _render_item_page(
+        captured["item"],
+        captured["pages"],
+        page,
+        captured["account_id"],
+        heading=captured["heading"],
+        language=captured["language"],
+    )
+
+
 def _render_item_page(
     item: Item,
     pages: list[list[_FactRow]],
@@ -5772,10 +10650,18 @@ def _render_item_page(
     heading: str | None = None,
     language: ProjectLanguage = "en",
 ) -> str:
+    capture = _REPORT_PAGE_CAPTURE.get()
+    if capture is not None:
+        capture.update(
+            item=item, pages=pages, account_id=account_id, heading=heading, language=language
+        )
     total = len(pages)
     if not 1 <= page <= total:
         return _wrapped(_FACT_SOURCE, engine_text("segmentation.page_range", language, total=total))
     selected = pages[page - 1]
+    scope_row = _COMPUTE_SCOPE_ROW.get() if item.id.startswith("6.") and page == 1 else None
+    if scope_row is not None:
+        selected = [*selected[:1], scope_row, *selected[1:]]
     emitted = frozenset(token for row in selected for token in row.emitted)
     content = _wrapped(
         _FACT_SOURCE,
@@ -5998,8 +10884,44 @@ def _segmentation_pages(
         summaries.append(
             _FactRow(text("summary", title=get_item_title(id_, language), regions=len(scope)))
         )
+        empty_filters = set()
+        if id_ == "3.9":
+            sources, reason = current_full_regional_sources(
+                directory,
+                "cloudwatch/metric_filters",
+                account_id=project.account_id,
+                partition=project.partition,
+            )
+            if not reason:
+                for saved in sources:
+                    if (
+                        saved.region in scope
+                        and saved.status == "collected"
+                        and saved.entry is not None
+                        and not saved.entry.data
+                    ):
+                        empty_filters.add(saved.region)
+                        summaries.append(
+                            _FactRow(
+                                text("filters_empty", region=saved.region),
+                                _citation_footer(
+                                    (
+                                        Origin(
+                                            saved.snapshot,
+                                            "cloudwatch/metric_filters",
+                                            saved.region,
+                                        ),
+                                    )
+                                ),
+                            )
+                        )
         for row in fact["coverage"]:
-            missing = ", ".join(row["values"]["unknown"]) or text("value.none")
+            unknown = row["values"]["unknown"]
+            if id_ == "3.9" and row["region"] in empty_filters:
+                unknown = tuple(key for key in unknown if key != "cloudwatch/metric_filters")
+                if not unknown:
+                    continue
+            missing = ", ".join(unknown) or text("value.none")
             coverage.append(
                 _FactRow(
                     text(
@@ -6292,12 +11214,23 @@ def _exposure_pages(directory, phase, item, view, page, project, *, region=None)
             if item is not None:
                 summaries.append(cited(t("storage.scope")))
         elif id_ == "2.7":
+            if fact["coverage"]:
+                summaries.append(
+                    cited(
+                        t("api.undetermined"),
+                        tuple(ref for row in fact["coverage"] for ref in row["evidence_keys"]),
+                    )
+                )
             summaries.append(
                 cited(
                     t(
                         "api.counts",
                         **{
-                            key: counts.get(key, 0)
+                            key: (
+                                t("count.undetermined")
+                                if key == "unauthenticated" and fact["coverage"]
+                                else counts.get(key, 0)
+                            )
                             for key in (
                                 "unauthenticated",
                                 "restricted",
@@ -6330,18 +11263,46 @@ def _exposure_pages(directory, phase, item, view, page, project, *, region=None)
             if proposed := proposed_managed_applicability(fact, language):
                 summaries.append(cited(*proposed))
         elif id_ == "2.9":
-            summaries.append(cited(t("policy.counts", **counts)))
+            if fact["limitations"]:
+                summaries.append(
+                    cited(
+                        t("policy.undetermined"),
+                        tuple(ref for row in fact["limitations"] for ref in row["evidence_keys"]),
+                    )
+                )
+            else:
+                summaries.append(cited(t("policy.counts", **counts)))
             for row in fact["limitations"]:
                 overview.append(
                     cited(t(f"policy.{row['kind']}", region=row["region"]), row["evidence_keys"])
                 )
         elif id_ == "2.10":
+            uncertain_origins = [
+                row
+                for row in fact["rows"]
+                if any(origin["bypass"] == "unknown" for origin in row["values"].get("origins", ()))
+            ]
+            if uncertain_origins or fact["coverage"]:
+                summaries.append(
+                    cited(
+                        t("edge.undetermined"),
+                        tuple(
+                            ref
+                            for row in (*uncertain_origins, *fact["coverage"])
+                            for ref in row["evidence_keys"]
+                        ),
+                    )
+                )
             summaries.append(
                 cited(
                     t(
                         "edge.counts",
                         **{
-                            key: counts.get(key, 0)
+                            key: (
+                                t("count.undetermined")
+                                if key == "bypassable" and (uncertain_origins or fact["coverage"])
+                                else counts.get(key, 0)
+                            )
                             for key in (
                                 "cloudfront_edge",
                                 "alb_edge",
@@ -7070,6 +12031,10 @@ def _exposure_pages(directory, phase, item, view, page, project, *, region=None)
                                 policy=values["policy"] or label("unknown"),
                                 certificates=shown(values["certificates"]),
                                 ssl_support=values.get("ssl_support") or label("unknown"),
+                                viewer_leg=t(
+                                    f"edge.viewer_leg.{values.get('viewer_leg', 'not_checked')}"
+                                ),
+                                viewer_policies=shown(values.get("viewer_policies", ())),
                                 endpoints=shown(values.get("endpoints", ())),
                                 certificate=t("edge.default_certificate"),
                             ),
@@ -7197,6 +12162,12 @@ def _trail_summary_rows(destinations):
     counts = ", ".join(f"{key}={len(destinations[key])}" for key in ("trails", "buckets", "keys"))
     statuses = ", ".join(f"{key}={n}" for key, n in sorted(coverage.items())) or "none reported"
     reason = f" {destinations['reason']}" if destinations.get("reason") else ""
+    if destinations.get("bucket_listing"):
+        codes = ", ".join(destinations["bucket_listing"])
+        reason += (
+            f" Limit: bucket listing unavailable ({codes}); bucket classes are unknown,"
+            " never clean."
+        )
     yield _FactRow(f"Trail destinations: {counts}. Region coverage: {statuses}.{reason}")
     yield _FactRow(destinations["scope"])
     sources = {
@@ -7211,7 +12182,9 @@ def _trail_summary_rows(destinations):
         yield _FactRow(f"Trail destination source: {source}", emitted=frozenset({source}))
 
 
-def _permission_summary_pages(item, summary, name, view, statuses, details):
+def _permission_summary_pages(
+    item, summary, name, view, statuses, details, *, ecs_summary=None, ecs_footer=""
+):
     primary, sections = _permission_page_index(details, PRIMARY_ROWS[item.id])
     totals = summary.totals(range(len(summary.primary)))
     status_tokens = set(_citation_footer(_fact_origins(view, {name: summary.fact})).splitlines())
@@ -7221,8 +12194,10 @@ def _permission_summary_pages(item, summary, name, view, statuses, details):
         if " | global | " in row.body or row.body.endswith(" | not collected"):
             status_lines.append(row.body)
             status_tokens.update(row.footer.splitlines())
-    footer = "".join(f"\n{token}" for token in sorted(status_tokens) if token)
+    footer = "".join(f"\n{token}" for token in sorted(status_tokens) if token) + ecs_footer
     context = []
+    if ecs_summary is not None:
+        context.append(ecs_summary)
     if scps := summary.fact.get("service_control_policies"):
         context.append(f"SCP context: {scps['applicability']}; coverage: {scps['coverage']}.")
     if item.id in FAMILIES:
@@ -7334,8 +12309,22 @@ def _filtered_permission_facts(item, name, summary, view, page, project, filters
             ]
             notes = _broad_item_notes([row for row, _ in selected], project)
             note = "".join(f"\n{text}" for text in notes.values())
+        if filters.get("identity_kind") is not None or filters.get("administrative_only"):
+            exact = {
+                key: value
+                for key, value in filters.items()
+                if value is not None and value is not False
+            }
+            filter_note = " | " + engine_text(
+                "report.iam.exact_filters",
+                resolve_project_language(project.language),
+                filters=json.dumps(exact, sort_keys=True),
+            )
+        else:
+            filter_note = ""
         yield _FactRow(
-            f"Filtered IAM observations | Coverage (unfiltered): {summary.coverage}\n"
+            f"Filtered IAM observations | Coverage (unfiltered): {summary.coverage}"
+            f"{filter_note}\n"
             f"{summary.scope}\nRead the unfiltered summary and index for coverage gaps "
             f"and other context.{note}"
         )
@@ -7430,6 +12419,8 @@ def _phase_script(
     )
     if phase.id == "phase-7":
         namespace = "data"
+    if phase.id == "phase-8":
+        namespace = "attack"
     localized = namespace is not None
     language = audit_language(directory) if localized else "en"
 
@@ -7446,6 +12437,19 @@ def _phase_script(
         script_field("objective", "Objective", phase.objective),
         script_field("milestone", "Milestone", phase.milestone),
         *([engine_text(f"{namespace}.limits", language)] if localized else []),
+        *(
+            [
+                engine_text(
+                    "phase9.overview.closed"
+                    if phase_lifecycle_status("phase-8", read_logbook(directory))
+                    is PhaseStatus.closed
+                    else "phase9.overview",
+                    audit_language(directory),
+                )
+            ]
+            if phase.id == "phase-9"
+            else []
+        ),
         f"Status: {_phase_status_label(summary)}",
         *([_last_closure_line(summary.last_closure)] if summary.last_closure else []),
         f"Required progress: {summary.resolved_required}/{summary.total_required}",
@@ -7471,7 +12475,18 @@ def _phase_script(
     reviews = {current.entry.id: current.entry for current in view.by_type("item_reviewed")}
     sources = _point_live_citations(view, summary)
     for item, result in zip(phase.items, summary.items, strict=True):
-        kind = "required" if item.required else "optional"
+        kind = (
+            "required"
+            if item.required
+            or (
+                item.required_when_phase_closed is not None
+                and phase_lifecycle_status(item.required_when_phase_closed, view)
+                is PhaseStatus.closed
+            )
+            else "optional"
+        )
+        if item.id == "9.10":
+            kind = engine_text("phase9.script.conditional_required", audit_language(directory))
         basis = ITEM_BASIS_LABEL[result.basis] if result.basis is not None else "-"
         title = get_item_title(item.id, language) if localized else item.title
         lines.extend(
@@ -7679,10 +12694,52 @@ def _with_closure_phase_aliases(slug: str, root: Path) -> ServerMiddleware:
     return middleware
 
 
+def _with_account_privacy(slug: str, root: Path) -> ServerMiddleware:
+    from drystone.privacy.account_aliases import mask_tool_accounts
+
+    async def middleware(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
+        if ctx.method != "tools/call":
+            return await call_next(ctx)
+        try:
+            project = await asyncio.to_thread(load_project, slug, base=root)
+            directory = project_dir(slug, base=root)
+        except ProjectError:
+            return await call_next(ctx)
+        token = _ACCOUNT_PRIVACY.set((directory, project.account_id, project.language))
+        try:
+            result = await call_next(ctx)
+        finally:
+            _ACCOUNT_PRIVACY.reset(token)
+        if isinstance(result, CallToolResult):
+            for block in result.content:
+                if isinstance(block, TextContent):
+                    block.text = await asyncio.to_thread(
+                        mask_tool_accounts,
+                        block.text,
+                        directory,
+                        project.account_id,
+                        project.language,
+                    )
+        elif isinstance(result, dict):
+            for block in result.get("content", []):
+                if block.get("type") == "text":
+                    block["text"] = await asyncio.to_thread(
+                        mask_tool_accounts,
+                        block["text"],
+                        directory,
+                        project.account_id,
+                        project.language,
+                    )
+        return result
+
+    return middleware
+
+
 def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
     """Bind reading and phase-start tools to one saved project."""
     server.middleware.insert(0, _with_refusal_notice(root / slug))
     server.middleware.append(_with_closure_phase_aliases(slug, root))
+    server.middleware.append(_with_account_privacy(slug, root))
 
     @server.tool(structured_output=False)
     def phase_start(phase_id: str | StrictInt) -> str:
@@ -7720,6 +12777,9 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     _propose_managed_secret_findings(directory, project)
                     credential_notice = _propose_credential_findings(directory, project)
                     _propose_shared_account_findings(directory, project)
+                if phase.id == "phase-9":
+                    _propose_detection_gaps(directory, project)
+                    _propose_alert_chain_gaps(directory, project)
                 script = _phase_script(
                     directory,
                     phase,
@@ -7750,6 +12810,9 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                 _propose_managed_secret_findings(directory, project)
                 credential_notice = _propose_credential_findings(directory, project)
                 _propose_shared_account_findings(directory, project)
+            elif phase.id == "phase-9":
+                _propose_detection_gaps(directory, project)
+                _propose_alert_chain_gaps(directory, project)
             script = _phase_script(directory, phase, project.account_id)
             warnings = [credential_notice] if credential_notice else []
             for label, items in (
@@ -7796,6 +12859,117 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             return _phase_output("Phase data withheld by the privacy gate.")
 
     @server.tool(structured_output=False)
+    def grouped_identities(item_ids: list[str], page: int = 1) -> str:
+        """Group saved identity-bearing items by identity; page 1 shows all coverage limits.
+
+        Supported items: 5.9, 5.10, 7.5. Item 1.6 is not applicable: it
+        records security services by region, not identities.
+        """
+        source = _FACT_SOURCE
+        try:
+            project = load_project(slug, base=root)
+            directory = project_dir(slug, base=root)
+            language = resolve_project_language(project.language)
+            es = language == "es"
+            if (
+                not item_ids
+                or len(item_ids) != len(set(item_ids))
+                or any(key not in {"1.6", "5.9", "5.10", "7.5"} for key in item_ids)
+            ):
+                return _wrapped(source, "Choose distinct items from 5.9, 5.10, 7.5 and 1.6.")
+            if page < 1:
+                return _wrapped(source, "Page must start at 1.")
+            grouped = defaultdict(dict)
+            limits = []
+            if "1.6" in item_ids:
+                limits.append(
+                    "1.6: no aplica; registra servicios por región, no identidades."
+                    if es
+                    else "1.6: not applicable; records services by region, not identities."
+                )
+            for key in item_ids:
+                if key not in {"5.9", "5.10"}:
+                    continue
+                view, unverified = _security_control_view(directory, project)
+                if view is None:
+                    limits.append(
+                        f"{key}: " + ("sin instantánea actual" if es else "no current snapshot")
+                    )
+                    continue
+                item = next(row for row in get_phase("phase-5").items if row.id == key)
+                name = next(name for ref in item.evidence for name in ref.facts)
+                fact = run_fact(
+                    name,
+                    get_phase("phase-5"),
+                    view,
+                    account_id=project.account_id,
+                    partition=project.partition,
+                    unverified_sources=unverified,
+                    trail_sources=_trail_sources(directory, project) if key == "5.9" else None,
+                    **(_data_access_sources(directory, project) if key == "5.10" else {}),
+                )
+                summary = PermissionSummary(
+                    key,
+                    fact,
+                    {
+                        source_key: entry
+                        for (source_key, region), (entry, _) in view.items()
+                        if region == "global"
+                    },
+                )
+                origins = tuple(_fact_origins(view, {name: fact}))
+                for identity in summary.by_identity:
+                    grouped[identity][key] = origins
+                limits.append(
+                    f"{key}: {summary.scope}; {summary.coverage}; "
+                    f"coverage gaps={len(summary.coverage_gaps)}; "
+                    f"unverified sources={len(unverified)}"
+                )
+            if "7.5" in item_ids:
+                item = next(row for row in get_phase("phase-7").items if row.id == "7.5")
+                routes, route_limits = _store_access_routes_pages(
+                    directory,
+                    item,
+                    project,
+                    1,
+                    region=None,
+                    resource_type=None,
+                    resources=None,
+                    identity=None,
+                    route=None,
+                    grouped=True,
+                )
+                for identity, origins in routes.items():
+                    grouped[identity]["7.5"] = tuple(origins)
+                limits.extend(route_limits)
+            title = "Identidades por punto" if es else "Identities by item"
+            item = next(row for row in get_phase("phase-5").items if row.id == "5.10")
+            header = f"{title} | " + ", ".join(item_ids)
+            count = len(grouped)
+            summary_row = _FactRow(
+                (f"Identidades distintas: {count}. " if es else f"Distinct identities: {count}. ")
+                + ("Límites: " if es else "Limits: ")
+                + "; ".join(limits)
+            )
+            rows = []
+            for identity, items in sorted(grouped.items()):
+                origins = {origin for values in items.values() for origin in values}
+                rows.append(
+                    _FactRow(
+                        f"{_bounded(_safe_text(identity), 280)} | "
+                        + ", ".join(k for k in item_ids if k in items),
+                        _citation_footer(sorted(origins, key=str)[:12]),
+                    )
+                )
+            details = _pack_item_facts(item, rows, compact=True, heading=header)
+            pages = [[summary_row]] + details if rows else [[summary_row]]
+            return _render_item_page(
+                item, pages, page, project.account_id, heading=header, language=language
+            )
+        except (CatalogError, LogbookError, OSError, ProjectError, ValueError, KeyError) as exc:
+            return _wrapped(source, f"Grouped identities unavailable: {type(exc).__name__}.")
+
+    @server.tool(structured_output=False)
     def phase_facts(
         item_id: str | None = None,
         topic: str | None = None,
@@ -7803,6 +12977,8 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         identity: str | None = None,
         policy: str | None = None,
         family: str | None = None,
+        identity_kind: str | None = None,
+        administrative_only: bool = False,
         region: str | None = None,
         vpc: str | None = None,
         resources: list[str] | None = None,
@@ -7817,10 +12993,14 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
 
         For 5.1–5.4, 5.9 and 5.10, start at page 1 for the summary and detail page index.
         Filter saved IAM rows by exact identity name, kind/name or ARN, or policy name
-        or ARN. Filter 5.9 signals by logging, detection and configuration, or network;
+        or ARN. Filter by identity_kind=user, role or group; on 5.1 only,
+        administrative_only=true selects identities with recorded administrative grants.
+        Filter 5.9 signals by logging, detection and configuration, or network;
         filter 5.10 signals by secret reads, decryption, or data store reads. Combine
         filters to narrow the results; filtered pages start at 1.
         Other items without tables return catalog facts and evidence status starting at 1.
+        For 1.3, 1.4 and 1.9, start at page 1 for inventory coverage and limits;
+        filter detail by exact region and/or inventory resource_type (without inventory/).
         For phase 2, start at page 1 for the summary; filter by exact confirmed region or global.
         Item 2.12 also accepts us-east-1 for ACM evidence collected for CloudFront.
         For 3.1–3.8, start at page 1 for the summary; filter by exact region and/or VPC ID.
@@ -7886,9 +13066,61 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         For 7.11, start at page 1. Filter by exact source region, resource_type (type
         code shown in rows), resources (resource ID, name or ARN shown in rows), and/or
         identity (external account ID or named principal).
+        For 9.6, start at page 1 for detection coverage per enabled region. Filter by exact
+        region and/or resource_type (guardduty, securityhub, config, config_delivery or
+        config_aggregator).
+        For 9.7, start at page 1 for open detection finding counts and Config rule counts.
+        Filter by exact region and/or resource_type (guardduty, securityhub or config_rules).
+        For 9.8, start at page 1 for alarm chains per event family and limits. Filter by exact
+        region and/or resource_type (access, identity, log_tampering, keys, data or network).
+        For 9.9, start at page 1 for notification topics and their subscriptions. Filter by exact
+        region. Item 9.12 is a lead only and takes no filters.
+        For 9.5, start at page 1 for log sources per family and limits. Filter by exact
+        region and/or resource_type (flow_logs, load_balancers, cloudfront, waf, api, buckets
+        or functions). For 9.11, start at page 1 for log destinations by class and account
+        position. Filter by exact region. Items 9.5 and 9.11 propose no findings.
         Topics: regions, resources, network, security_services, coverage.
         """
         source = _FACT_SOURCE
+        if (
+            item_id in ("8.1", "8.2", "8.3", "8.4", "8.5", "8.6", "8.7", "8.8", "8.9")
+            and topic is None
+        ):
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (vpc, role, runtime, severity, exposure, policy, family, route)
+                ):
+                    return _wrapped(source, engine_text("attack.filters", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-8").items if candidate.id == item_id
+                )
+                handler = {
+                    "8.3": _attack_internet_data_pages,
+                    "8.4": _attack_identity_admin_pages,
+                    "8.5": _attack_component_pages,
+                    "8.6": _attack_third_party_pages,
+                    "8.7": _attack_erasure_pages,
+                    "8.8": _attack_validation_pages,
+                    "8.9": _attack_minimum_cut_pages,
+                }.get(item_id, _attack_inventory_pages)
+                return handler(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                    resources=resources,
+                    identity=identity,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.inventory.withheld", language))
+            except (OSError, ValueError, KeyError, TypeError):
+                return _wrapped(source, engine_text("data.inventory.unavailable", language))
         if item_id == "7.5" and topic is None:
             language = "en"
             try:
@@ -8089,6 +13321,126 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                 return _wrapped(source, engine_text("data.recovery.withheld", language))
             except (OSError, ValueError):
                 return _wrapped(source, engine_text("data.recovery.unavailable", language))
+        if item_id in (protection.ITEM, trail_retention.ITEM):
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (
+                        topic,
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                        resource_type,
+                    )
+                ):
+                    return _wrapped(
+                        source, engine_text("data.protection.filters_unsupported", language)
+                    )
+                item = next(
+                    candidate for candidate in get_phase("phase-9").items if candidate.id == item_id
+                )
+                builder = (
+                    _protection_pages if item_id == protection.ITEM else _trail_retention_pages
+                )
+                return builder(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resources=resources,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.trails.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("data.trails.unavailable", language))
+        if item_id in log_sources.ITEMS:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (
+                        topic,
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                        resources,
+                    )
+                ) or (item_id == log_sources.ITEM_CENTRAL and resource_type is not None):
+                    return _wrapped(source, engine_text("logsrc.filters_only", language))
+                if resource_type is not None and (
+                    item_id != log_sources.ITEM_SOURCES or resource_type not in log_sources.FAMILIES
+                ):
+                    return _wrapped(source, engine_text("logsrc.resource_type.invalid", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-9").items if candidate.id == item_id
+                )
+                return _logsrc_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("logsrc.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("logsrc.unavailable", language))
+        if item_id in trail_log.ITEMS:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (
+                        topic,
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                        resource_type,
+                    )
+                ):
+                    return _wrapped(
+                        source, engine_text("data.trails.filters_unsupported", language)
+                    )
+                item = next(
+                    candidate for candidate in get_phase("phase-9").items if candidate.id == item_id
+                )
+                return _trail_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resources=resources,
+                    exclusions=item_id == trail_log.ITEM_EXCLUSIONS,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("data.trails.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("data.trails.unavailable", language))
         if item_id == retention.ITEM:
             language = "en"
             try:
@@ -8125,6 +13477,134 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                 return _wrapped(source, engine_text("data.retention.withheld", language))
             except (LogbookError, OSError, ValueError, RecursionError):
                 return _wrapped(source, engine_text("data.retention.unavailable", language))
+        if item_id in _DETECTION_TYPES:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if topic is not None or any(
+                    value is not None
+                    for value in (
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                        resources,
+                    )
+                ):
+                    return _wrapped(source, engine_text("detection.filters_only", language))
+                if resource_type is not None and resource_type not in _DETECTION_TYPES[item_id]:
+                    return _wrapped(
+                        source, engine_text("detection.resource_type.invalid", language)
+                    )
+                item = next(
+                    candidate for candidate in get_phase("phase-9").items if candidate.id == item_id
+                )
+                return _detection_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("detection.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("detection.unavailable", language))
+        if item_id == "9.13":
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (
+                        topic,
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                        resources,
+                    )
+                ):
+                    return _wrapped(source, engine_text("alert.filters_only", language))
+                if resource_type is not None and resource_type not in (
+                    "db-instance",
+                    "db-cluster",
+                    "db-parameter-group",
+                    "db-security-group",
+                    "db-snapshot",
+                    "db-cluster-snapshot",
+                    "other",
+                    "directory",
+                ):
+                    return _wrapped(
+                        source, engine_text("service_event.resource_type.invalid", language)
+                    )
+                item = next(
+                    candidate for candidate in get_phase("phase-9").items if candidate.id == item_id
+                )
+                return _service_event_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("service_event.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("service_event.unavailable", language))
+        if item_id in _ALERT_ITEMS:
+            language = "en"
+            try:
+                project = load_project(slug, base=root)
+                language = resolve_project_language(project.language)
+                if any(
+                    value is not None
+                    for value in (
+                        topic,
+                        vpc,
+                        role,
+                        runtime,
+                        severity,
+                        exposure,
+                        identity,
+                        policy,
+                        family,
+                        resources,
+                    )
+                ) or (item_id == alert_chain.ITEM_LEAD and region is not None):
+                    return _wrapped(source, engine_text("alert.filters_only", language))
+                if resource_type is not None and item_id != alert_chain.ITEM_ALARMS:
+                    return _wrapped(source, engine_text("alert.resource_type.invalid", language))
+                if resource_type is not None and resource_type not in alert_chain.FAMILIES:
+                    return _wrapped(source, engine_text("alert.resource_type.invalid", language))
+                item = next(
+                    candidate for candidate in get_phase("phase-9").items if candidate.id == item_id
+                )
+                return _alert_pages(
+                    project_dir(slug, base=root),
+                    item,
+                    project,
+                    page,
+                    region=region,
+                    resource_type=resource_type,
+                )
+            except (CredentialLeakError, PrivacyLeakError):
+                return _wrapped(source, engine_text("alert.withheld", language))
+            except (LogbookError, OSError, ValueError, RecursionError):
+                return _wrapped(source, engine_text("alert.unavailable", language))
         if item_id == discovery.DISCOVERY_ITEM:
             language = "en"
             try:
@@ -8252,18 +13732,61 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                 return _wrapped(source, engine_text("data.inventory.withheld", language))
             except (OSError, ValueError):
                 return _wrapped(source, engine_text("data.inventory.unavailable", language))
+        if item_id == "9.10":
+            project = load_project(slug, base=root)
+            if any(
+                value is not None
+                for value in (
+                    vpc,
+                    role,
+                    runtime,
+                    severity,
+                    exposure,
+                    identity,
+                    policy,
+                    family,
+                    resource_type,
+                    topic,
+                )
+            ):
+                return _wrapped(source, engine_text("attack.detect.filters", project.language))
+            return _attack_detectability_pages(
+                project_dir(slug, base=root),
+                get_phase("phase-9").items[9],
+                project,
+                page,
+                region=region,
+                resources=resources,
+            )
         filters = None
         code_change_item = item_id == "6.4" and topic is None
-        if not code_change_item and any(value is not None for value in (identity, policy, family)):
+        if code_change_item and (identity_kind is not None or administrative_only):
+            return _wrapped(
+                source,
+                "Identity kind and administrative filters are only supported on Permissions items.",
+            )
+        if not code_change_item and (
+            any(value is not None for value in (identity, policy, family, identity_kind))
+            or administrative_only
+        ):
             if family is not None and item_id not in FAMILIES:
                 return _wrapped(source, "Family filters are only supported on items 5.9 and 5.10.")
             if item_id not in PRIMARY_ROWS or topic is not None:
                 return _wrapped(
                     source, "Filters are only supported on items 5.1–5.4, 5.9 and 5.10."
                 )
-            filters = {"identity": identity, "policy": policy, "family": family}
+            if administrative_only and item_id != "5.1":
+                return _wrapped(source, "administrative_only is only supported on item 5.1.")
+            filters = {
+                "identity": identity,
+                "policy": policy,
+                "family": family,
+                "identity_kind": identity_kind,
+                "administrative_only": administrative_only,
+            }
         if (
             (region is not None or vpc is not None)
+            and (item_id not in ("1.3", "1.4", "1.9") or topic is not None)
             and (item_id != "6.11" or topic is not None)
             and (
                 item_id not in ("6.1", "6.2", "6.3", "6.4", "6.5", "6.6", "6.7", "6.8", "6.9")
@@ -8297,7 +13820,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                 return _wrapped(
                     source, engine_text("compute.runtime.filter_only", project.language)
                 )
-            if resource_type is not None and item_id not in ("6.7", "6.8"):
+            if resource_type is not None and item_id not in ("6.7", "6.8", "1.3", "1.4", "1.9"):
                 return _wrapped(source, engine_text("compute.scan.filter_only", project.language))
             if severity is not None and item_id != "6.8":
                 return _wrapped(source, engine_text("compute.vulns.filter_only", project.language))
@@ -8353,6 +13876,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             if item_id is not None and item is None:
                 return _phase_output("Unknown item.", source=source)
             directory = project_dir(slug, base=root)
+            _COMPUTE_SCOPE_ROW.set(None)
             if phase.id == "phase-2":
                 snapshot = (
                     current_snapshot(directory)
@@ -8380,6 +13904,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     resources=resources,
                 )
             if phase.id == "phase-6":
+                _COMPUTE_SCOPE_ROW.set(_compute_inventory_scope_row(directory, project))
                 inventory_item = item or phase.items[0]
                 if any(INSTANCE_ACCESS_FACT in ref.facts for ref in inventory_item.evidence):
                     return _instance_access_pages(
@@ -8512,6 +14037,11 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     )
                 view = SnapshotView({})
             verified_scope_sources = frozenset()
+            if phase.id == "phase-4" and item_id in (None, "4.2", "4.7", "4.8"):
+                view, unverified_sources = _verified_fact_view(
+                    directory, view, CROSS_ACCOUNT_TRUST_EVIDENCE_KEYS
+                )
+                verified_scope_sources = _verified_trust_scope(directory, view, project)
             if phase.id == "phase-5":
                 if item_id == "5.2":
                     _verify_policy_assignment_sources(directory, view)
@@ -8554,6 +14084,14 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     )
                 if item_id in (None, "5.6"):
                     verified_scope_sources = _verified_trust_scope(directory, view, project)
+            if (
+                item_id in ("1.3", "1.4", "1.9")
+                and item is not None
+                and (region is not None or resource_type is not None)
+            ):
+                return _inventory_item_pages(
+                    item, view, project, page, region=region, resource_type=resource_type
+                )
             tables = tables_for_point(item_id, view, project.regions)
             if item is not None and not tables:
                 audit_identity = (
@@ -8579,18 +14117,98 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     data_access=_data_access_sources(directory, project)
                     if item_id == "5.10"
                     else None,
+                    ecs_control=_ecs_control_role_rows(directory, project)
+                    if item_id == "5.9" and filters is None
+                    else None,
                 )
-            if page != 1:
+            if page != 1 and (item_id not in ("1.3", "1.4", "1.9") or not tables):
                 return _wrapped(source, "Page out of range; choose page 1.")
             if tables:
                 rendered = [_render_table(table) for table in tables]
+                if item_id in ("1.4", "1.5") and project.language == "es":
+                    english = engine_text(f"inventory.count_basis.{item_id}", "en")
+                    spanish = engine_text(f"inventory.count_basis.{item_id}", "es")
+                    rendered = [
+                        (body.replace(english, spanish), tokens) for body, tokens in rendered
+                    ]
+                extra_origins = []
+                extra = ""
+                if item_id in ("1.4", "1.5"):
+                    regions, inventory = current_account_inventory_sources(
+                        directory,
+                        account_id=project.account_id,
+                        partition=project.partition,
+                        global_keys=(),
+                        regional_keys=("inventory/ec2_vpcs",),
+                    )
+                    confirmed = set(
+                        current_full_capture_regions(
+                            directory, account_id=project.account_id, partition=project.partition
+                        )
+                    )
+                    outside = [
+                        inventory["inventory/ec2_vpcs", r] for r in regions if r not in confirmed
+                    ]
+                    defaults = []
+                    for source_row in outside:
+                        if source_row.status != "collected" or source_row.entry is None:
+                            continue
+                        data = source_row.entry.data
+                        rows = data.get("resources", ()) if isinstance(data, Mapping) else ()
+                        if any(row.get("IsDefault") is True for row in rows):
+                            defaults.append(source_row)
+                    if outside:
+                        extra = engine_text(
+                            "inventory.default_outside",
+                            project.language,
+                            count=len(defaults),
+                            regions=len(outside),
+                        )
+                        extra_origins = [
+                            Origin(row.snapshot, "inventory/ec2_vpcs", row.region)
+                            for row in outside
+                            if row.snapshot and row.entry is not None
+                        ]
+                        extra += _citation_footer(extra_origins)
+                if item_id in ("1.3", "1.4", "1.9") and item is not None:
+                    body = "\n\n".join(([extra] if extra else []) + [text for text, _ in rendered])
+                    footer = _citation_footer(
+                        (
+                            *extra_origins,
+                            *(
+                                origin
+                                for table in tables
+                                for row in table.rows
+                                for origin in row.origins
+                            ),
+                        )
+                    )
+                    if len(_safe_text(body, account_id=project.account_id)) + len(footer) >= (
+                        _PHASE_PAYLOAD_LIMIT - len(_TRUNCATED)
+                    ):
+                        return _inventory_item_pages(
+                            item, view, project, page, region=None, resource_type=None
+                        )
+                if page != 1:
+                    return _wrapped(source, "Page out of range; choose page 1.")
                 return _phase_output(
-                    "\n\n".join(body for body, _ in rendered),
-                    emitted=frozenset(token for _, emitted in rendered for token in emitted),
+                    "\n\n".join(([extra] if extra else []) + [body for body, _ in rendered]),
+                    emitted=frozenset(token for _, emitted in rendered for token in emitted)
+                    | frozenset(match[0] for match in _EVIDENCE_REFERENCE.finditer(extra)),
                     source=source,
                     account_id=project.account_id,
                     origins=(
                         origin for table in tables for row in table.rows for origin in row.origins
+                    )
+                    if not extra_origins
+                    else (
+                        *extra_origins,
+                        *(
+                            origin
+                            for table in tables
+                            for row in table.rows
+                            for origin in row.origins
+                        ),
                     ),
                 )
             identity = _audit_identity(directory, project) if phase.id == "phase-4" else None
@@ -8687,6 +14305,21 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         try:
             project = load_project(slug, base=root)
             directory = project_dir(slug, base=root)
+            if key == MANIFEST_KEY and region == "global" and path is None and fact is None:
+                snapshot_view = current_snapshot(directory)
+                summary = (
+                    snapshot_view.get(("iam/account_summary", "global")) if snapshot_view else None
+                )
+                if summary is None:
+                    return _wrapped(_EVIDENCE_SOURCE, "No current identity snapshot manifest.")
+                citation = SnapshotCitation(snapshot=summary[1], key=MANIFEST_KEY, region="global")
+                if not check_citation(directory, citation).exists:
+                    return _wrapped(_EVIDENCE_SOURCE, "Snapshot manifest unavailable or invalid.")
+                return _evidence_page(
+                    read_citation_text(directory, citation),
+                    page,
+                    _citation_footer((Origin(citation.snapshot, citation.key, citation.region),)),
+                )
             unverified_sources = frozenset()
             if fact == sharing.FACT and project.active_phase == "phase-7":
                 item = next(
@@ -8740,6 +14373,14 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     else None
                 )
                 verified_scope_sources = frozenset()
+                if project.active_phase == "phase-4" and fact in (
+                    IDENTITIES_FACT,
+                    EXTERNAL_ACCESS_FACT,
+                ):
+                    view, unverified_sources = _verified_fact_view(
+                        directory, view, CROSS_ACCOUNT_TRUST_EVIDENCE_KEYS
+                    )
+                    verified_scope_sources = _verified_trust_scope(directory, view, project)
                 if project.active_phase == "phase-5":
                     if fact == POLICY_ASSIGNMENTS_FACT:
                         _verify_policy_assignment_sources(directory, view)

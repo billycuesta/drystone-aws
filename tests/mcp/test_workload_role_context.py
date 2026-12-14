@@ -78,7 +78,7 @@ def test_sharing_counts_distinct_verified_workloads_only(tmp_path):
     assert {arn: row["observed_workloads"] for arn, row in groups.items()} == {
         ROLE_ARN: 2,
         LOOKALIKE: 1,
-        FOREIGN: 1,
+        FOREIGN.replace("987654321098", "external-account-a"): 1,
     }
     assert groups[ROLE_ARN]["sharing"] == "shared among observed workloads"
     assert groups[LOOKALIKE]["sharing"] == "one observed workload"

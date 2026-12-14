@@ -6,8 +6,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Palette:
-    """Tokyo Night (night variant) colors, as hex strings."""
+    """Tokyo Night colors, as hex strings: night by default, day for the light variant."""
 
+    name: str = "dark"
     fg: str = "#c0caf5"
     bg: str = "#1a1b26"
     black: str = "#15161e"
@@ -26,6 +27,26 @@ class Palette:
 
 
 TOKYO_NIGHT = Palette()
+
+#: Tokyo Night Day colors, the automatic light variant of the same theme.
+TOKYO_NIGHT_DAY = Palette(
+    name="light",
+    fg="#3760bf",
+    bg="#e1e2e7",
+    black="#e9e9ed",
+    bright_black="#a1a6c5",
+    white="#6172b0",
+    selection="#99a7df",
+    comment="#6172b0",
+    red="#f52a65",
+    orange="#b15c00",
+    yellow="#8c6c3e",
+    green="#587539",
+    teal="#118c74",
+    cyan="#007197",
+    blue="#2e7de9",
+    magenta="#9854f1",
+)
 
 ART = (
     " ██████╗ ██████╗ ██╗   ██╗███████╗████████╗ ██████╗ ███╗   ██╗███████╗",

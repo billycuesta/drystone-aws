@@ -112,5 +112,37 @@
       "7.12": "Descubrimiento de datos sensibles",
       "7.13": "Datos sensibles en ubicaciones inesperadas"
     }
+  },
+  "phase-8": {
+    "title": "Rutas de ataque",
+    "items": {
+      "8.1": "Puntos de partida",
+      "8.2": "Objetivos",
+      "8.3": "De Internet a los datos",
+      "8.4": "De identidad limitada a administrador",
+      "8.5": "Desde un componente comprometido",
+      "8.6": "Desde un tercero u otra cuenta",
+      "8.7": "Borrado de rastros y persistencia",
+      "8.8": "Validación de cada ruta",
+      "8.9": "Corte mínimo y prioridad"
+    }
+  },
+  "phase-9": {
+    "title": "Registro y detección",
+    "items": {
+      "9.1": "Registro de actividad de la cuenta",
+      "9.2": "Lo que el registro excluye",
+      "9.6": "Servicios de detección",
+      "9.7": "Hallazgos de detección sin atender",
+      "9.3": "Protección del registro",
+      "9.4": "Retención",
+      "9.5": "Registros de red y de servicios",
+      "9.8": "Alarmas de seguridad",
+      "9.9": "Si las notificaciones llegan a alguien",
+      "9.10": "Detectabilidad de rutas de ataque",
+      "9.11": "Centralización de registros",
+      "9.12": "Contacto y respuesta",
+      "9.13": "Notificaciones de eventos de servicios"
+    }
   }
 }

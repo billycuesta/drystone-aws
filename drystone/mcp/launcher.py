@@ -70,6 +70,8 @@ def build_launch(
             # Audit sessions default to Sonnet; /model can still switch during a session.
             "--model",
             "sonnet",
+            "--prompt-suggestions",
+            "false",
             "--tools",
             "WebSearch,WebFetch",
             "--strict-mcp-config",
@@ -124,11 +126,21 @@ def launch_audit(
         "DRYSTONE_PROJECT": slug,
         "DRYSTONE_PROJECTS_DIR": str(launch.cwd if new else launch.cwd.parent),
         "PYTHONPATH": str(_PACKAGE_ROOT),
+        "CLAUDE_CODE_ENABLE_AWAY_SUMMARY": "0",
     }
     previous_env = {key: os.environ.get(key) for key in hook_env}
     previous_cwd = Path.cwd()
     os.chdir(launch.cwd)
     try:
+        if new:
+            print(
+                "Drystone: the presentation mod may not appear while creating a new project; "
+                "reopen the saved project to show its band and pane. / "
+                "El mod de Drystone puede no aparecer al crear un proyecto; "
+                "reabrir el proyecto guardado permite ver la banda y el panel.",
+                file=sys.stderr,
+                flush=True,
+            )
         os.environ.update(hook_env)
         (exec_fn or os.execvp)(launch.argv[0], launch.argv)
     finally:

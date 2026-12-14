@@ -1,0 +1,388 @@
+{
+  "schema_version": 1,
+  "id": "phase-9",
+  "number": 9,
+  "title": "Logging and detection",
+  "objective": "Determine whether the client could detect an attack and reconstruct what happened afterward.",
+  "milestone": "Review trails, what they exclude, and the saved configuration of log sources and detection. Document limits where configuration is not verified with data.",
+  "items": [
+    {
+      "id": "9.1",
+      "required": true,
+      "title": "Account activity logging",
+      "question": "What trails exist, do they cover all regions, are they logging, and does any destination belong to another account or a third party?",
+      "why_it_matters": "This is the basis for any investigation. A third-party trail stores events where the client cannot see them.",
+      "background": "Use phase_facts for 9.1. Start with page 1: trail counts by scope and state, the destination classes, filters and limits. Filter by exact home region or exact trail name. Each row cites saved CloudTrail evidence. Destination classes are own bucket (present in the saved bucket inventory) or outside the inventory (another account or unreadable); no bucket owner is looked up and no bucket name is shown. Organization trails are listed apart. Delivery errors are not saved, so only the logging state is judged. Propose a high finding only when every region's trail evidence is complete and no multi-region trail exists, or a multi-region trail is stopped. Treat missing, failed and legacy evidence as limits.",
+      "evidence": [
+        {
+          "key": "cloudtrail/management_event_coverage"
+        },
+        {
+          "key": "cloudtrail/trail_properties"
+        },
+        {
+          "key": "cloudtrail/trail_log_groups"
+        },
+        {
+          "key": "s3/trail_destinations"
+        },
+        {
+          "key": "inventory/s3_buckets"
+        },
+        {
+          "key": "inventory/regions"
+        }
+      ]
+    },
+    {
+      "id": "9.2",
+      "required": true,
+      "title": "What logging excludes",
+      "question": "Which management event sources are excluded and which data event families are collected?",
+      "why_it_matters": "An active trail can be blind to exactly the access that involves sensitive data.",
+      "background": "Use phase_facts for 9.2. Page 1 states that this item is configuration only and not verified with data: it shows saved trail selectors, not recorded events. Filter by exact home region or exact trail name. Each row cites the saved selectors of one trail: management events, read or write type, excluded management event sources and data event families. Verification with data is a later step through on-demand event queries and needs a control. This item proposes no findings.",
+      "evidence": [
+        {
+          "key": "cloudtrail/management_event_coverage"
+        },
+        {
+          "key": "cloudtrail/trail_properties"
+        },
+        {
+          "key": "inventory/regions"
+        }
+      ]
+    },
+    {
+      "id": "9.3",
+      "required": true,
+      "title": "Log protection",
+      "question": "Could someone alter or delete the trail logs without notice? Is integrity validation on, and do the trail stores have encryption and deletion protection?",
+      "why_it_matters": "A log an attacker can delete or alter cannot serve as proof.",
+      "background": "Use phase_facts for 9.3. Page 1 counts the trails with integrity validation off and the trail buckets without deletion protection, and states the limits. Filter by exact home region or exact trail name. Each row cites the saved trail properties and the saved bucket configuration. Integrity validation and KMS encryption come from the trail settings. Deletion protection means Object Lock or MFA delete on the trail bucket; versioning alone does not stop deletion. An absent MFA delete setting is read as never enabled. A bucket outside the inventory is classed as such and its protection stays unknown. Propose a medium finding only when a trail bucket in the inventory has integrity validation off and no deletion protection, on complete regional evidence. Missing, failed and legacy evidence are limits.",
+      "evidence": [
+        {
+          "key": "cloudtrail/management_event_coverage"
+        },
+        {
+          "key": "cloudtrail/trail_properties"
+        },
+        {
+          "key": "cloudtrail/trail_log_groups"
+        },
+        {
+          "key": "s3/trail_destinations"
+        },
+        {
+          "key": "inventory/s3_buckets"
+        },
+        {
+          "key": "inventory/regions"
+        }
+      ]
+    },
+    {
+      "id": "9.4",
+      "required": true,
+      "title": "Retention",
+      "question": "How long are trail logs kept at each destination, and does any destination expire them too soon?",
+      "why_it_matters": "Console history lasts 90 days; without a durable destination, earlier events disappear.",
+      "background": "Use phase_facts for 9.4. Page 1 counts the trail destinations read and states that flow log expiry is not linked to any retention setting, which is a declared limit. Filter by exact home region or exact trail name. Each row cites the saved lifecycle of the trail bucket (whole-bucket expiry) or the retention of the trail's CloudWatch log group. These readers are those of item 7.10, which this item reuses, and the row marks a destination that item 7.10 already proposes, so no destination is proposed twice. Propose a low finding only when a trail has exactly one destination, an in-account bucket or log group, whose saved retention is under 90 days. Destinations outside the inventory are never proposed. Log contents are never read.",
+      "evidence": [
+        {
+          "key": "cloudtrail/management_event_coverage"
+        },
+        {
+          "key": "cloudtrail/trail_properties"
+        },
+        {
+          "key": "cloudtrail/trail_log_groups"
+        },
+        {
+          "key": "s3/bucket_settings"
+        },
+        {
+          "key": "logs/log_group_retention"
+        },
+        {
+          "key": "ec2/flow_logs"
+        },
+        {
+          "key": "inventory/s3_buckets"
+        },
+        {
+          "key": "inventory/regions"
+        }
+      ]
+    },
+    {
+      "id": "9.5",
+      "required": true,
+      "title": "Network and service logs",
+      "question": "Which network, load balancer, CloudFront, WAF, API Gateway, bucket access and function logs are enabled, and where do they deliver?",
+      "why_it_matters": "The trail says who changed configuration, not what traffic passed or what the code did.",
+      "background": "Use phase_facts for 9.5. Page 1 counts the log sources per family with logging on, off, unknown or configured, the destinations saved, and the limits. Filter by exact region and/or resource_type (flow_logs, load_balancers, cloudfront, waf, api, buckets or functions). Global sources (CloudFront and CloudFront web ACLs, bucket access logging) appear without a region filter. Each row cites its saved evidence. Off is shown only when the saved configuration says so: a web ACL in the saved ACL list that no logging configuration names is off. An absent CloudFront logging setting, a bucket whose region was not collected, or a bucket missing from the logging read is unknown, never off. A CloudFront distribution with classic logging off shows no classic log, and an API stage with access logging off shows no access log; neither is read as off, because standard v2 and real-time logs and execution logs are not read. Failed WAF logging reads leave web ACLs unknown. A web ACL in neither the ACL inventory nor the logging read is not visible. Flow log retention is shown in item 9.4. Flow logs name only their resource kind, so VPCs without a flow log cannot be determined. Bucket access logs are classed by the bucket inventory; other S3 destinations carry no account flag. Destinations of load balancers and distributions are not saved. Function log groups are configured by default; their delivery depends on the execution role and is not verified. No log content is read. This item proposes no findings.",
+      "evidence": [
+        {
+          "key": "ec2/flow_logs"
+        },
+        {
+          "key": "elbv2/load_balancer_logging"
+        },
+        {
+          "key": "elb/load_balancer_logging"
+        },
+        {
+          "key": "cloudfront/distribution_logging"
+        },
+        {
+          "key": "wafv2/regional_logging"
+        },
+        {
+          "key": "wafv2/cloudfront_logging"
+        },
+        {
+          "key": "wafv2/regional_web_acls"
+        },
+        {
+          "key": "wafv2/cloudfront_web_acls"
+        },
+        {
+          "key": "apigateway/stage_logging"
+        },
+        {
+          "key": "s3/bucket_logging"
+        },
+        {
+          "key": "lambda/function_logging"
+        },
+        {
+          "key": "inventory/cloudfront_distributions"
+        },
+        {
+          "key": "inventory/s3_buckets"
+        },
+        {
+          "key": "inventory/regions"
+        }
+      ],
+      "feeds": []
+    },
+    {
+      "id": "9.6",
+      "required": true,
+      "title": "Detection services",
+      "question": "Which detection and configuration assessment services are active in each enabled region, and with which features, standards and Config delivery?",
+      "why_it_matters": "A service active in one region leaves the other regions unmonitored.",
+      "background": "Use phase_facts for 9.6. Start with page 1: per-region state of GuardDuty (with enabled features), Security Hub (with ready standards), the AWS Config recorder, delivery channel and aggregator, resource presence and limits. Filter by exact region and/or resource_type (guardduty, securityhub, config, config_delivery or config_aggregator). Inspector is item 6.8 and Macie items 7.12 and 7.13; they are not repeated here. Only counts and closed enumerations are saved: no resource identifier, finding text or delivery bucket name is shown. Where a service is verifiably off in a region that has resources, a provisional medium finding is proposed. Missing, failed or legacy evidence is a declared limit, never a clean result.",
+      "evidence": [
+        {
+          "key": "guardduty/detectors",
+          "facts": [
+            "drystone.facts.detection:detection_coverage"
+          ]
+        },
+        {
+          "key": "securityhub/hub"
+        },
+        {
+          "key": "config/recorders"
+        },
+        {
+          "key": "config/delivery_channels"
+        },
+        {
+          "key": "config/aggregators"
+        },
+        {
+          "key": "inventory/regions"
+        },
+        {
+          "key": "inventory/ec2_instances"
+        },
+        {
+          "key": "inventory/rds_instances"
+        },
+        {
+          "key": "inventory/lambda_functions"
+        },
+        {
+          "key": "inventory/eks_clusters"
+        },
+        {
+          "key": "inventory/ecs_clusters"
+        },
+        {
+          "key": "inventory/dynamodb_tables"
+        },
+        {
+          "key": "inventory/sqs_queues"
+        },
+        {
+          "key": "inventory/elasticloadbalancingv2_load_balancers"
+        },
+        {
+          "key": "inventory/efs_file_systems"
+        }
+      ],
+      "feeds": []
+    },
+    {
+      "id": "9.7",
+      "required": true,
+      "title": "Unaddressed detection findings",
+      "question": "How many open detection findings exist by severity, type, status and age, and how long have the high-severity ones been open?",
+      "why_it_matters": "It shows whether anyone reviews what detection finds.",
+      "background": "Use phase_facts for 9.7. Start with page 1: open GuardDuty and Security Hub finding counts by severity, Security Hub counts by type, workflow status and age, Config rule compliance counts and limits. Open means active with workflow NEW or NOTIFIED. Filter by exact region and/or resource_type (guardduty, securityhub or config_rules). Only aggregates are read: no finding title, description, resource or address is saved or shown. Ask the client who reviews high-severity findings and how quickly; that answer is not evidence in this item. This item proposes no findings.",
+      "evidence": [
+        {
+          "key": "guardduty/finding_statistics",
+          "facts": [
+            "drystone.facts.detection:detection_findings"
+          ]
+        },
+        {
+          "key": "securityhub/finding_summary"
+        },
+        {
+          "key": "config/rule_compliance"
+        },
+        {
+          "key": "securityhub/hub"
+        },
+        {
+          "key": "guardduty/detectors"
+        },
+        {
+          "key": "inventory/regions"
+        }
+      ],
+      "feeds": []
+    },
+    {
+      "id": "9.8",
+      "required": true,
+      "title": "Security alarms",
+      "question": "Which events have alarms and which are missing: root use, logging changes, access, identity, keys, data, network, organization, storage policy, unauthorized calls and console login without MFA? Does each alarm have a notification action?",
+      "why_it_matters": "An alarm for events that logging excludes, or an alarm with no action, will never tell anyone.",
+      "background": "Use phase_facts for 9.8. Page 1 summarizes counts for all event families and every declared limit. Filter by exact region and/or resource_type (family). Detail pages show each chain link with its evidence: the filter pattern names a family event; an enabled alarm exists on the filter's metric; the alarm has a notification action; that topic has a confirmed subscription. A family is covered only when pattern, enabled alarm and action hold. Network includes VPC, route table and gateway changes; log tampering includes trail creation, logging start and recorder changes; organization and storage policy changes are separate families. Unauthorized calls match UnauthorizedOperation or AccessDenied tokens; console without MFA requires both ConsoleLogin and MFAUsed tokens in the saved pattern. Patterns are not evaluated and no log content is read. New families propose no findings; medium proposals only for root use and logging changes with no chain reaching a confirmed subscription. Missing, failed or legacy evidence is a limit, never a finding. Item 9.10 is required once phase 8 closes.",
+      "evidence": [
+        {
+          "key": "cloudwatch/metric_filters"
+        },
+        {
+          "key": "cloudwatch/metric_alarms"
+        },
+        {
+          "key": "sns/topic_subscriptions"
+        },
+        {
+          "key": "inventory/regions"
+        }
+      ],
+      "feeds": []
+    },
+    {
+      "id": "9.9",
+      "required": true,
+      "title": "Whether notifications reach anyone",
+      "question": "Where is each alarm notification sent, is the subscription confirmed, and does any topic have no subscriber or only one destination?",
+      "why_it_matters": "An alarm that notifies an empty topic notifies nobody.",
+      "background": "Use phase_facts for 9.9. Page 1 summarizes the notification topics of the account: with a confirmed subscription, without one, single destination, and alarm actions outside the inventory. Filter by exact region. Each topic row cites its saved subscription counts by state. Subscriber endpoints, owners and foreign topic names are never read or shown. A confirmed subscription does not prove that anyone reads the messages. This item proposes no findings.",
+      "evidence": [
+        {
+          "key": "sns/topic_subscriptions"
+        },
+        {
+          "key": "cloudwatch/metric_alarms"
+        },
+        {
+          "key": "inventory/regions"
+        }
+      ],
+      "feeds": []
+    },
+    {
+      "id": "9.10",
+      "required": false,
+      "required_when_phase_closed": "phase-8",
+      "title": "Attack path detectability",
+      "question": "For each phase 8 path, would the steps be logged and would any trigger a notification?",
+      "why_it_matters": "Turns the list of controls into an answer: would they have noticed?",
+      "background": "Use phase_facts for 9.10 after phase 8 closes. Page 1 counts current confirmed paths, excluded or stale paths and limits; details cite each link's evidence. Match only each link's saved API actions and region against logging trails and alert chains. An action without selectors or a matching notification is unknown, never clean. Alarm families are not proof that a particular API event triggers an alarm. The item is pending while phase 8 remains open, required once it closes, and does not apply when it closes with no confirmed paths. No finding or severity is automatic.",
+      "evidence": [{"key":"cloudtrail/management_event_coverage"},{"key":"cloudtrail/trail_properties"},{"key":"cloudwatch/metric_filters"},{"key":"cloudwatch/metric_alarms"},{"key":"sns/topic_subscriptions"}],
+      "feeds": []
+    },
+    {
+      "id": "9.11",
+      "required": false,
+      "title": "Centralization of logs",
+      "question": "Are logs sent to a central account or tool, or are they kept where they are produced?",
+      "why_it_matters": "Scattered logs are difficult to correlate and easy to lose.",
+      "background": "Use phase_facts for 9.11. Page 1 counts the saved log destinations by class (CloudWatch Logs, S3, Firehose, other) and by account position (this account, another account, account not shown or unknown), trail destinations included, and states the limits. Filter by exact region. Each row cites the saved destination it comes from; destination names, ARNs and foreign account identifiers are never shown. Centralization is optional: it is shown from destination classes and is never a finding. Bucket access logs are classed by the bucket inventory; other S3 destinations carry no account flag, so their account is shown as not shown. Load balancer and distribution destinations are not saved. Function log groups belong to the function's own account. Trail destinations are those of item 9.1.",
+      "evidence": [
+        {
+          "key": "ec2/flow_logs"
+        },
+        {
+          "key": "wafv2/regional_logging"
+        },
+        {
+          "key": "wafv2/cloudfront_logging"
+        },
+        {
+          "key": "apigateway/stage_logging"
+        },
+        {
+          "key": "s3/bucket_logging"
+        },
+        {
+          "key": "cloudtrail/management_event_coverage"
+        },
+        {
+          "key": "cloudtrail/trail_properties"
+        },
+        {
+          "key": "cloudtrail/trail_log_groups"
+        },
+        {
+          "key": "s3/trail_destinations"
+        },
+        {
+          "key": "inventory/s3_buckets"
+        },
+        {
+          "key": "inventory/regions"
+        }
+      ],
+      "feeds": []
+    },
+    {
+      "id": "9.13",
+      "required": false,
+      "title": "Service event notifications",
+      "question": "Which RDS and Directory Service events notify an own or external topic, and does each own topic have a confirmed subscription?",
+      "why_it_matters": "A service event notification needs a reachable topic and a confirmed destination.",
+      "background": "Use phase_facts for 9.13. Page 1 counts RDS event subscriptions, confirmed destinations and all evidence limits. Detail pages list every subscription with state, categories, source type and source count, own or aliased external topic and confirmed SNS subscription status. Filter by exact region and source type. Never show subscription names, source identifiers, external topic ARNs, endpoints or IPs. A missing or failed region is a limit, never clean. This optional item proposes no findings. Directory Service reads describe directories per region and only describe event topics when directories exist; page 1 counts directories and topics, including confirmed destinations, and reports every limit. Detail pages state when there are no directories and list each topic's state, own or aliased external destination and confirmed SNS status; filter by exact region and source type directory. Never expose directory names, IDs or topic names. Every row cites saved evidence.",
+      "evidence": [{"key":"rds/event_subscriptions"},{"key":"ds/event_topics"},{"key":"sns/topic_subscriptions"},{"key":"inventory/regions"}],
+      "feeds": []
+    },
+    {
+      "id": "9.12",
+      "required": false,
+      "title": "Contact and response",
+      "question": "Does the account have a defined security contact and a procedure for responding to a notification?",
+      "why_it_matters": "This is a process control: technical evidence only gives leads.",
+      "background": "Use phase_facts for 9.12. This item is a lead only and never a finding. Page 1 shows counts from the saved notification evidence and states that the security contact and the response procedure are not read from the account. Both are questions for the client. This item takes no filters and proposes no findings.",
+      "evidence": [
+        {
+          "key": "sns/topic_subscriptions"
+        },
+        {
+          "key": "cloudwatch/metric_alarms"
+        }
+      ],
+      "feeds": []
+    }
+  ]
+}

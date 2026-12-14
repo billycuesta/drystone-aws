@@ -72,6 +72,22 @@ def test_scope_deduplication_and_independent_coverage():
         Stubber(aws["s3", EAST]) as east,
         Stubber(aws["s3", WEST]) as west,
     ):
+        east.add_response(
+            "list_buckets",
+            {
+                "Buckets": [
+                    {"Name": n}
+                    for n in (
+                        "local-archive",
+                        "outside-archive",
+                        "unknown-archive",
+                        "partial-archive",
+                        "no-location",
+                    )
+                ]
+            },
+            {},
+        )
         describe(
             trail_east,
             [
@@ -203,6 +219,10 @@ def xml_destination(location, region):
     aws = clients(regions)
     xml_ns = 'xmlns="http://s3.amazonaws.com/doc/2006-03-01/"'
     bodies = {
+        "ListBuckets": (
+            f"<ListAllMyBucketsResult {xml_ns}><Buckets><Bucket><Name>archive</Name>"
+            "</Bucket></Buckets></ListAllMyBucketsResult>"
+        ),
         "GetBucketLocation": (
             f"<LocationConstraint {xml_ns}>{location}</LocationConstraint>"
             f"<!--{LOCATION_SENTINEL}-->"
@@ -255,6 +275,7 @@ def test_collector_reads_destination_in_region_from_location_xml(location, regio
         "ObjectLockConfiguration": {"ObjectLockEnabled": "Enabled"},
     }
     assert reads == [
+        ("ListBuckets", EAST, None),
         ("GetBucketLocation", EAST, ACCOUNT.encode()),
         ("GetBucketPolicy", region, ACCOUNT.encode()),
         ("GetBucketVersioning", region, ACCOUNT.encode()),
@@ -268,6 +289,12 @@ def test_s3_redirect_does_not_probe_ownership_or_retry_an_unconfirmed_endpoint()
 
     def respond(request, event_name, **kwargs):
         calls.append((event_name, request.headers.get("x-amz-expected-bucket-owner")))
+        if event_name.endswith(".ListBuckets"):
+            listing = (
+                b"<ListAllMyBucketsResult><Buckets><Bucket><Name>unknown-archive</Name>"
+                b"</Bucket></Buckets></ListAllMyBucketsResult>"
+            )
+            return AWSResponse(request.url, 200, {}, Body(listing))
         # No region hint: the SDK would ordinarily try HeadBucket without ExpectedBucketOwner.
         body = Body(
             b"<Error><Code>PermanentRedirect</Code><Message>Wrong endpoint</Message></Error>"
@@ -280,5 +307,8 @@ def test_s3_redirect_does_not_probe_ownership_or_retry_an_unconfirmed_endpoint()
         snapshot = run_collectors(
             CollectionContext(FixedSession(aws), ACCOUNT, regions=(EAST,)), collectors()
         )
-    assert calls == [("before-send.s3.GetBucketLocation", ACCOUNT.encode())]
+    # The account listing is one read; the destination is probed once, with the owner check.
+    assert [c for c in calls if c[0].endswith(".GetBucketLocation")] == [
+        ("before-send.s3.GetBucketLocation", ACCOUNT.encode())
+    ]
     assert snapshot.get(KEY).data[0]["status"] == "not readable from the audited account"

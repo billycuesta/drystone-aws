@@ -33,6 +33,8 @@ def test_registry_lists_nine_phases_with_one_through_six_available():
         "phase-5",
         "phase-6",
         "phase-7",
+        "phase-8",
+        "phase-9",
     ]
 
 
@@ -145,7 +147,7 @@ def test_unknown_phase_raises_typed_error():
 
 def test_unavailable_phase_raises_typed_error():
     with pytest.raises(CatalogError):
-        get_phase("phase-8")
+        get_phase("phase-99")
 
 
 def test_get_item_returns_item():
@@ -463,7 +465,8 @@ def test_phase_six_loads_without_replacing_earlier_phases():
         "ec2/launch_templates",
     }
     assert [info.id for info in list_phases() if info.available] == [
-        f"phase-{n}" for n in range(1, 8)
+        *(f"phase-{n}" for n in range(1, 9)),
+        "phase-9",
     ]
 
 
@@ -486,3 +489,17 @@ def test_phase_six_has_complete_spanish_titles(caplog):
         "Cadena de despliegue",
         "Acceso administrativo a instancias",
     ]
+
+
+def test_phase_eight_internet_data_catalog_contract():
+    item = get_item("8.3")
+    assert item.required
+    assert {ref.key for ref in item.evidence} >= {
+        "iam/authorization_details",
+        "inventory/s3_buckets",
+        "inventory/dynamodb_tables",
+        "inventory/rds_clusters",
+        "ec2/network_interfaces",
+    }
+    assert "access link not modelled" in item.background
+    assert "deduced" in item.background

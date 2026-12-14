@@ -230,7 +230,7 @@ def test_role_owner_must_match_audited_scope(tmp_path, role_arn):
         role_arn=role_arn,
     )
     result, _ = read_cross_account(tmp_path, slug, sources)
-    assert result["roles"][0]["role_arn"] == role_arn
+    assert result["roles"][0]["role_arn"] == role_arn.replace(PARTNER, "external-account-a")
     for principal in result["roles"][0]["statements"][0]["principals"]:
         assert principal["classification"] == "membership unverified"
         assert "Role owner" in principal["classification_reason"]

@@ -53,7 +53,12 @@ def test_collected_findings_render_per_resource_paged_and_cited(
     ):
         lines = [line for line in first.splitlines() if bucket in line]
         assert any(f"arn:aws:s3:::{bucket}" in line and access in line for line in lines)
-        assert any(f"{principals}: AWS={principal}" in line for line in lines)
+        shown = (
+            ("cuenta externa A" if language == "es" else "external account A")
+            if principal == PARTNER
+            else principal
+        )
+        assert any(f"{principals}: AWS={shown}" in line for line in lines)
         assert any(f"{actions}: s3:GetObject" in line for line in lines)
     assert "inactive-assets" not in first
     second = call_server_tool(server, "phase_facts", item_id="2.9", region=WEST, page=2)

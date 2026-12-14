@@ -1032,3 +1032,31 @@ def test_plain_value_sources_do_not_expand_mixed_case_shell_variables(tmp_path, 
         expected = marker(name, "Value", kind="credential-like field", length=len(value))
     view, raw = snapshot(tmp_path, source, key, steps, extra_private=(value,))
     assert list(view[key, EAST][0].data) == raw[response_index]["response"]["markers"] == [expected]
+
+
+def _denied_body(service, code):
+    if service in {"ec2", "cloudformation"}:
+        return (
+            f"<ErrorResponse><Error><Type>Sender</Type><Code>{code}</Code>"
+            f"<Message>{OTHER}</Message></Error><RequestId>{CURSOR}</RequestId></ErrorResponse>"
+        )
+    return {"__type": code, "message": OTHER}
+
+
+@pytest.mark.parametrize("index", range(len(CASES)))
+@pytest.mark.parametrize(
+    ("code", "status", "http_status"),
+    [("AccessDenied", "access_denied", 403), ("InternalFailure", "error", 500)],
+)
+def test_failed_source_read_keeps_aws_code_and_never_message_text(
+    tmp_path, index, code, status, http_status
+):
+    service, key, fixture, _ = CASES[index]
+    expected, _, _ = fixture[0]
+    steps = [(expected, http_status, _denied_body(service, code))]
+    view, _ = snapshot(tmp_path, service, key, steps)
+    entry = view[key, EAST][0]
+    assert entry.status.value == status
+    assert entry.data is None
+    assert entry.error_code == code
+    assert entry.error_message == code

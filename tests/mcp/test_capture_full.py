@@ -178,7 +178,7 @@ def test_full_seals_linked_snapshot_and_reports_revalidated_coverage(
     assert full.snapshot in status and inventory in status
     assert "Collected evidence entries: 3" in status
     assert "access_denied=2" in status and "service_disabled=1" in status and "error=1" in status
-    assert "Retryable failures: 1" in status
+    assert "Retryable failures: 0" in status
     assert "Revalidation: 0 affected points, 0 phases with later evidence" in status
     assert SECRET not in status
     assert SECRET not in (store.path / f"{job.id}.json").read_text()
@@ -433,7 +433,11 @@ def test_full_worker_addresses_identity_for_an_open_phase(confirmed, monkeypatch
     assert state.undecided and state.proposal.category == INACTIVITY
     assert "former-operator" in state.proposal.description
     assert "auditor" not in state.proposal.description
-    assert {citation.key for citation in state.proposal.citations} == {AUTH, REPORT, SUMMARY}
+    assert {citation.key for citation in state.proposal.citations} == {
+        AUTH,
+        REPORT,
+        "snapshot/manifest",
+    }
     append(
         directory,
         {

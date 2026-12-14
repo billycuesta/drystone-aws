@@ -25,7 +25,7 @@
       "title": "Identity inventory",
       "question": "Which users and roles are people, services, or third parties, and which users are shared, generic, or assigned policies directly rather than through groups?",
       "why_it_matters": "Unclear ownership makes it difficult to attribute activity to a person.",
-      "background": "Use the identities fact to explain proposed classes, not verified ownership. Suggest asking the client to clarify identities with uncertain classifications or possible shared use. Do not create a pending client question unless the auditor explicitly asks. Treat the recorded audit identity as third party (this audit). Exclude AWS service-linked roles. Flag attached full administrative policies to prioritize review; effective permissions belong in phase 5.",
+      "background": "Use the identities fact to explain proposed classes, not verified ownership. Suggest asking the client to clarify identities with uncertain classifications or possible shared use. Do not create a pending client question unless the auditor explicitly asks. Treat the recorded audit identity as third party (this audit). Exclude AWS service-linked roles. Flag attached full administrative policies to prioritize review; effective permissions belong in phase 5. Cross-account trust is not automatically third-party trust: use verified Organizations evidence to distinguish the management account as internal organization trust; if membership is unverified, ask rather than assert third-party ownership.",
       "evidence": [
         {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.identities:identities"]},
         {"key": "iam/credential_report"},
@@ -52,7 +52,7 @@
       "title": "Multifactor authentication",
       "question": "Which identities with console access lack MFA, and do any user or group policies require it?",
       "why_it_matters": "Without MFA, a compromised password can be sufficient for console access.",
-      "background": "Use the authentication fact to review MFA status and policies separately. A deny conditioned on aws:MultiFactorAuthPresent is a static policy signal, not proof of effective enforcement across identities. Suggest not applicable only when the identities fact confirms there are no IAM users and the evidence shows all access is federated. Cite both reasons; missing evidence or the mere presence of federation does not establish both.",
+      "background": "Use the authentication fact to review MFA status and policies separately. For each user check groups and mfa_policy_matches across every listed group before suggesting a coverage gap; incomplete coverage is not absence. Cite each match's evidence_key and one-based statement_number (statement_index is zero-based). A deny conditioned on aws:MultiFactorAuthPresent is a static policy signal, not proof of effective enforcement across identities. Suggest not applicable only when the identities fact confirms there are no IAM users and the evidence shows all access is federated. Cite both reasons; missing evidence or the mere presence of federation does not establish both.",
       "evidence": [
         {"key": "iam/credential_report"},
         {"key": "iam/mfa_devices"},
@@ -88,7 +88,7 @@
       "title": "Inactive identities",
       "question": "Which users or roles have not been used recently, and which console users have never signed in?",
       "why_it_matters": "Dormant access can remain available without anyone actively monitoring it.",
-      "background": "Use the identities fact to compare known last-use ages against 90 days and show exact days without a verdict. The credential report can be up to four hours older than the snapshot. AWS tracks role last use only within the past 400 days; missing RoleLastUsed data does not prove a role was never used.",
+      "background": "Use the identities fact to compare known last-use ages against 90 days and show exact days without a verdict. The credential report can be up to four hours older than the snapshot. AWS tracks role last use only within the past 400 days; missing RoleLastUsed data does not prove a role was never used. Retain the identity fact's internal organization trust classification for management-account roles even when they have administrative attachments or no recent use.",
       "evidence": [
         {"key": "iam/credential_report"},
         {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.identities:identities"]},
@@ -101,7 +101,7 @@
       "title": "Services and third parties",
       "question": "Which identities are used by applications, providers, or auditors? Which roles trust other accounts or OIDC providers? For each role that trusts another account, does that cross-account trust require an ExternalId?",
       "why_it_matters": "These identities can accumulate access and fall outside onboarding and offboarding processes.",
-      "background": "Use the external_access fact for cross-account and OIDC trust, ExternalId requirements for cross-account trust, and the recorded audit identity. Review trust, not effective permissions. Treat this audit's identity as a third party, using the identity from item 1.1 if recorded.",
+      "background": "Use the external_access fact for cross-account and OIDC trust, ExternalId requirements for cross-account trust, and the recorded audit identity. Review trust, not effective permissions. Count distinct trusting accounts separately from third parties: include the verified organization management account in the cross-account total but not in third-party claims; membership of other accounts requires confirmation. Treat this audit's identity as a third party, using the identity from item 1.1 if recorded.",
       "evidence": [
         {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.external_access:external_access"]},
         {"key": "iam/identity_providers"}
@@ -122,7 +122,7 @@
       "title": "Identity lifecycle",
       "question": "Are joiners, leavers, and access changes tracked, and does current access match current staff?",
       "why_it_matters": "Technical evidence can suggest gaps but cannot verify that a process is followed.",
-      "background": "Use an auditor or client declaration for the process and current staff list. Suggest asking the client how joiners and leavers are handled and requesting the current staff list. Do not create a pending client question unless the auditor explicitly asks.",
+      "background": "Use an auditor or client declaration for the process and current staff list. Suggest asking the client how joiners and leavers are handled and requesting the current staff list. When referencing cross-account role counts from 4.8, distinguish verified internal organization management-account trust from third parties; name whether that management account is included. Do not create a pending client question unless the auditor explicitly asks.",
       "evidence": []
     }
   ]

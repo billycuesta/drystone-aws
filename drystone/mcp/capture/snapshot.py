@@ -48,10 +48,7 @@ _NOT_ENABLED_CODES = SERVICE_DISABLED_CODES | {
 def retry_worthy(status: CollectionStatus, error_code: str | None) -> bool:
     """Classify a full-snapshot gap for MCP guidance, not engine collector selection."""
     # The engine stores exhausted throttling retries with status 'error'.
-    return (
-        status in {CollectionStatus.access_denied, CollectionStatus.error}
-        and error_code not in _NOT_ENABLED_CODES
-    )
+    return status is CollectionStatus.error and error_code not in _NOT_ENABLED_CODES
 
 
 def full_target(directory: Path, store: JobStore, project: ProjectModel) -> SnapshotTarget | str:
@@ -92,7 +89,11 @@ def retry_target(directory: Path, _store: JobStore, project: ProjectModel) -> Sn
         return _NO_RETRY
     view = load_snapshot_baseline(directory)
     if view is None or not any(
-        source != full.inventory_snapshot and retry_worthy(entry.status, entry.error_code)
+        source != full.inventory_snapshot
+        and (
+            entry.status is CollectionStatus.access_denied
+            or retry_worthy(entry.status, entry.error_code)
+        )
         for entry, source in view.values()
     ):
         return _NO_RETRY

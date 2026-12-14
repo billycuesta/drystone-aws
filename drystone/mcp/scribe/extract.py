@@ -14,6 +14,7 @@ from drystone.logbook.models import ItemReviewed, LogbookError
 from drystone.logbook.store import read_logbook
 from drystone.mcp.ui_state import refresh_ui_state
 from drystone.privacy.gate import PrivacyLeakError, model_gate
+from drystone.project.store import load_project
 
 from .annotations import (
     ANNOTATION,
@@ -307,6 +308,14 @@ def _normalize_revalidation_citations(raw: object, allowed: frozenset[str]) -> o
     return raw
 
 
+def mask_extractor_prompt(prompt: str, project: Path, own: str, language: str) -> str:
+    """One final boundary for archived turns, saved context and citation fields."""
+    from drystone.privacy.account_aliases import mask_tool_accounts
+    from drystone.privacy.gate import mask_model_ips
+
+    return mask_model_ips(mask_tool_accounts(prompt, project, own, language))
+
+
 def _prepare(
     project: Path,
     backend: Extractor,
@@ -326,7 +335,12 @@ def _prepare(
         item_emitted = phase_evidence.for_phase(
             opening, active_phase["id"] if active_phase else None
         )
-        prompt = _prompt(context, turn, allowed, item_emitted & allowed, history)
+        prompt = mask_extractor_prompt(
+            _prompt(context, turn, allowed, item_emitted & allowed, history),
+            project,
+            load_project(project.name, base=project.parent).account_id,
+            language,
+        )
     except (ValueError, PrivacyLeakError, OSError) as exc:
         raise _Pending("unsafe or unavailable extractor input") from exc
     system = (
@@ -341,10 +355,37 @@ def _prepare(
             backend, prompt, f'{system}\nReply only with the JSON object {{"annotations": [...]}}.'
         )
 
+    from drystone.privacy.account_aliases import resolve_account_aliases
+
+    def resolve_citations(raw: object) -> object:
+        if not isinstance(raw, dict) or not isinstance(raw.get("citations"), list):
+            return raw
+        citations = []
+        for citation in raw["citations"]:
+            if (
+                isinstance(citation, str)
+                and citation.startswith("[[evidence:")
+                and ("external-account-" in citation or "management-account" in citation)
+            ):
+                citation = resolve_account_aliases(citation, project)
+            elif isinstance(citation, dict) and isinstance(citation.get("snapshot"), str):
+                citation = (
+                    {
+                        **citation,
+                        "snapshot": resolve_account_aliases(citation["snapshot"], project),
+                    }
+                    if "external-account-" in citation["snapshot"]
+                    else citation
+                )
+            citations.append(citation)
+        return {**raw, "citations": citations}
+
     plan = []
     for raw in raw_annotations:
         try:
-            annotation = ANNOTATION.validate_python(_normalize_revalidation_citations(raw, allowed))
+            annotation = ANNOTATION.validate_python(
+                _normalize_revalidation_citations(resolve_citations(raw), allowed)
+            )
         except ValidationError as exc:
             kind = raw.get("kind") if isinstance(raw, dict) else None
             kind = kind if isinstance(kind, str) else None

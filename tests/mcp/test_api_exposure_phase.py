@@ -59,6 +59,11 @@ def test_api_phase_pages_filters_and_proposes_without_accepting(
         for term in (summary, restricted, "rest-unknown", "API_KEY", "fn-open", f"/{REST}@{REGION}")
     )
     assert count in first
+    assert (
+        "API keys are treated as authentication"
+        if language == "en"
+        else "Las claves de API se consideran autenticación"
+    ) in first
     assert any(
         "rest-open/items [OPTIONS]" in line and preflight in line and "MOCK" in line
         for line in first.splitlines()
@@ -67,5 +72,6 @@ def test_api_phase_pages_filters_and_proposes_without_accepting(
     assert "http-disabled/disabled-" in second and "fn-open" not in second
     west = call_server_tool(server, "phase_facts", item_id="2.7", region="us-west-2")
     assert "rest-open" not in west and "fn-open" not in west
+    assert ("not determined" if language == "en" else "No se determina") in west
     entry_points = call_server_tool(server, "phase_facts", item_id="2.1", region=REGION)
     assert all(term in entry_points for term in ("rest-private", "graphql", "fn-iam", "ws-open"))

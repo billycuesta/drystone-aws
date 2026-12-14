@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from drystone.audit.s3_destination_archive import bucket_name, bucket_region
+from drystone.facts.attack_paths import PathLink
 
 from .citations import Citation
 
@@ -406,8 +407,79 @@ class Lead(Judgement):
 
 class AttackPath(Judgement):
     type: Literal[EntryType.attack_path]
-    text: str
+    validation_version: Literal[2] = 2
+    text: str = Field(max_length=80, pattern=r"^[a-zA-Z ]*$")
     citations: tuple[Citation, ...] = ()
+    path_id: str | None = Field(default=None, pattern=r"^(?:ap|am)-[0-9a-f]{16}$")
+    state: Literal["considered", "confirmed", "discarded"] = "considered"
+    reason: str = Field(default="", max_length=80, pattern=r"^[a-zA-Z ]*$")
+    severity: FindingSeverity | None = None
+    depends_on: tuple[str, ...] = ()
+    evidence_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    manual_links: tuple[PathLink, ...] = Field(default=(), max_length=6)
+
+    @model_validator(mode="after")
+    def validate_path_judgement(self) -> AttackPath:
+        import re
+        from itertools import pairwise
+
+        safe_judgements = {
+            "",
+            "candidate",
+            "reviewed",
+            "auditor review",
+            "confirmed",
+            "discarded",
+            "insufficient evidence",
+            "false positive",
+            "mitigated",
+            "evidence changed",
+            "not applicable",
+            "unsupported",
+        }
+        if self.text.lower() not in safe_judgements or self.reason.lower() not in safe_judgements:
+            raise ValueError("path judgement must use a closed reason vocabulary")
+        if any(not re.fullmatch(r"[0-9a-f]{32}", value) for value in self.depends_on):
+            raise ValueError("path dependencies must be logbook ids")
+        if self.state != "considered" and (not self.path_id or not self.reason.strip()):
+            raise ValueError("a path judgement needs a path id and reason")
+        if self.state == "confirmed" and not self.evidence_fingerprint:
+            raise ValueError("confirmation requires an evidence fingerprint")
+        if self.manual_links:
+            links = self.manual_links
+            if any(a.target != b.source for a, b in pairwise(links)):
+                raise ValueError("manual path links must form a chain")
+            from drystone.facts.attack_paths import manual_path_id
+
+            if self.path_id is not None and self.path_id != manual_path_id(
+                links[0].source, links[-1].target, links
+            ):
+                raise ValueError("manual path id does not match the links")
+            if self.state == "confirmed" and any(link.status != "verified" for link in links):
+                raise ValueError("a deduced link cannot be confirmed")
+        return self
+
+
+class LegacyAttackPath(AttackPath):
+    """Read-only pre-validation record; never evidence of a verified path."""
+
+    validation_version: None = None
+    text: str
+    reason: str = ""
+    severity: str | None = None
+    path_id: str | None = Field(default=None, pattern=r"^ap-[0-9a-f]{16}$")
+
+    @model_validator(mode="after")
+    def validate_path_judgement(self) -> LegacyAttackPath:
+        from itertools import pairwise
+
+        if self.state != "considered" and (not self.path_id or not self.reason.strip()):
+            raise ValueError("a path judgement needs a path id and reason")
+        if self.state == "confirmed" and not self.evidence_fingerprint:
+            raise ValueError("confirmation requires an evidence fingerprint")
+        if self.manual_links and any(a.target != b.source for a, b in pairwise(self.manual_links)):
+            raise ValueError("manual path links must form a chain")
+        return self
 
 
 class ScopeDecision(Judgement):

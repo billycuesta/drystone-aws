@@ -177,11 +177,11 @@ def _at_rest(kind, record):
     if kind == BUCKET_KIND:
         rules = _seq(record.get("Encryption"))
         if rules == () or rules == []:
-            return True, None, "owned"
+            return True, None, "s3_default"
         rule = _mapping(rules[0]) if rules and len(rules) == 1 else {}
         algorithm = rule.get("Algorithm")
         key = _kms_reference(rule.get("KmsKey"))
-        manager = "owned" if algorithm == "AES256" and "KmsKey" not in rule else None
+        manager = "s3_provider" if algorithm == "AES256" and "KmsKey" not in rule else None
         return True, key, manager
     if kind == "dynamodb_table":
         sse = _mapping(record.get("Encryption"))

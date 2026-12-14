@@ -73,7 +73,8 @@ def test_start_phase_and_read_active_phase_status(tmp_path, language):
     assert f"Required blocked: {', '.join(summary.required_blocked)}" in status
     assert "Can close:" not in status
     assert "verdict" not in status.lower()
-    assert f"Review reason: {reason}" in status
+    alias = "cuenta externa A" if language == "es" else "external account A"
+    assert f"Review reason: {reason.replace(other, alias)}" in status
     assert any(
         line.startswith(f"{blocked.id} | ") and line.endswith(" | blocked | limitation")
         for line in status.splitlines()
@@ -853,7 +854,7 @@ def test_identities_fact_uses_only_recorded_audit_identity(tmp_path, source):
         assert any("this audit" in reason for reason in role["class_reasons"])
         assert fact["audit_identity"]["arn"] == AUDIT_SESSION
         assert fact["audit_identity"]["citation"] == (
-            f"[[evidence:{name}/iam/account_summary@global]]"
+            f"[[evidence:{name}/snapshot/manifest@global]]"
             if source == "point"
             else f"[[file:{path}]]"
         )
@@ -904,7 +905,7 @@ def test_saved_audit_identity_historical_view_ignores_later_retraction(tmp_path)
     )
     assert replayed == historical
     assert historical.arn == AUDIT_SESSION
-    assert historical.token == f"[[evidence:{name}/iam/account_summary@global]]"
+    assert historical.token == f"[[evidence:{name}/snapshot/manifest@global]]"
 
 
 def test_identities_fact_reports_unknowns_without_losing_valid_observations(tmp_path):
@@ -1238,6 +1239,51 @@ def test_authentication_reports_collected_null_authorization_details(tmp_path, m
     assert fact["gaps"][AUTH] == ["Malformed collected evidence: data is null."]
 
 
+def test_authentication_maps_second_group_mfa_policy_to_user(tmp_path):
+    policy = auth_policy()
+    policy["Statement"] = [
+        {"Effect": "Allow", "Action": "iam:ListUsers", "Resource": "*"},
+        {
+            "Effect": "Deny",
+            "NotAction": ["iam:ListMFADevices"],
+            "Resource": "*",
+            "Condition": {"Bool": {"aws:MultiFactorAuthPresent": "false"}},
+        },
+    ]
+    evidence = {
+        AUTH: {
+            "UserDetailList": [identity_user("operator", GroupList=["Primary", "Secondary"])],
+            "GroupDetailList": [
+                {"GroupName": "Primary"},
+                {
+                    "GroupName": "Secondary",
+                    "GroupPolicyList": [{"PolicyName": "RequireMFA", "PolicyDocument": policy}],
+                },
+            ],
+            "Policies": [],
+        },
+        REPORT: [identity_credentials("operator", password_enabled="true", mfa_active="false")],
+        DEVICES: {"by_user": {"operator": []}},
+    }
+    slug, _, origins = authentication_evidence(tmp_path, evidence)
+    fact = authentication_at_point(tmp_path, slug, "4.4", origins)
+    user = fact["users"]["operator"]
+    assert user["groups"] == ["Primary", "Secondary"]
+    assert user["mfa_policy_matches"] == [
+        {
+            "entity_type": "group",
+            "entity": "Secondary",
+            "policy": "RequireMFA",
+            "policy_type": "inline",
+            "statement_index": 1,
+            "statement_number": 2,
+            "operator": "Bool",
+            "evidence_key": AUTH,
+        }
+    ]
+    assert user["mfa_policy_coverage"] == "complete"
+
+
 def credentials_at_point(tmp_path, slug, item_id, origins, *, paginated=False):
     parts = []
     for body, footer in credential_pages(tmp_path, slug, "phase_facts", item_id=item_id):
@@ -1464,9 +1510,11 @@ def test_external_access_fact_with_static_trust_and_point_one_identity(tmp_path)
     required, absent, federated, wildcard = role["statements"]
     assert [row["statement_index"] for row in role["statements"]] == [1, 2, 3, 4]
     assert required["external_id"] == {"status": "required"}
-    assert required["principals"] == [{"kind": "account", "value": partner, "account_id": partner}]
+    assert required["principals"] == [
+        {"kind": "account", "value": "cuenta externa A", "account_id": "cuenta externa A"}
+    ]
     assert absent["external_id"] == {"status": "absent"}
-    assert absent["principals"][0]["value"] == f"arn:aws:iam::{partner}:role/Review"
+    assert absent["principals"][0]["value"] == "arn:aws:iam::external-account-a:role/Review"
     assert federated["principals"] == [
         {"kind": "oidc", "value": oidc, "recorded_in_provider_inventory": True}
     ]
@@ -1475,7 +1523,7 @@ def test_external_access_fact_with_static_trust_and_point_one_identity(tmp_path)
     assert fact["audit_identity"] == {
         "arn": AUDIT_SESSION,
         "source": "point 1.1",
-        "citation": f"[[evidence:{name}/iam/account_summary@global]]",
+        "citation": f"[[evidence:{name}/snapshot/manifest@global]]",
         "proposed_class": "third party",
         "label": "third party (this audit)",
     }
@@ -2115,14 +2163,24 @@ def test_evidence_and_logbook_keep_account_identifiers_and_references(tmp_path):
     evidence = call_tool(tmp_path, project.slug, "read_evidence", path="inputs/scope.txt")
     logbook = call_tool(tmp_path, project.slug, "logbook_read")
     for result in (evidence, logbook):
-        assert text.replace(token, f"((evidence:{snapshot} ∕ {key} @ global))") in result
+        assert (
+            text.replace(peer, "external account A").replace(
+                token, f"((evidence:{snapshot} ∕ {key} @ global))"
+            )
+            in result
+        )
 
     # Model visibility of saved identifiers is not based on the project's own account.
     different = make_project(slug="peer", name="Peer", account_id=peer, active_phase="phase-1")
     peer_dir = create_project(different, base=tmp_path)
     append(peer_dir, note)
     result = call_tool(tmp_path, different.slug, "logbook_read")
-    assert text.replace(token, f"((evidence:{snapshot} ∕ {key} @ global))") in result
+    assert (
+        text.replace(own, "external account A", 1).replace(
+            token, f"((evidence:{snapshot} ∕ {key} @ global))"
+        )
+        in result
+    )
 
 
 def test_model_reads_preserve_vpc_topology_but_not_secrets(tmp_path):
@@ -2165,7 +2223,15 @@ def test_model_reads_preserve_vpc_topology_but_not_secrets(tmp_path):
         call_server_tool(server, "logbook_read"),
     )
     for result in results:
-        assert all(identifier in result for identifier in (vpc, cidr, arn, hostname)), result
+        assert all(
+            identifier in result
+            for identifier in (
+                vpc,
+                cidr,
+                arn.replace("210987654321", "external-account-a"),
+                hostname,
+            )
+        ), result
         assert access_key not in result and secret not in result
         assert "<secret:" in result
     for path, contents in before.items():

@@ -43,11 +43,13 @@ def test_status_marks_retry_worthy_gaps_only(confirmed, monkeypatch):
     )
     call_capture(server, "snapshot_full")
     status = call_capture(server, "snapshot_status")
-    assert "Retryable failures: 3" in status
+    assert "Retryable failures: 2" in status
     details = status.split("Current snapshot gaps", 1)[1]
-    for key in ("permissions", "internal", "rate"):
+    for key in ("internal", "rate"):
         line = next(line for line in details.splitlines() if f"(test/{key})" in line)
         assert line.endswith("retry may help")
+    denied_line = next(line for line in details.splitlines() if "(test/permissions)" in line)
+    assert denied_line.endswith("access denied: fix permissions, then a retry can recover it")
     for key in ("disabled", "region"):
         line = next(line for line in details.splitlines() if f"(test/{key})" in line)
         assert line.endswith("retry will not help")
@@ -126,7 +128,7 @@ def test_retry_seals_only_failed_collectors_and_reports_recovery(confirmed, monk
     assert f"Full snapshot: {full.snapshot}" in status and complement.snapshot in status
     assert "Recovered (1):\n  test/transient (us-west-2)" in status
     assert "Still failed (1):\n  test/persistent (us-west-2): access_denied" in status
-    assert "Retryable failures: 1" in status
+    assert "Retryable failures: 0" in status
     assert SECRET not in status and SECRET not in (store.path / f"{job.id}.json").read_text()
 
     calls.clear()

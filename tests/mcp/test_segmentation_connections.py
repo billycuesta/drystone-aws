@@ -41,7 +41,13 @@ def test_connections_summary_and_private_link_permissions(tmp_path, language, su
     details = call_server_tool(server, "phase_facts", item_id="3.8", page=2, vpc="vpc-one")
     assert all(
         value in details
-        for value in ("vpce-svc-one", "vpc-one", f"{principal} *", "098765432109", "[[evidence:")
+        for value in (
+            "vpce-svc-one",
+            "vpc-one",
+            f"{principal} *",
+            "cuenta externa A" if language == "es" else "external account A",
+            "[[evidence:",
+        )
     )
     excluded = call_server_tool(server, "phase_facts", item_id="3.8", vpc="vpc-other", page=2)
     assert "vpce-svc-one" not in excluded
@@ -74,4 +80,6 @@ def test_principals_are_paged_with_citations_and_no_row_loss(tmp_path):
         for page in details
     )
     rendered = "\n".join(details)
-    assert all(rendered.count(arn) == 1 for arn in principals)
+    assert all(
+        rendered.count(arn.replace("098765432109", "external-account-a")) == 1 for arn in principals
+    )

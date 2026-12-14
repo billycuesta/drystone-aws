@@ -34,7 +34,7 @@ def test_audit_identity_answer_and_declined_live_read(tmp_path, phase_one):
     assert review.item_id == "1.1" and arn in review.conclusion
     before = read_logbook(directory).entries
 
-    token = f"[[evidence:{snapshot}/{_KEY}@global]]"
+    token = f"[[evidence:{snapshot}/snapshot/manifest@global]]"
     for tool, kwargs in _READERS:
         output = call_server_tool(server, tool, **kwargs)
         assert arn in output and "STS" in output and "before snapshot collection" in output
@@ -99,12 +99,12 @@ def test_identity_citation_uses_recorded_source_after_new_snapshot(tmp_path, pha
         started_at=newer_time,
         collected_by=newer_arn,
     )
-    token = f"[[evidence:{original}/{_KEY}@global]]"
+    token = f"[[evidence:{original}/snapshot/manifest@global]]"
     for tool, kwargs in _READERS:
         output = call_server_tool(server, tool, **kwargs)
         assert arn in output and newer_arn not in output
         assert output.splitlines()[-1] == token
-        assert f"[[evidence:{replacement}/{_KEY}@global]]" not in output
+        assert f"[[evidence:{replacement}/snapshot/manifest@global]]" not in output
 
 
 def test_identity_can_use_a_saved_sts_read_without_a_snapshot(tmp_path, phase_one):

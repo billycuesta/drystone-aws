@@ -5,7 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from drystone.logbook.citations import Citation, SnapshotCitation, read_snapshot_entry
+from drystone.core.evidence import SnapshotManifest
+from drystone.logbook.citations import (
+    MANIFEST_KEY,
+    Citation,
+    SnapshotCitation,
+    _read_regular,
+    read_snapshot_entry,
+)
 from drystone.logbook.models import Finding, ItemReviewed, SnapshotCollected
 from drystone.logbook.store import FindingState, LogbookView, append, read_logbook
 from drystone.mcp.audit_identity import resolve_audit_identity
@@ -85,6 +92,34 @@ def _citation_changes(
             continue
         pair = (citation.key, citation.region)
         if pair == ignore:
+            continue
+        if pair == (MANIFEST_KEY, "global"):
+            summary = view.get(("iam/account_summary", "global"))
+            if summary is None:
+                changes.append("snapshot manifest: no current identity snapshot")
+                continue
+            try:
+                old = SnapshotManifest.model_validate_json(
+                    _read_regular(
+                        project_dir,
+                        ("snapshots", citation.snapshot, "manifest.json"),
+                        max_bytes=65536,
+                    )
+                )
+                new = SnapshotManifest.model_validate_json(
+                    _read_regular(
+                        project_dir, ("snapshots", summary[1], "manifest.json"), max_bytes=65536
+                    )
+                )
+            except (OSError, ValueError):
+                changes.append("snapshot manifest: unavailable or invalid")
+                continue
+            if (old.account_id, old.partition, old.collected_by) != (
+                new.account_id,
+                new.partition,
+                new.collected_by,
+            ):
+                changes.append("snapshot manifest: audit identity or account changed")
             continue
         latest = view.get(pair)
         if latest is None:

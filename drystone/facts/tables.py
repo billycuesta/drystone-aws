@@ -524,6 +524,16 @@ def render_text(table):
             "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)) for row in clean_rows
         )
     lines.extend(f"· {_clean(note)}" for note in table.notes)
+    if table.item_id == "1.4":
+        lines.append(
+            "Resource counts in this table exclude AWS-created default network resources, "
+            "including the main route table and default security group."
+        )
+    elif table.item_id == "1.5" and table.title == "Network by region":
+        lines.append(
+            "Network counts include route tables and security groups created by default where "
+            "listed; VPC rows describe non-default VPCs in the confirmed scope."
+        )
     sources = _sources(table)
     if sources:
         lines.append(_clean(sources))

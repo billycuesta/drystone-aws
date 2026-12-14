@@ -104,7 +104,7 @@ def test_project_status_preserves_account_identifiers_in_display_fields(tmp_path
 
     assert f"Account: {project.account_id}" in status
     assert (
-        f"Project: Audit {project.account_id} peer {other} "
+        f"Project: Audit {project.account_id} peer external account A "
         f"((evidence:{snapshot} ∕ inventory/regions @ global))" in status
     )
 

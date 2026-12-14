@@ -145,10 +145,17 @@ def test_at_rest_pages_rows_and_proposes_only_explicitly_unencrypted_stores(tmp_
         (fs, EFS),
         (vol, VOLUMES),
     ):
-        assert f"/{key}@{EAST}]]" in by_id[value]
+        shown = value.replace(
+            "000000000000",
+            "external-account-a"
+            if value.startswith("arn:")
+            else ("cuenta externa A" if es else "external account A"),
+        )
+        assert f"/{key}@{EAST}]]" in by_id[shown]
     assert "/kms/keys@" in by_id[cluster] and customer in by_id[cluster]
     assert ("administrada por el cliente" if es else "customer-managed") in by_id[cluster]
-    assert ("propiedad de AWS" if es else "AWS-owned") in by_id[queue]
+    shown_queue = queue.replace("000000000000", "cuenta externa A" if es else "external account A")
+    assert ("propiedad de AWS" if es else "AWS-owned") in by_id[shown_queue]
     assert ("desconocido" if es else "unknown") in by_id[fs]
     assert "alias/aws/ebs" in first and f"/{DEFAULTS}@{EAST}]]" in first
     assert ("KMS administrada por AWS" if es else "AWS-managed KMS") in first
@@ -173,9 +180,49 @@ def test_at_rest_pages_rows_and_proposes_only_explicitly_unencrypted_stores(tmp_
     assert set(proposals) == {"7.2"}
     finding = proposals["7.2"]
     assert finding.severity == "high" and finding.origin == "engine_proposed"
-    assert db in finding.description and topic in finding.description
+    assert db in finding.description and topic.replace("000000000000", "external-account-a") in (
+        finding.description
+    )
     assert all(value not in finding.description for value in (fs, vol, queue, table, names[0]))
     assert {c.key for c in finding.citations} == {DB, TOPICS}
+
+
+@pytest.mark.parametrize("language", ["en", "es"])
+def test_bucket_saved_encryption_distinguishes_provider_customer_and_default(tmp_path, language):
+    customer = "00000000-0000-4000-a000-000000000003"
+    names = ("example-provider", "example-customer", "example-default")
+    _, _, read, _ = start(
+        tmp_path,
+        language,
+        [
+            evidence(
+                S3,
+                [
+                    {"Bucket": names[0], "Region": EAST, "Encryption": [{"Algorithm": "AES256"}]},
+                    {
+                        "Bucket": names[1],
+                        "Region": EAST,
+                        "Encryption": [{"Algorithm": "aws:kms", "KmsKey": customer}],
+                    },
+                    {"Bucket": names[2], "Region": EAST, "Encryption": []},
+                ],
+            ),
+            evidence(KMS, [{"KeyId": customer, "Status": "collected", "KeyManager": "CUSTOMER"}]),
+        ],
+        names=names,
+    )
+    first, *details = read("7.2")
+    header = "Almacén" if language == "es" else "Store"
+    rows = {row.split(" | ")[3]: row for row in data_rows("\n".join(details), header)}
+    assert "encrypted=3" in first if language == "en" else "cifrados=3" in first
+    assert ("proveedor" if language == "es" else "provider-managed") in rows[names[0]]
+    assert "AES256" in rows[names[0]] and f"/{S3}@global]]" in rows[names[0]]
+    assert ("cliente" if language == "es" else "customer-managed") in rows[names[1]]
+    assert customer in rows[names[1]] and f"/{KMS}@{EAST}]]" in rows[names[1]]
+    assert "AES256" not in rows[names[2]]
+    assert ("predeterminado" if language == "es" else "default") in rows[names[2]]
+    filtered = "\n".join(read("7.2", region=EAST, resource_type="s3_bucket", resources=[names[0]]))
+    assert names[0] in filtered and names[1] not in filtered
 
 
 def policy(bucket, *, status="readable", statement=None):

@@ -3,6 +3,359 @@
 from drystone.facts.labels import INVENTORY_LABELS
 
 _EN = {
+    "exposure.count.undetermined": "not determined",
+    "compute.outside_inventory": (
+        "Enabled-region inventory outside the confirmed scope ({regions} regions): "
+        "EC2 instances={instances}, Lambda functions={functions}, ECR repositories={repositories}, "
+        "ECS clusters={ecs}, EKS clusters={eks}; {missing} source results missing or incomplete. "
+        "These inventory counts do not verify workload configuration, roles, images, "
+        "patches or scan coverage outside the confirmed scope. Evidence citations on this "
+        "page are a bounded sample; consult the evidence index for every region and key."
+    ),
+    "inventory.count_basis.1.4": (
+        "Resource counts in this table exclude AWS-created default network resources, "
+        "including the main route table and default security group."
+    ),
+    "inventory.count_basis.1.5": (
+        "Network counts include route tables and security groups created by default where "
+        "listed; VPC rows describe non-default VPCs in the confirmed scope."
+    ),
+    "inventory.default_outside": (
+        "The enabled-region inventory shows {count} regions with default VPCs outside "
+        "the confirmed scope ({regions} enabled regions outside); their network detail "
+        "is not verified."
+    ),
+    "segmentation.filters_empty": (
+        "{region}: No metric filters were found (collected and empty); this neither proves "
+        "nor rules out CloudWatch Logs usage. This is not a collection gap."
+    ),
+    "exposure.api.undetermined": (
+        "Unauthenticated API count not determined where source collection is incomplete; "
+        "the checked count below covers only classified routes."
+    ),
+    "exposure.policy.undetermined": (
+        "External access findings not determined without an active analyzer and complete "
+        "findings source; zero does not establish no external access."
+    ),
+    "exposure.edge.undetermined": (
+        "Origin bypass not determined where routing or source data is unknown; "
+        "the bypassable count below covers only confirmed bypasses."
+    ),
+    # Items 9.8, 9.9 and 9.12 (alert chains, notification reach and lead).
+    "alert.yes": "yes",
+    "alert.no": "no",
+    "alert.count.confirmed": "confirmed",
+    "alert.count.pending": "pending",
+    "alert.family.access": "Access",
+    "alert.family.identity": "Identity",
+    "alert.family.log_tampering": "Log tampering",
+    "alert.family.keys": "Keys",
+    "alert.family.data": "Data",
+    "alert.family.network": "Network",
+    "alert.family.organization": "Organization",
+    "alert.family.storage_policy": "Storage policy",
+    "alert.family.unauthorized_calls": "Unauthorized calls",
+    "alert.family.console_without_mfa": "Console without MFA",
+    "alert.target.root_use": "root use",
+    "alert.target.logging_changes": "logging changes",
+    "alert.alarm.active": "active",
+    "alert.alarm.inactive": "inactive (actions disabled)",
+    "alert.alarm.missing": "missing",
+    "alert.alarm.unverified": "not verified (metric math or dimensions)",
+    "alert.action.topic": "own notification topic",
+    "alert.action.outside": "outside the inventory (another account or another region)",
+    "alert.action.mixed": "own topic and outside the inventory",
+    "alert.action.non_sns": "not SNS (not a notification)",
+    "alert.action.none": "none",
+    "alert.topic.none": "no confirmed subscription",
+    "alert.topic.single": "single destination",
+    "alert.topic.unlinked": "no alarm linked",
+    "alert.status.not_collected": "not collected",
+    "alert.status.access_denied": "access denied",
+    "alert.status.error": "error",
+    "alert.status.malformed": "malformed",
+    "alert.status.service_disabled": "service disabled",
+    "alert.status.unknown": "unknown",
+    "alert.filters_only": (
+        "Filters: only exact region and resource_type (a family, item 9.8) are supported; "
+        "item 9.12 takes no filters."
+    ),
+    "alert.resource_type.invalid": (
+        "resource_type must be a family on item 9.8: access, identity, log_tampering, "
+        "keys, data, network, organization, storage_policy, unauthorized_calls or "
+        "console_without_mfa."
+    ),
+    "service_event.resource_type.invalid": (
+        "resource_type must be a service event source type: db-instance, db-cluster, "
+        "db-parameter-group, db-security-group, db-snapshot, db-cluster-snapshot, "
+        "other or directory."
+    ),
+    "service_event.withheld": "Service event notification evidence withheld by the privacy gate.",
+    "service_event.unavailable": "Service event notification evidence could not be read.",
+    "alert.withheld": "Alert chain evidence withheld by the privacy gate.",
+    "alert.unavailable": "Alert chain evidence could not be read.",
+    "alert.no_rows": "No saved rows match the selection.",
+    "alert.summary.alarm": (
+        "Families with an active alarm and a notification action: {covered} of {total}. "
+        "Root-use alarm: {root}. Logging-change alarm: {logging}. Chains reaching a "
+        "confirmed subscription: {reach}."
+    ),
+    "alert.filters.alarm": (
+        "Filters: exact region and/or resource_type (access, identity, log_tampering, "
+        "keys, data, network, organization, storage_policy, unauthorized_calls or "
+        "console_without_mfa). Filters change rows only."
+    ),
+    "alert.limits.alarm": (
+        "Limits: a filter counts only if its pattern names an event of the family, an "
+        "enabled alarm on its metric exists and that alarm has a notification action. "
+        "Patterns are matched by event name, not evaluated. No log contents are read. "
+        "Item 9.10 is required once phase 8 closes. Proposals cover "
+        "root use and logging changes only. Unauthorized calls match UnauthorizedOperation "
+        "or AccessDenied tokens; console without MFA requires both ConsoleLogin and MFAUsed "
+        "tokens in the saved pattern. New families propose no findings."
+    ),
+    "alert.summary.topic": (
+        "Notification topics: {topics}. With a confirmed subscription: {confirmed}. "
+        "Without one: {none}. Single destination: {single}. Alarm actions outside the "
+        "inventory: {outside}."
+    ),
+    "alert.limits.negated": "Negated names (!= or NOT) in a pattern never count as coverage.",
+    "alert.limits.unverified": (
+        "Not verified: alarms with metric math or dimensions, and alarm actions that are SNS "
+        "topics of another account or region, are declared limits. No proposal is made for "
+        "the root-use or logging-change targets they cover."
+    ),
+    "alert.filters.topic": "Filters: exact region only. Filters change rows only.",
+    "alert.limits.topic": (
+        "Limits: subscriptions are counted by state only; endpoints, owners and foreign "
+        "topic names are never read or shown. Topics of other accounts are not "
+        "inventoried. A confirmed subscription does not show that anyone reads the "
+        "messages. This item proposes no findings."
+    ),
+    "alert.lead.notice": (
+        "Leads only, not findings: security contact and response procedure are process "
+        "controls that configuration does not show."
+    ),
+    "alert.lead.summary": (
+        "Leads only: this item proposes no findings. Ask the client for the security "
+        "contact and the response procedure."
+    ),
+    "alert.lead.counts": (
+        "Notification topics with a confirmed subscription: {confirmed} of {topics}. "
+        "Chains with an active alarm and a notification action: {chains}."
+    ),
+    "alert.filters.lead": "Filters: none. This item takes no filters.",
+    "alert.limits.lead": (
+        "Limits: no security contact or response procedure is read from the account; "
+        "configuration alone cannot show them."
+    ),
+    "alert.row.family_missing": (
+        "{family} | {region} | no metric filter names a family event in this region"
+    ),
+    "alert.row.pattern": "Pattern | {family} | {region} | names a family event | root use: {root}",
+    "alert.row.alarm": "Alarm | {family} | {region} | {state}",
+    "alert.row.action": "Action | {family} | {region} | {action} | covered: {covered}",
+    "alert.row.subscription": (
+        "Subscription | {family} | {region} | {confirmed_label}={confirmed} | "
+        "{pending_label}={pending}"
+    ),
+    "alert.row.topic": (
+        "Topic | {region} | {name} | {confirmed_label}={confirmed} | "
+        "{pending_label}={pending} | alarm links: {links} | {flags}"
+    ),
+    "alert.row.outside": (
+        "Alarm action | {region} | outside the inventory (another account, another region "
+        "or not SNS): {count}"
+    ),
+    "alert.row.limit": "Limit | {region} | {evidence}: {status}",
+    "alert.proposal.title": "Alert chain gap: {target}",
+    "alert.proposal.missing": (
+        "No metric filter for {target} has an active alarm with a notification action in "
+        "the saved evidence."
+    ),
+    "alert.proposal.unconfirmed": (
+        "Alarms for {target} notify no topic with a confirmed subscription in the saved evidence."
+    ),
+    # Items 9.6 and 9.7 (detection coverage and findings).
+    "detection.none": "none",
+    "detection.yes": "yes",
+    "detection.no": "no",
+    "detection.details": "Complete cited details: pages 2–{total}.",
+    "detection.no_rows": "No saved rows match the selection.",
+    "detection.filters_only": (
+        "Filters: only exact region and resource_type are supported on items 9.6 and 9.7."
+    ),
+    "detection.resource_type.invalid": (
+        "Unknown resource_type for this item; see the filter list in the item."
+    ),
+    "detection.withheld": "Detection evidence withheld by the privacy gate.",
+    "detection.unavailable": "Detection evidence could not be read.",
+    "detection.coverage.summary": (
+        "Summary: {regions} enabled regions | GuardDuty enabled in {guard} | Security Hub "
+        "enabled in {hub} | Config recorder enabled in {recorder} | regions with a "
+        "service off and resources: {gaps} (medium findings proposed)"
+    ),
+    "detection.coverage.summary_in_scope": (
+        "Summary: {regions} regions in scope | GuardDuty enabled in {guard} | Security Hub "
+        "enabled in {hub} | Config recorder enabled in {recorder} | regions with a "
+        "service off and resources: {gaps} (medium findings proposed)"
+    ),
+    "detection.coverage.filters": (
+        "Filters: exact region and/or resource_type (guardduty, securityhub, config, "
+        "config_delivery or config_aggregator). Filters change rows only; the summary and "
+        "limits describe the account."
+    ),
+    "detection.coverage.limits": (
+        "Limits: configuration presence only, read from saved evidence. Inspector is item "
+        "6.8 and Macie items 7.12 and 7.13 and are not repeated here. Unreadable evidence "
+        "is a limit, never a clean result. Resource identifiers, delivery buckets and "
+        "finding text are never shown."
+    ),
+    "detection.findings.summary": (
+        "Summary: {rows} rows | open CRITICAL or HIGH findings: {high} | Config rules "
+        "non-compliant: {noncompliant}"
+    ),
+    "detection.findings.filters": (
+        "Filters: exact region and/or resource_type (guardduty, securityhub or "
+        "config_rules). Filters change rows only."
+    ),
+    "detection.findings.limits": (
+        "Limits: aggregate counts only. Open means active with workflow NEW, NOTIFIED or an "
+        "unrecognised status (UNKNOWN). Counts cover this account and region only; a "
+        "delegated administrator or region aggregator adds no other account or region. "
+        "Ages run from the creation date. No finding title, description, resource or "
+        "address is read or shown. This item proposes no findings; whether anyone reviews "
+        "them is a question for the client."
+    ),
+    "detection.row.guard": "GuardDuty | {region} | {state} | features: {features}",
+    "detection.row.hub": "Security Hub | {region} | {state} | standards ready: {ready}",
+    "detection.row.recorder": "AWS Config recorder | {region} | {state}",
+    "detection.row.delivery": "Config delivery | {region} | {state} | channels: {channels}",
+    "detection.row.aggregator": (
+        "Config aggregator | {region} | aggregators: {count} | all regions: {all_regions}"
+    ),
+    "detection.row.resources": "Resources | {region} | {state}",
+    "detection.row.resources_count": "present (count {count})",
+    "detection.row.resources_none": "none saved",
+    "detection.row.limit": "Limit | {region} | {evidence}: {status}",
+    "detection.row.findings_guard": (
+        "GuardDuty open findings | {region} | enabled detectors: {detectors} | by "
+        "severity: {counts}"
+    ),
+    "detection.row.findings_hub": (
+        "Security Hub | {region} | open by severity: {open} | open CRITICAL or HIGH by "
+        "age: {high_ages} | active by type: {types} | active by workflow: {workflows} | "
+        "active by age: {ages}"
+    ),
+    "detection.row.findings_rules": "Config rules | {region} | {counts}",
+    "detection.state.enabled": "enabled",
+    "detection.state.not_enabled": "not enabled",
+    "detection.state.unknown": "unknown",
+    "detection.state.not_configured": "not configured",
+    "detection.state.delivering": "delivering",
+    "detection.state.failing": "failing",
+    "detection.status.not_collected": "not collected",
+    "detection.status.access_denied": "access denied",
+    "detection.status.error": "error",
+    "detection.status.malformed": "malformed",
+    "detection.status.service_disabled": "service disabled",
+    "detection.status.unknown": "unknown",
+    "detection.proposal.title": "Detection service off in a region with resources",
+    "detection.proposal.row": "{region}: {services} off where {count} resources exist",
+    # On-demand report labels (drystone/report).
+    "report.iam.exact_filters": "Exact filters: {filters}",
+    "report.title": "On-demand report",
+    "report.draft": "Draft deliverable",
+    "report.masked": "Account ids masked",
+    "report.project": "Project",
+    "report.name": "Name",
+    "report.scope": "Scope",
+    "report.state": "State",
+    "report.row_range": "Rows {start}–{end}",
+    "report.date": "Date",
+    "report.snapshot": "Snapshot",
+    "report.not_recorded": "not recorded",
+    "report.index": "Index",
+    "report.findings": "Findings",
+    "report.evidence": "Evidence",
+    "report.limits": "Limits",
+    "report.agent_comment": "Agent comment",
+    "report.agent_text": "Agent text",
+    "report.citations": "Cited evidence",
+    "report.page": "Page {page} of {pages}",
+    "report.notice.info": "Note",
+    "report.notice.warning": "Warning",
+    "report.notice.limit": "Limit",
+    "report.row_cap": "showing {shown} of {total} rows; the item report has the rest",
+    "report.row_cap_from": (
+        "showing {shown} of {total} rows, from row {start}; the item report has the rest"
+    ),
+    "report.finding.accepted": "Accepted finding",
+    "report.finding.to_revalidate": "To revalidate",
+    "report.finding.provisional": "Provisional proposal",
+    "report.finding.judgement": "Confirmed judgement",
+    "report.finding.hypothesis": "Hypothesis (unconfirmed)",
+    "report.finding.lead": "Lead",
+    "report.finding.client_question": "Client question",
+    "report.finding.not_applicable": "n/a",
+    "report.tool.created": "Report created: {path}",
+    "report.tool.items": "Items: {count}",
+    "report.tool.blocks": "Blocks: {counts}",
+    "report.tool.warnings": "Warnings:",
+    "report.tool.failed": "Report not created: {reason}",
+    "report.tool.empty": "There are no reports in this project.",
+    "report.tool.list_header": "Reports ({count}):",
+    "report.tool.snapshot": "snapshot",
+    "report.tool.masked": "masked",
+    "report.tool.state.current": "current",
+    "report.tool.state.outdated": "outdated (facts, logbook or snapshot changed)",
+    "report.tool.state.unknown": "unknown (sidecar missing or unreadable)",
+    "report.error.blocks": "at most {count} free blocks are allowed",
+    "report.error.filter_size": "a filter value must be at most {count} characters",
+    "report.error.filter_chars": "a filter value must not contain control or invisible characters",
+    "report.error.unsafe_scope": (
+        "report scope contains an account id, email, IP address or credential; report not created"
+    ),
+    "report.error.repeated": "item ids must not be repeated: {ids}",
+    "report.error.title": "the title must not contain an account id, in any written form",
+    "report.error.free_text": "the free text is too large: at most {count} characters in total",
+    "report.error.too_large": "the report is too large (over {mb} MB)",
+    "report.error.page_budget": "over {pages} pages; use filters or a smaller item report",
+    "report.error.time_budget": "over 90 seconds; use filters or a smaller report",
+    "report.summary.remaining": "Remaining items and limits",
+    "report.counter.findings": "findings",
+    "report.counter.evidence_collected": "evidence collected",
+    "report.counter.evidence_not_collected": "evidence not collected or with error",
+    "report.note.agent_added": (
+        "added by the agent: not relevant by its findings, shown on its cited comment"
+    ),
+    "report.note.more_relevant": "and {count} more relevant items; ask for them separately",
+    "report.note.without_relevant": "{count} items without relevant points",
+    "report.note.not_collected": (
+        "limits: {count} items not collected or with error; per-item completeness is not "
+        "evaluated in this summary, ask for the item detail to see it"
+    ),
+    "report.error.detail": "detail must be summary or full",
+    "report.error.summary_scope": (
+        "detail summary takes no filters or row offset; ask for detail full for item pages"
+    ),
+    "report.error.summary_findings": "detail summary always lists findings; keep include_findings",
+    "report.error.added": "the agent can add only one item to a summary",
+    "report.error.phases_scope": "give one scope: items, one phase, a list of phases or all phases",
+    "report.error.phases_repeated": "phase ids must not be repeated: {phases}",
+    "report.error.phase_unknown": "phase is unknown or not available yet: {phase}",
+    "report.error.full_phases": "several phases are summary only; detail full is for one phase",
+    "report.error.phase_block": "a phase block needs several phases in the request",
+    "report.error.phase_outside": "block names a phase outside the report scope: {phase}",
+    "report.error.phase_and_item": "a block goes to one item or one phase, not both",
+    "report.error.not_shown": "the comment names an item the summary does not show: {item}",
+    "report.warning.missing_comment": "item has no agent comment: {title}",
+    "report.warning.foreign_number": (
+        "agent comment contains a number not found in the item data or its citations: {number}"
+    ),
+    "report.warning.foreign_number_free": (
+        "agent text contains a number not found in the item data: {number}"
+    ),
     "data.credentials.summary": "Summary: {count} markers match the filters.",
     "data.credentials.summary_one": "Summary: 1 marker matches the filters.",
     "data.credentials.complete": "Coverage complete.",
@@ -358,6 +711,17 @@ _EN = {
         "Summary: {routes} routes, {resources} resources, {accounts} external accounts "
         "in matching saved rows."
     ),
+    "data.sharing.iam_trust_counts": (
+        "The 7.11 count covers resource sharing only, not IAM role trust. Items 4.2, 4.7, "
+        "4.8, 4.10 and 5.5–5.6 cover role trust: {total} distinct cross-account trusting "
+        "accounts, including {management} verified organization management account(s) "
+        "(internal trust, not third parties). Other accounts' membership is unverified. "
+        "Trust declarations do not establish effective access."
+    ),
+    "data.sharing.iam_trust_unavailable": (
+        "The 7.11 count covers resource sharing only; IAM role trust belongs to items "
+        "4.2, 4.7, 4.8, 4.10 and 5.5–5.6. A verified IAM trust count is unavailable."
+    ),
     "data.sharing.filters": (
         "Filters: exact region, resource_type (type code), resources (identifier or ARN), "
         "identity (account ID or named principal)."
@@ -649,6 +1013,27 @@ _EN = {
         "prove TLS is required. No connection tests, alternate access routes or effective "
         "permissions are evaluated. DynamoDB, SQS, SNS, EFS and EBS transit is not assessed."
     ),
+    "data.encryption.transit.viewer_limit": (
+        "Limit: CloudFront client-to-edge settings are separate from store transport and "
+        "do not prove end-to-end encryption or origin-to-store encryption. Redirect-to-HTTPS "
+        "allows an initial HTTP request; encrypted means HTTPS delivery, not every request. "
+        "Missing viewer policies are not checked, regardless of minimum TLS. Viewer context "
+        "uses exact region=global and resources=distribution ID filters; a store resource_type "
+        "filter excludes viewer rows. Counts reflect these filters; missing CloudFront evidence "
+        "cannot establish that no distributions exist."
+    ),
+    "data.encryption.transit.viewer_missing": (
+        "Limit: CloudFront viewer protocol policy evidence is missing or incomplete; "
+        "the client-to-edge leg is not checked."
+    ),
+    "data.encryption.transit.viewer_summary": (
+        "CloudFront client-to-edge context: {count} enabled distributions; "
+        "encrypted={encrypted}; HTTP allowed={plaintext}; not checked={unknown}."
+    ),
+    "data.encryption.transit.viewer_row": (
+        "CloudFront distribution {resource} (global): client-to-edge {leg}; "
+        "viewer policies (default, then ordered): {policies}."
+    ),
     "data.encryption.outside": (
         "Outside the inventory: Redshift, OpenSearch, ElastiCache, Kinesis, MSK, DocumentDB "
         "and Neptune. See 2.6 and 2.9 for public exposure."
@@ -685,6 +1070,8 @@ _EN = {
     "data.encryption.key": "Key: {key} ({manager})",
     "data.encryption.manager.aws": "AWS-managed KMS",
     "data.encryption.manager.owned": "AWS-owned",
+    "data.encryption.manager.s3_provider": "provider-managed S3 (saved AES256 setting)",
+    "data.encryption.manager.s3_default": "S3 default encryption; no saved key setting",
     "data.encryption.manager.customer": "customer-managed KMS",
     "data.encryption.manager.unknown": "unknown key or manager",
     "data.encryption.certificate": "Certificate authority: {ca}; expiry: {expiry}",
@@ -760,6 +1147,188 @@ _EN = {
     "data.retention.value.sns_days": "FIFO archive retention: {amount} days",
     "data.retention.value.sns_standard": "Standard topic; no FIFO archive",
     "data.retention.value.sns_disabled": "FIFO archive not configured",
+    "data.trails.summary": (
+        "Trails: {count} | Multi-region: {multi} | Logging: {logging} | Stopped: "
+        "{stopped} | Organization (apart): {organization} | Regions: {regions}"
+    ),
+    "data.trails.exclusions_summary": (
+        "Trails: {count} | With management events: {management} | Excluded management "
+        "sources: {excluded} | Data event families: {families}"
+    ),
+    "data.trails.statement": (
+        "Configuration only: delivery errors are not saved, so a failing trail is not "
+        "detected here. No log events were read."
+    ),
+    "data.trails.exclusions_statement": (
+        "Configuration only: not verified with data. This page shows saved trail "
+        "selectors, not recorded events."
+    ),
+    "data.trails.filters": (
+        "Filters: region (exact home region) and resources (exact trail name). Bucket "
+        "names are never shown: a bucket is only classed."
+    ),
+    "data.trails.classes": (
+        "Destination classes: own bucket (present in the saved bucket inventory) or "
+        "outside the inventory (another account or unreadable). No bucket owner is looked "
+        "up."
+    ),
+    "data.trails.limits": (
+        "Limits: delivery errors are not saved. Missing, failed or legacy trail evidence "
+        "is listed as a limit, never as clean. Event sources and families are as saved at "
+        "capture."
+    ),
+    "data.trails.gap": "Limit: {evidence} in {region} is {status}; trails there are unknown.",
+    "data.trails.read_write_unknown": "unknown",
+    "data.protection.unreadable": (
+        "Trails whose bucket is unreadable: {count}; their protection is unknown, never clean."
+    ),
+    "data.retention_trails.gap": (
+        "Limit: {evidence} in {region} is {status}; the retention it covers is unknown."
+    ),
+    "data.retention_trails.flow_row": (
+        "Flow logs to log group {group} in {region}: retention {value}. Linked to item 7.10."
+    ),
+    "data.trails.inventory_gap": (
+        "Limit: bucket inventory is unreadable; destination classes are unknown."
+    ),
+    "data.trails.proposals": "Proposed findings: {count} (high, provisional).",
+    "data.trails.no_findings": "No proposed findings.",
+    "data.trails.incomplete": (
+        "No findings proposed: trail evidence is incomplete in at least one region."
+    ),
+    "data.trails.details": "Complete cited details: pages 2–{total}.",
+    "data.trails.apart": "Organization trails (listed apart)",
+    "data.trails.no_rows": "No saved trail rows match the selection.",
+    "data.trails.withheld": "Trail configuration withheld by the privacy gate.",
+    "data.trails.unavailable": "Saved trail configuration unavailable; trails are unknown.",
+    "data.trails.filters_unsupported": (
+        "Only region and resources filters apply to items 9.1 and 9.2."
+    ),
+    "data.trails.scope.single": "single region",
+    "data.trails.scope.multi": "multi-region",
+    "data.trails.scope.organization": "organization",
+    "data.trails.scope.unknown": "scope unknown",
+    "data.trails.state.logging": "logging",
+    "data.trails.state.stopped": "stopped",
+    "data.trails.state.unknown": "logging state unknown",
+    "data.trails.destination.own": "own bucket",
+    "data.trails.destination.outside": "outside the inventory (another account or unreadable)",
+    "data.trails.destination.none": "no bucket",
+    "data.trails.destination.unknown": "bucket class unknown",
+    "data.trails.management.yes": "yes",
+    "data.trails.management.no": "no",
+    "data.trails.management.unknown": "not recorded",
+    "data.trails.row": "trail {name} | {region} | {scope} | {state} | {destination}",
+    "data.trails.exclusion_row": (
+        "trail {name} | {region} | management: {management} | read/write: {read_write} | "
+        "excluded management sources: {excluded} | data families: {families}"
+    ),
+    "data.trails.none": "none",
+    "data.protection.filters_unsupported": (
+        "Only region and resources filters apply to items 9.3 and 9.4."
+    ),
+    "data.protection.summary": (
+        "Trails: {count}. Integrity validation off: {disabled}. Trail buckets with deletion "
+        "protection: {protected}. Trail buckets without deletion protection: {unprotected}."
+    ),
+    "data.protection.statement": (
+        "Integrity validation and KMS encryption are the saved trail settings. Deletion "
+        "protection is Object Lock or MFA delete on the trail bucket; versioning alone does not "
+        "stop deletion. An absent MFA delete setting is read as never enabled. Log contents are "
+        "never read."
+    ),
+    "data.protection.classes": (
+        "A trail bucket outside the inventory is not read: its protection is unknown, never clean."
+    ),
+    "data.protection.filters": "Filters: exact home region or exact trail name.",
+    "data.protection.limits": (
+        "Limits: integrity, encryption and bucket protection are saved configuration, not verified "
+        "with log data. Missing, failed and legacy evidence are shown below."
+    ),
+    "data.protection.proposals": "Proposed findings: {count} (medium, provisional).",
+    "data.protection.no_findings": "No proposed findings.",
+    "data.protection.no_rows": "No saved trail rows match the selection.",
+    "data.protection.row": (
+        "trail {name} | {region} | {destination} | integrity validation: {integrity} | "
+        "encryption: {encryption} | versioning: {versioning} | MFA delete: {mfa} | "
+        "Object Lock: {lock} | deletion protection: {deletion}"
+    ),
+    "data.protection.value.integrity.enabled": "on",
+    "data.protection.value.integrity.disabled": "off",
+    "data.protection.value.integrity.unknown": "unknown",
+    "data.protection.value.encryption.kms_in_account": "KMS key in this account",
+    "data.protection.value.encryption.kms_other": "KMS key outside this account",
+    "data.protection.value.encryption.no_kms": "no KMS key",
+    "data.protection.value.encryption.unknown": "unknown",
+    "data.protection.value.versioning.enabled": "enabled",
+    "data.protection.value.versioning.suspended": "suspended",
+    "data.protection.value.versioning.not_reported": "never enabled",
+    "data.protection.value.versioning.unknown": "unknown",
+    "data.protection.value.versioning.not_applicable": "not applicable",
+    "data.protection.value.mfa_delete.enabled": "enabled",
+    "data.protection.value.mfa_delete.not_enabled": "not enabled",
+    "data.protection.value.mfa_delete.unknown": "unknown",
+    "data.protection.value.mfa_delete.not_applicable": "not applicable",
+    "data.protection.value.object_lock.enabled": "enabled",
+    "data.protection.value.object_lock.disabled": "disabled",
+    "data.protection.value.object_lock.unknown": "unknown",
+    "data.protection.value.object_lock.not_applicable": "not applicable",
+    "data.protection.value.deletion.protected": "protected",
+    "data.protection.value.deletion.unprotected": "not protected",
+    "data.protection.value.deletion.unknown": "unknown",
+    "data.protection.value.deletion.not_applicable": "not applicable",
+    "data.protection.finding.title": (
+        "Trail bucket without integrity validation or deletion protection"
+    ),
+    "data.protection.finding.description": (
+        "{row}. Ask the client whether anyone could alter or delete these logs unnoticed and who "
+        "reviews changes to the trail store."
+    ),
+    "data.retention_trails.summary": (
+        "Trails: {count}. Destinations read: trail buckets {buckets}, log groups {groups}."
+    ),
+    "data.retention_trails.statement": (
+        "Retention is saved configuration: a bucket shows its whole-bucket lifecycle expiry and "
+        "a log group its retention. Actual object and event lifetimes are not checked."
+    ),
+    "data.retention_trails.flow_logs": (
+        "Flow logs saved: {count} ({types}). Only a destination that is a log group of this "
+        "account is linked, to its 7.10 retention (see details); other flow logs are not linked: "
+        "a declared limit, never clean."
+    ),
+    "data.retention_trails.limits": (
+        "Limits: a destination whose retention is unknown is never proposed. A destination outside "
+        "the inventory is classed, never read or named."
+    ),
+    "data.retention_trails.filters": "Filters: exact home region or exact trail name.",
+    "data.retention_trails.proposals": "Proposed findings: {count} (low, provisional).",
+    "data.retention_trails.no_findings": "No proposed findings.",
+    "data.retention_trails.no_rows": "No saved trail rows match the selection.",
+    "data.retention_trails.row": "trail {name} | {region} | {destinations}",
+    "data.retention_trails.destination": "{kind}: {value}",
+    "data.retention_trails.kind.bucket": "trail bucket",
+    "data.retention_trails.kind.log_group": "CloudWatch log group",
+    "data.retention_trails.kind.outside": "outside the inventory",
+    "data.retention_trails.kind.unknown": "destination unknown",
+    "data.retention_trails.days": "{amount} days",
+    "data.retention_trails.never": "no expiry",
+    "data.retention_trails.unknown": "retention unknown",
+    "data.retention_trails.only": "only destination",
+    "data.retention_trails.recorded": "already proposed in 7.10",
+    "data.retention_trails.finding.title": "Trail destination keeps logs under 90 days",
+    "data.retention_trails.finding.description": (
+        "{row}. Ask the client whether a longer copy exists elsewhere and what remains after "
+        "expiry."
+    ),
+    "data.trails.finding.trail_no_all_region.title": "No multi-region trail",
+    "data.trails.finding.trail_no_all_region.description": (
+        "No trail covers all regions in the saved evidence. Ask the client which trail "
+        "records account activity everywhere."
+    ),
+    "data.trails.finding.trail_stopped.title": "Multi-region trail stopped",
+    "data.trails.finding.trail_stopped.description": (
+        "{row}. Ask the client whether the stop is intended and who would notice it."
+    ),
     "data.retention.value.rds_days": (
         "Automated backup retention: {amount} days (not database data expiry)"
     ),
@@ -1631,7 +2200,8 @@ _EN = {
     "exposure.api.scope": (
         "Saved configuration only: deployments, custom domains, Lambda resource policies and "
         "actual invocation are not verified. AppSync authentication types are listed without "
-        "judgement."
+        "judgement. API keys are treated as authentication for this count: REST methods "
+        "requiring only an API key are excluded, not verified as independently authorized."
     ),
     "exposure.api.entry_counts": (
         "API and function URL configurations listed: {count}. "
@@ -1914,15 +2484,22 @@ _EN = {
         "Covers load balancer listeners, enabled CloudFront distributions and API Gateway "
         "custom domains. Saved listener cipher suites are listed without rating them."
     ),
+    "exposure.edge.viewer_leg.encrypted": "encrypted (HTTPS required or HTTP redirected)",
+    "exposure.edge.viewer_leg.not_encrypted": "not encrypted (HTTP allowed)",
+    "exposure.edge.viewer_leg.not_checked": "not checked (viewer policies missing)",
     "exposure.edge.cloudfront_tls": (
         "CloudFront {resource} ({region}), {dns}: {status}. Minimum TLS policy: {policy}; "
         "SSL support: {ssl_support}; certificate ARNs: {certificates}."
+        "\nClient-to-edge leg: {viewer_leg}; viewer policies (default, then ordered): "
+        "{viewer_policies}."
     ),
     "exposure.edge.default_certificate": "default CloudFront certificate (*.cloudfront.net)",
     "exposure.edge.cloudfront_default_tls": (
         "CloudFront {resource} ({region}), {dns}: {status}. Minimum TLS policy: {policy}; "
         "SSL support: {ssl_support}. Uses the {certificate}. "
-        "The minimum protocol cannot be raised without a custom certificate."
+        "The minimum protocol cannot be raised without a custom certificate. "
+        "\nClient-to-edge leg: {viewer_leg}; viewer policies (default, then ordered): "
+        "{viewer_policies}."
     ),
     "exposure.edge.finding_default_tls": (
         "{resource} ({region}): uses the {certificate}, whose policy {policy} "
@@ -2438,6 +3015,8 @@ _EN = {
     "closure.keep_open": "Do not close",
     "live.question": "Authorize this AWS command{warning}? [ref {reference}]: {command}",
     "live.warning": " (reads customer content)",
+    "live.schema_warning_title": "Output may contain client data",
+    "live.schema_warning_description": "Live output may contain client data.",
     "regions.question": "Confirm the inventory's regional scope or edit the list.",
     "regions.proposed": "Proposed regions",
     "regions.reason.resources": "resources: {count}",
@@ -2450,6 +3029,27 @@ _EN = {
     "capture.full": "Latest full snapshot",
     "capture.snapshot": "{label}: {name} | Date: {date} | Regions: {regions} | Gaps: {gaps}",
     "capture.gaps_unknown": "unknown",
+    "capture.denied": "access denied: fix permissions, then a retry can recover it",
+    "capture.region_total": (
+        "{count} enabled regions; progress includes the global inventory collector run."
+    ),
+    "capture.progress_scope": (
+        "Inventory progress counts collector runs; global inventory is an additional "
+        "collector run, not an enabled region."
+    ),
+    "capture.entries_definition": (
+        "Evidence entries are distinct collected (key, region) entries in the current "
+        "snapshot family, including linked inventory; not files, raw reads or data rows."
+    ),
+    "capture.retry_scope": (
+        "A retry runs all non-collected full-snapshot keys (including access denied), "
+        "grouped by collector and region; one collector run may produce multiple evidence "
+        "entries. Recovery is not guaranteed."
+    ),
+    "capture.reference": (
+        "Reference full snapshot: {snapshot}; this full snapshot and its sealed retry "
+        "complements form the current evidence family. The latest full snapshot remains its parent."
+    ),
     "regions.selection": "Selection",
     "regions.none": "none",
     "regions.form": "Confirm inventory regions",
@@ -2579,9 +3179,831 @@ _EN = {
     "network_path.page_start": "Page out of range; numbering starts at 1.",
     "network_path.withheld": "Network path withheld by the privacy gate.",
     "network_path.unavailable": "Saved network path evidence is unavailable.",
+    # Items 9.5 and 9.11 (network and service log sources, centralization).
+    "logsrc.family.flow_logs": "Flow logs",
+    "logsrc.family.load_balancers": "Load balancers",
+    "logsrc.family.cloudfront": "CloudFront distributions",
+    "logsrc.family.waf": "WAF web ACLs",
+    "logsrc.family.api": "API Gateway stages",
+    "logsrc.family.buckets": "Bucket access logs",
+    "logsrc.family.functions": "Function logs",
+    "logsrc.state.on": "on",
+    "logsrc.state.off": "off",
+    "logsrc.state.unknown": "unknown",
+    "logsrc.state.error": "delivery error",
+    "logsrc.state.configured": "configured by default",
+    "logsrc.state.not_classic": "no classic log",
+    "logsrc.state.no_access": "no access log",
+    "logsrc.detail.classic": "classic",
+    "logsrc.detail.not_in_read": "not in the logging read",
+    "logsrc.detail.default_group": "default group",
+    "logsrc.detail.custom_group": "custom group",
+    "logsrc.account.own": "this account",
+    "logsrc.account.outside": "another account or unreadable",
+    "logsrc.account.unflagged": "account not shown (S3)",
+    "logsrc.status.not_collected": "not collected",
+    "logsrc.status.access_denied": "access denied",
+    "logsrc.status.error": "error",
+    "logsrc.status.malformed": "malformed",
+    "logsrc.status.service_disabled": "service disabled",
+    "logsrc.status.unknown": "unknown",
+    "central.class.logs": "CloudWatch Logs",
+    "central.class.s3": "S3",
+    "central.class.firehose": "Firehose",
+    "central.class.other": "other service",
+    "central.class.unknown": "not saved",
+    "logsrc.summary": (
+        "Log sources: {count} | On: {on} | Off: {off} | Unknown: {unknown} | "
+        "Delivery error: {error} | Configured by default: {configured} | Regions: {regions}"
+    ),
+    "logsrc.summary.family": (
+        "{family}: {count} | on {on} | off {off} | unknown {unknown} | "
+        "delivery error {error} | configured {configured}"
+    ),
+    "logsrc.summary.partial": ("Without classic or access log (not shown as off): {partial}"),
+    "logsrc.filters": (
+        "Filters: exact region (global sources appear only without a region filter) and "
+        "resource_type (flow_logs, load_balancers, cloudfront, waf, api, buckets or functions). "
+        "Filters change rows only."
+    ),
+    "logsrc.filters_only": (
+        "Filters: only exact region and, on item 9.5, resource_type are supported."
+    ),
+    "logsrc.resource_type.invalid": (
+        "resource_type must be one of: flow_logs, load_balancers, cloudfront, waf, api, "
+        "buckets, functions."
+    ),
+    "logsrc.limit.unknown_not_off": (
+        "Limit: a source whose logging state is not saved is unknown, never off. An absent "
+        "CloudFront logging setting, a bucket whose region was not collected and a bucket "
+        "missing from the logging read are unknown."
+    ),
+    "logsrc.limit.flow_resource": (
+        "Limit: flow logs name only their resource kind, so VPCs without a flow log cannot be "
+        "determined."
+    ),
+    "logsrc.limit.s3_account": (
+        "Limit: bucket access logs are classed by the bucket inventory; other S3 destinations "
+        "carry no account flag."
+    ),
+    "logsrc.limit.waf_scope": (
+        "Limit: a web ACL in neither the ACL inventory nor the logging read is not visible."
+    ),
+    "logsrc.limit.flow_expiry": "Limit: flow log retention is not linked here; see item 9.4.",
+    "logsrc.limit.cloudfront_classic": (
+        "Limit: CloudFront no classic log covers the classic setting only; v2 and real-time logs "
+        "are not read."
+    ),
+    "logsrc.limit.api_access": (
+        "Limit: API Gateway no access log covers stage access logging only; execution logs are "
+        "not read."
+    ),
+    "logsrc.limit.destinations_unsaved": (
+        "Limit: destinations of load balancer and CloudFront logs are not saved; they are "
+        "shown as not saved."
+    ),
+    "logsrc.limit.functions": (
+        "Limit: function logs are configured by default; delivery depends on the execution "
+        "role and is not verified. No log content is read."
+    ),
+    "logsrc.limit.no_findings": "No findings are proposed for items 9.5 and 9.11.",
+    "logsrc.limit.more_rows": (
+        "{count} more limit rows are not shown on this page: filter by exact region to see them."
+    ),
+    "logsrc.limit.more_regions": "and {count} more",
+    "logsrc.scope.counts": (
+        "Regions: {enabled} enabled, {inside} inside the confirmed snapshot scope."
+    ),
+    "logsrc.scope.out_of_scope": (
+        "Limit: {count} enabled regions are outside the confirmed snapshot scope and were not "
+        "read: {regions}. Their coverage is not read."
+    ),
+    "phase9.overview": (
+        "Phase 9 page 1: items 9.1 to 9.9, 9.11 and 9.12 have item pages. Item 9.2 is "
+        "configuration only and not verified with data: it shows saved selectors, not recorded "
+        "events. Item 9.10 (attack path detectability) is pending phase 8: it has no evidence "
+        "here and is not read as detectable. The plan marks it mandatory, but it does not "
+        "prevent closure of phase 9 while phase 8 is open."
+    ),
+    "phase9.script.conditional_required": "required once phase 8 is closed",
+    "phase9.pending.item": (
+        "Item 9.10 is pending phase 8. No saved evidence or finding covers it; its absence is "
+        "not a sign that attack paths would be detected."
+    ),
+    "phase9.overview.closed": (
+        "Item 9.10 now reviews confirmed phase 8 paths against saved trails and alarm chains. "
+        "It is required after phase 8 closes; no confirmed paths means it does not apply."
+    ),
+    "attack.detect.summary": (
+        "Current paths: {considered}; excluded: {excluded}; stale: {stale}; "
+        "truncated candidates: {truncated}; exhausted searches: {exhausted}."
+    ),
+    "attack.detect.filters": (
+        "Filters: exact region and/or path ID in resources; other filters are unsupported."
+    ),
+    "attack.detect.limits": (
+        "Limits: only saved link actions and regions are considered. Logging and notification "
+        "are configuration possibilities, not observed events. Data-event resource selectors, "
+        "delivery, unknown actions, failed collection and truncated phase 8 candidates remain "
+        "unknown. No finding, severity or confirmation is automatic."
+    ),
+    "attack.detect.none": "Does not apply: phase 8 closed with no confirmed paths.",
+    "attack.detect.no_current": "No current paths. Excluded and stale paths are not detectable.",
+    "attack.detect.path": "Confirmed path {path}: {links} links.",
+    "attack.detect.link": (
+        "Link {number} ({kind}, {source} -> {target}): {action} in {region}; "
+        "logged: {logged}; notification: {notification}."
+    ),
+    "attack.detect.potential": "possible from saved configuration (not verified with events)",
+    "attack.detect.unknown": "unknown",
+    "attack.detect.no_action": "no saved API action",
+    "attack.detect.pages": "Detail pages: 2–{count}.",
+    "logsrc.limit.centralization_optional": (
+        "Centralization is optional: shown from destination classes and never a finding. "
+        "Destination names and foreign account identifiers are never shown."
+    ),
+    "logsrc.limit.gap": "Limit: {key} in {regions} is {status}; sources there are unknown.",
+    "logsrc.central.summary": (
+        "Destinations: this account {own} | another account {outside} | account not shown "
+        "(S3) {unflagged} | not saved {unknown}"
+    ),
+    "logsrc.central.by_class": (
+        "By class: CloudWatch Logs {logs} | S3 {s3} | Firehose {firehose} | other {other}"
+    ),
+    "logsrc.central.trails": (
+        "Trail destinations: this account {own} | another account {outside} | "
+        "no bucket {none} | unknown {unknown}"
+    ),
+    "logsrc.row.destination": "Destination | {service} | {account}",
+    "logsrc.row.no_destination": "Destination: none saved",
+    "logsrc.row.unknown_destination": "Destination: not saved",
+    "logsrc.row.trail": "Trail | {region} | {name} | {destination}",
+    "logsrc.row.source": "{family} | {region} | {identity} | {state}{detail}",
+    "logsrc.none": "No saved rows match the selection.",
+    "logsrc.withheld": "Log source evidence withheld by the privacy gate.",
+    "logsrc.unavailable": "Log source evidence could not be read.",
+    "attack.objective": (
+        "Determine whether saved evidence forms end-to-end attack paths to serious objectives, "
+        "or explain why starts and objectives do not connect."
+    ),
+    "attack.milestone": (
+        "Review candidates link by link, record exclusions and what breaks each confirmed path; "
+        "minimum cut is a lead, not an automatic fix."
+    ),
+    "attack.assumed_compromise": "assumed compromise (hypothetical private workload)",
+    "attack.network_only_limit": (
+        "Network interface observed; reach to an objective not established. "
+        "Excluded pending a path calculation."
+    ),
+    "attack.script.8.1.title": "Starting points",
+    "attack.script.8.1.question": "Which positions can realistically start a path?",
+    "attack.script.8.1.why": "A path matters only if someone can start it.",
+    "attack.script.8.1.background": (
+        "Read phase_facts 8.1 page 1, then cited detail pages. "
+        "External accounts are shown by alias, not raw account ID."
+    ),
+    "attack.script.8.2.title": "Objectives",
+    "attack.script.8.2.question": (
+        "Which sensitive stores, administrative signals and controls matter?"
+    ),
+    "attack.script.8.2.why": "Objectives distinguish impacts.",
+    "attack.script.8.2.background": "Read phase_facts 8.2 page 1, then cited detail pages.",
+    "attack.script.8.3.title": "From the internet to data",
+    "attack.script.8.3.question": "Can a public entry reach declared sensitive data?",
+    "attack.script.8.3.why": "External access to sensitive data deserves attention.",
+    "attack.script.8.3.background": "Read phase_facts 8.3 page 1 and cited details.",
+    "attack.internet.summary": (
+        "Considered starts: {starts}; objectives: {objectives}; excluded: {excluded}; "
+        "candidates: {paths}. Detail pages: 2-{pages}."
+    ),
+    "attack.internet.limits": (
+        "Limits: saved evidence only; no AWS call or execution. 6 links; per-pair cap 3; "
+        "truncated: {truncated}; budget exhausted: {exhausted}. EC2 roles only; "
+        "S3, DynamoDB and RDS cluster data-API reads only. IAM signals are not "
+        "effective access; public ports do not prove execution. No automatic confirmation "
+        "or severity; missing coverage is not clean."
+    ),
+    "attack.internet.filters": (
+        "Filters: exact region, public_entry resource_type and entry resources; "
+        "identity matches no public entry."
+    ),
+    "attack.internet.considered": "Considered",
+    "attack.internet.excluded": "Excluded",
+    "attack.internet.boundary": "not an effective public entry; boundary breaks path",
+    "attack.internet.no_role": "no observed role binding; missing identity link",
+    "attack.internet.role_signal": "public reach does not establish role acquisition",
+    "attack.internet.unsafe": "identifier cannot safely represent a link",
+    "attack.internet.undeclared": "no affirmative sourced sensitivity declaration",
+    "attack.internet.not_modelled": "access link not modelled for this store type",
+    "attack.internet.none": "none",
+    "attack.internet.gap": "missing or unreadable evidence; no clean verdict",
+    "attack.internet.no_path": "No path",
+    "attack.internet.basis": (
+        "basis: {starts} public starts and {objectives} declared objectives considered; "
+        "no continuous evidenced chain"
+    ),
+    "attack.internet.not_confirmable": "deduced; not confirmable",
+    "attack.internet.candidates": "Candidates are hypotheses, not confirmed paths.",
+    "attack.script.8.4.title": "From a limited identity to administrator",
+    "attack.script.8.4.question": "Can a limited identity reach account administration?",
+    "attack.script.8.4.why": "One compromised user may control the account.",
+    "attack.script.8.4.background": (
+        "Read phase_facts 8.4 page 1 and cited detail pages; deduced links are not confirmable."
+    ),
+    "attack.script.8.7.title": "Erasure of traces and persistence",
+    "attack.script.8.7.question": "Can a path erase traces or preserve access?",
+    "attack.script.8.7.why": "Control changes can hide activity or preserve access.",
+    "attack.script.8.7.background": (
+        "Read phase_facts 8.7 page 1 and cited detail pages; deduced links cannot be confirmed."
+    ),
+    "attack.script.8.8.title": "Validation of each path",
+    "attack.script.8.8.question": "Which candidate links are verified and what breaks the path?",
+    "attack.script.8.8.why": "An unvalidated path is a hypothesis, never a confirmed finding.",
+    "attack.script.8.8.background": (
+        "Read phase_facts 8.8 page 1 and every cited detail page. Compare current evidence "
+        "with each saved fingerprint; stale conclusions need revalidation. Manual links require "
+        "existing evidence. Only the auditor confirms, discards or sets severity."
+    ),
+    "attack.script.8.9.title": "Minimum cut and priority",
+    "attack.script.8.9.question": "Which fix breaks the most confirmed paths?",
+    "attack.script.8.9.why": "Shared links guide the auditor's remediation order.",
+    "attack.script.8.9.background": (
+        "Read phase_facts 8.9 page 1 and cited details. Only current auditor-confirmed "
+        "all-verified paths count. Greedy cut is a lead, not a cost estimate. "
+        "The auditor decides severity and priority. Nothing is executed."
+    ),
+    "attack.cut.summary": (
+        "Confirmed paths: {confirmed}; excluded: {excluded}; truncated candidates: {truncated}."
+    ),
+    "attack.cut.limits": (
+        "Limits: six links, three per pair; bounded search; missing coverage "
+        "is not clean. No effort estimate; greedy cut is a lead only."
+    ),
+    "attack.cut.filters": (
+        "Exact filters: region (link), resource_type (manual/generated), "
+        "resources (path id), identity (start)."
+    ),
+    "attack.cut.per_path": "Minimum path cut (one link)",
+    "attack.cut.priority": "Priority lead",
+    "attack.cut.breaks": "breaks {count} paths",
+    "attack.validation.summary": (
+        "Considered: {considered}; excluded by filters: {excluded}; truncated: {truncated}."
+    ),
+    "attack.validation.limits": (
+        "At most 6 links and 3 candidates per start-objective pair; bounded search may "
+        "omit paths. Missing evidence is a limit, not a clean verdict; no path is executed."
+    ),
+    "attack.validation.filters": (
+        "Filter by exact link region, objective kind (manual for manual chains), "
+        "path id or start identity."
+    ),
+    "attack.validation.state": "Judgement",
+    "attack.validation.confirmable": "All links verified",
+    "attack.validation.considered": "considered",
+    "attack.validation.confirmed": "confirmed",
+    "attack.validation.discarded": "discarded",
+    "attack.validation.to_revalidate": "to revalidate",
+    "attack.validation.not_confirmable": "not confirmable",
+    "attack.validation.legacy": "legacy, unvalidated, never confirmable",
+    "attack.erasure.considered": "Considered",
+    "attack.erasure.excluded": "Excluded",
+    "attack.erasure.deduced": "deduced; not confirmable",
+    "attack.erasure.gap": (
+        "no scoped Allow, explicit Deny, unreadable grant or unresolved boundary; "
+        "no established link"
+    ),
+    "attack.erasure.empty": "No saved control-change link; this is not a clean verdict.",
+    "attack.erasure.summary": (
+        "Considered: {considered}; excluded: {excluded}; truncated candidates: {truncated}. "
+        "Detail pages follow."
+    ),
+    "attack.erasure.limits": (
+        "Limits: 6 links; cap 3 per start-objective pair. Saved 5.9 identity grants only; "
+        "target controls, SCPs, session policies, resource policies and conditions are not fully "
+        "evaluated. Network-rule changes indicate possible persistence, not durable access. "
+        "No AWS calls, executed path, automatic severity or confirmation."
+    ),
+    "attack.erasure.filters": (
+        "Filters: exact global region, objective kind (resource_type), objective or identity "
+        "identifier (resources), identity ARN."
+    ),
+    "attack.account_admin": "account administration",
+    "attack.third_party.considered": "Considered",
+    "attack.third_party.excluded": "Excluded",
+    "attack.third_party.not_sensitive": "No declared sensitive objective; no path",
+    "attack.third_party.unsupported": "Access link not modelled for this store or identifier",
+    "attack.third_party.trust_limit": "No permitted trust to an administrator role; no path",
+    "attack.third_party.gap": "Missing saved coverage; not a clean verdict",
+    "attack.third_party.no_path": (
+        "No path: {starts} external starts and {objectives} objectives considered; "
+        "no supported link connects them"
+    ),
+    "attack.third_party.summary": (
+        "External starts considered: {starts}; objectives: {objectives}; "
+        "excluded: {excluded}; candidate paths: {paths}; truncated: {truncated}"
+    ),
+    "attack.third_party.limits": (
+        "Limit: up to 6 links, 3 paths per start-objective pair; "
+        "expansion exhausted: {exhausted}. IAM, conditions, SCPs, boundaries and "
+        "effective resource access not fully evaluated; deduced links never confirmable; "
+        "no automatic severity or confirmation."
+    ),
+    "attack.third_party.filters": (
+        "Exact filters: region, resource_type=external_account, resources=account IDs, "
+        "identity=account ID."
+    ),
+    "attack.script.8.6.title": "From a third party or another account",
+    "attack.script.8.6.question": "Can external accounts reach sensitive objectives?",
+    "attack.script.8.6.why": "External access does not depend on the client's security.",
+    "attack.script.8.6.background": (
+        "Read phase_facts 8.6 page 1 and cited details; external accounts are shown "
+        "by alias, not raw account ID; deduced links are not confirmable."
+    ),
+    "attack.identity_admin.considered": "Considered",
+    "attack.identity_admin.excluded": "Excluded",
+    "attack.identity_admin.deduced": "deduced; not confirmable",
+    "attack.identity_admin.unconfirmed": "administration not fully evaluated",
+    "attack.identity_admin.broken": "explicit Deny breaks the link or no scoped Allow",
+    "attack.identity_admin.boundary": "permissions boundary blocks the action",
+    "attack.identity_admin.unknown": (
+        "unreadable policy or unresolved condition; no established link"
+    ),
+    "attack.identity_admin.no_rows": "No matching saved identity signals; no clean verdict.",
+    "attack.identity_admin.summary": (
+        "Considered: {considered}; excluded: {excluded}; truncated candidates: {truncated}. "
+        "Detail pages follow."
+    ),
+    "attack.identity_admin.limits": (
+        "Limits: 6 links; cap 3 per start-objective pair; only saved identity grants and "
+        "explicit Denies evaluated. Boundaries, SCPs, session policies, resource policies "
+        "and conditions are not fully evaluated. No AWS calls, executed path, automatic "
+        "severity or confirmation."
+    ),
+    "attack.identity_admin.filters": (
+        "Filters: exact global region, identity kind, identity ARN or resources ARN."
+    ),
+    "attack.script.8.5.title": "From a compromised component",
+    "attack.script.8.5.question": "Could a compromised component reach an objective?",
+    "attack.script.8.5.why": "Containment limits the impact of a component failure.",
+    "attack.script.8.5.background": (
+        "Read phase_facts 8.5 page 1, then cited detail pages. Both public exposure "
+        "and hypothetical assumed compromise are considered; no route is executed."
+    ),
+    "attack.component.summary": (
+        "Candidates: {candidates}; considered starts: {starts}; objectives: {objectives}; "
+        "excluded: {excluded}; truncated: {truncated}; detail pages: 2-{pages}."
+    ),
+    "attack.component.limits": (
+        "Limits: saved evidence only, no AWS calls or executed routes. Network reach is "
+        "calculated, not tested. Administrative permission is not fully evaluated. "
+        "Only administrator roles and declared sensitive stores are objectives here; "
+        "security-control changes belong to 8.7. "
+        "Unknown links and missing coverage are not containment. Maximum 6 links; "
+        "3 candidates per start-objective pair; expansion budget exhausted: {exhausted}. "
+        "No automatic confirmation or severity; auditor judgement required."
+    ),
+    "attack.component.coverage": (
+        "Evidence gaps: administrative {admin}; workload inventories {workloads}; "
+        "network calculations unresolved {network}; store coverage/routes {stores}; "
+        "conditioned store-read signals excluded {guarded}. "
+        "These limits do not establish that no path exists."
+    ),
+    "attack.component.filters": (
+        "Exact filters: region, start kind (resource_type), identifier (resources), "
+        "attached role (identity)."
+    ),
+    "attack.component.considered": "Considered",
+    "attack.component.role_observed": "resolved attached role",
+    "attack.component.network_observed": (
+        "saved network interface; reach still calculated separately"
+    ),
+    "attack.component.no_path": (
+        "No path from considered starts to saved objectives. "
+        "Missing role, grant or network link does not prove containment."
+    ),
+    "attack.component.no_role": "No verified attached role or applicable network link",
+    "attack.component.excluded": "Excluded",
+    "attack.component.undeclared": "no affirmative sourced sensitivity declaration",
+    "attack.limits": (
+        "Only saved facts from phases 2–7 and existing calculation tools; no AWS call, account "
+        "action or executed path. Review considered starts, objectives, exclusions and evidence "
+        "gaps in each item page 1. Search: up to 6 links, cap 3 per start-objective pair; "
+        "each page 1 reports its own truncated candidates and limits. A deduced link is not "
+        "confirmable; the auditor alone confirms, discards and assigns severity. Paths cover "
+        "only this account, not an operating system, application or another account. Path "
+        "tracing and permissions evaluation limits apply; likelihood is not estimated. "
+        "Optional 8.10 and 8.11 are outside delivery. After phase 8 closes, 9.10 is required "
+        "for confirmed paths (not applicable if none)."
+    ),
+    "attack.summary": "Considered: {considered}; excluded: {excluded}. Detail pages: 2-{pages}.",
+    "attack.plan_limits": (
+        "Limits: saved facts only; no AWS call, no path executed. Missing coverage is a limit, "
+        "never a clean verdict. Search limit: 6 links; per-pair cap: 3; truncated "
+        "candidates: 0 (inventory only; search not run). No automatic confirmation or severity."
+    ),
+    "attack.admin_limit": (
+        "Administration not fully evaluated: session policies, resource policies, RCPs and "
+        "some conditions are not modeled. An objective's classification does not change "
+        "any path link's verified/deduced status."
+    ),
+    "attack.filters": (
+        "Filters: exact region, kind (resource_type), saved identifier (resources), identity."
+    ),
+    "attack.admin_state": "administration not fully evaluated",
+    "attack.broad_state": "broad policy signal",
+    "attack.privilege_state": "privilege-change permission signal; effective access unconfirmed",
+    "attack.enabled": "enabled",
+    "attack.disabled": "not enabled",
+    "attack.considered": "Considered",
+    "attack.excluded": "Excluded",
+    "attack.undeclared": "no affirmative sourced sensitivity declaration",
+    "attack.no_signal": "no administrative-permission signal",
+    "attack.missing": "evidence missing or unreadable; cannot classify",
+    "attack.no_rows": "No saved entries match the selection; this does not establish absence.",
 }
 
 _ES = {
+    "exposure.count.undetermined": "no determinado",
+    "compute.outside_inventory": (
+        "El inventario fuera del alcance confirmado en las regiones habilitadas "
+        "({regions} regiones): instancias EC2={instances}, funciones Lambda={functions}, "
+        "repositorios ECR={repositories}, "
+        "clústeres ECS={ecs}, clústeres EKS={eks}; {missing} resultados ausentes o incompletos. "
+        "Estos recuentos no verifican configuración, roles, imágenes, parches ni cobertura "
+        "de escaneo fuera del alcance confirmado. Las citas de esta página son una muestra "
+        "acotada; consulte el índice de evidencia para cada región y fuente."
+    ),
+    "inventory.count_basis.1.4": (
+        "Los recuentos de esta tabla excluyen los recursos de red predeterminados creados por AWS, "
+        "incluida la tabla de rutas principal y el grupo de seguridad predeterminado."
+    ),
+    "inventory.count_basis.1.5": (
+        "Los recuentos de red incluyen las tablas de rutas y los grupos de seguridad creados "
+        "por defecto donde se listan; las filas de VPC describen VPC no predeterminadas "
+        "del alcance confirmado."
+    ),
+    "inventory.default_outside": (
+        "El inventario de regiones habilitadas muestra {count} regiones con VPC predeterminadas "
+        "fuera del alcance confirmado ({regions} regiones habilitadas fuera); no se ha verificado "
+        "su detalle de red."
+    ),
+    "segmentation.filters_empty": (
+        "{region}: No se encontraron filtros de métricas (recogida vacía); esto no prueba ni "
+        "descarta el uso de CloudWatch Logs. No es un hueco de recogida."
+    ),
+    "exposure.api.undetermined": (
+        "No se determina el número de API sin autenticación donde faltan datos de origen; "
+        "el recuento siguiente solo cubre rutas clasificadas."
+    ),
+    "exposure.policy.undetermined": (
+        "No se determinan los hallazgos de acceso externo sin analizador activo y fuente de "
+        "hallazgos completa; cero no demuestra ausencia de acceso externo."
+    ),
+    "exposure.edge.undetermined": (
+        "No se determina la elusión del origen donde se desconoce el enrutamiento o faltan "
+        "datos; el recuento siguiente solo incluye elusiones comprobadas."
+    ),
+    # Items 9.8, 9.9 and 9.12 (alert chains, notification reach and lead).
+    "alert.yes": "sí",
+    "alert.no": "no",
+    "alert.count.confirmed": "confirmadas",
+    "alert.count.pending": "pendientes",
+    "alert.family.access": "Acceso",
+    "alert.family.identity": "Identidad",
+    "alert.family.log_tampering": "Manipulación de registros",
+    "alert.family.keys": "Claves",
+    "alert.family.data": "Datos",
+    "alert.family.network": "Red",
+    "alert.family.organization": "Organización",
+    "alert.family.storage_policy": "Política de almacenamiento",
+    "alert.family.unauthorized_calls": "Llamadas no autorizadas",
+    "alert.family.console_without_mfa": "Consola sin MFA",
+    "alert.target.root_use": "uso de la cuenta root",
+    "alert.target.logging_changes": "cambios en el registro",
+    "alert.alarm.active": "activa",
+    "alert.alarm.inactive": "inactiva (acciones deshabilitadas)",
+    "alert.alarm.missing": "ausente",
+    "alert.alarm.unverified": "no verificada (matemática de métricas o dimensiones)",
+    "alert.action.topic": "tema de notificación propio",
+    "alert.action.outside": "fuera del inventario (otra cuenta u otra región)",
+    "alert.action.mixed": "tema propio y fuera del inventario",
+    "alert.action.non_sns": "no SNS (no es una notificación)",
+    "alert.action.none": "ninguna",
+    "alert.topic.none": "sin suscripción confirmada",
+    "alert.topic.single": "destino único",
+    "alert.topic.unlinked": "sin alarma vinculada",
+    "alert.status.not_collected": "no recogido",
+    "alert.status.access_denied": "acceso denegado",
+    "alert.status.error": "error",
+    "alert.status.malformed": "malformado",
+    "alert.status.service_disabled": "servicio deshabilitado",
+    "alert.status.unknown": "desconocido",
+    "alert.filters_only": (
+        "Filtros: solo se admiten región exacta y resource_type (una familia, punto 9.8); "
+        "el punto 9.12 no admite filtros."
+    ),
+    "alert.resource_type.invalid": (
+        "resource_type debe ser una familia del punto 9.8: access, identity, "
+        "log_tampering, keys, data, network, organization, storage_policy, "
+        "unauthorized_calls o console_without_mfa."
+    ),
+    "alert.withheld": "Evidencia de cadenas de alerta retenida por la puerta de privacidad.",
+    "alert.unavailable": "No se pudo leer la evidencia de cadenas de alerta.",
+    "service_event.resource_type.invalid": (
+        "resource_type debe ser un tipo de origen de eventos de servicio: db-instance, "
+        "db-cluster, db-parameter-group, db-security-group, db-snapshot, "
+        "db-cluster-snapshot, other o directory."
+    ),
+    "service_event.withheld": (
+        "Evidencia de notificaciones de eventos de servicio retenida por la puerta de privacidad."
+    ),
+    "service_event.unavailable": (
+        "No se pudo leer la evidencia de notificaciones de eventos de servicio."
+    ),
+    "alert.no_rows": "Ninguna fila guardada coincide con la selección.",
+    "alert.summary.alarm": (
+        "Familias con una alarma activa y una acción de notificación: {covered} de "
+        "{total}. Alarma de uso de root: {root}. Alarma de cambios en el registro: "
+        "{logging}. Cadenas que llegan a una suscripción confirmada: {reach}."
+    ),
+    "alert.filters.alarm": (
+        "Filtros: región exacta y/o resource_type (access, identity, log_tampering, keys, "
+        "data, network, organization, storage_policy, unauthorized_calls o "
+        "console_without_mfa). Los filtros solo cambian las filas."
+    ),
+    "alert.limits.alarm": (
+        "Límites: un filtro cuenta solo si su patrón nombra un evento de la familia, "
+        "existe una alarma habilitada sobre su métrica y esa alarma tiene una acción de "
+        "notificación. Los patrones se comparan por nombre de evento, no se evalúan. No "
+        "se leen contenidos de registros. El punto 9.10 (detectabilidad de rutas de "
+        "ataque) es obligatorio una vez cerrada la fase 8. Las propuestas solo cubren "
+        "uso de root y cambios en el registro. Las llamadas no autorizadas se reconocen por "
+        "UnauthorizedOperation o AccessDenied; la consola sin MFA exige ConsoleLogin y "
+        "MFAUsed en el patrón guardado. Las familias nuevas no proponen hallazgos."
+    ),
+    "alert.summary.topic": (
+        "Temas de notificación: {topics}. Con suscripción confirmada: {confirmed}. Sin "
+        "ninguna: {none}. Destino único: {single}. Acciones de alarma fuera del "
+        "inventario: {outside}."
+    ),
+    "alert.limits.negated": (
+        "Los nombres negados (!= o NOT) en un patrón nunca cuentan como cobertura."
+    ),
+    "alert.limits.unverified": (
+        "No verificado: las alarmas con matemática de métricas o dimensiones, y las acciones "
+        "de alarma que son temas SNS de otra cuenta o región, son límites declarados. No se "
+        "propone hallazgo para los objetivos de uso de root o cambios en el registro que "
+        "cubren."
+    ),
+    "alert.filters.topic": "Filtros: solo región exacta. Los filtros solo cambian las filas.",
+    "alert.limits.topic": (
+        "Límites: las suscripciones se cuentan solo por estado; los extremos, "
+        "propietarios y nombres de temas de otras cuentas nunca se leen ni se muestran. "
+        "Los temas de otras cuentas no están inventariados. Una suscripción confirmada no "
+        "demuestra que alguien lea los mensajes. Este punto no propone hallazgos."
+    ),
+    "alert.lead.notice": (
+        "Solo pistas, no hallazgos: el contacto de seguridad y el procedimiento de "
+        "respuesta son controles de proceso que la configuración no muestra."
+    ),
+    "alert.lead.summary": (
+        "Solo pistas: este punto no propone hallazgos. Pregunte al cliente por el "
+        "contacto de seguridad y el procedimiento de respuesta."
+    ),
+    "alert.lead.counts": (
+        "Temas de notificación con suscripción confirmada: {confirmed} de {topics}. "
+        "Cadenas con alarma activa y acción de notificación: {chains}."
+    ),
+    "alert.filters.lead": "Filtros: ninguno. Este punto no admite filtros.",
+    "alert.limits.lead": (
+        "Límites: no se lee de la cuenta el contacto de seguridad ni el procedimiento de "
+        "respuesta; la configuración por sí sola no los muestra."
+    ),
+    "alert.row.family_missing": (
+        "{family} | {region} | ningún filtro de métrica nombra un evento de la familia en "
+        "esta región"
+    ),
+    "alert.row.pattern": (
+        "Patrón | {family} | {region} | nombra un evento de la familia | uso de root: {root}"
+    ),
+    "alert.row.alarm": "Alarma | {family} | {region} | {state}",
+    "alert.row.action": "Acción | {family} | {region} | {action} | cubierta: {covered}",
+    "alert.row.subscription": (
+        "Suscripción | {family} | {region} | {confirmed_label}={confirmed} | "
+        "{pending_label}={pending}"
+    ),
+    "alert.row.topic": (
+        "Tema | {region} | {name} | {confirmed_label}={confirmed} | "
+        "{pending_label}={pending} | alarmas vinculadas: {links} | {flags}"
+    ),
+    "alert.row.outside": (
+        "Acción de alarma | {region} | fuera del inventario (otra cuenta, otra región o "
+        "no SNS): {count}"
+    ),
+    "alert.row.limit": "Límite | {region} | {evidence}: {status}",
+    "alert.proposal.title": "Brecha en cadena de alerta: {target}",
+    "alert.proposal.missing": (
+        "Ningún filtro de métrica para {target} tiene una alarma activa con acción de "
+        "notificación en la evidencia guardada."
+    ),
+    "alert.proposal.unconfirmed": (
+        "Las alarmas de {target} no notifican a ningún tema con suscripción confirmada en la "
+        "evidencia guardada."
+    ),
+    # Items 9.6 and 9.7 (detection coverage and findings).
+    "detection.none": "ninguno",
+    "detection.yes": "sí",
+    "detection.no": "no",
+    "detection.details": "Detalles completos con citas: páginas 2–{total}.",
+    "detection.no_rows": "Ninguna fila guardada coincide con la selección.",
+    "detection.filters_only": (
+        "Filtros: solo se admiten región exacta y resource_type en los puntos 9.6 y 9.7."
+    ),
+    "detection.resource_type.invalid": (
+        "resource_type desconocido para este punto; vea la lista de filtros del punto."
+    ),
+    "detection.withheld": "Evidencia de detección retenida por el control de privacidad.",
+    "detection.unavailable": "No se pudo leer la evidencia de detección.",
+    "detection.coverage.summary": (
+        "Resumen: {regions} regiones habilitadas | GuardDuty habilitado en {guard} | "
+        "Security Hub habilitado en {hub} | grabador de Config habilitado en {recorder} | "
+        "regiones con un servicio apagado y recursos: {gaps} (hallazgos medios "
+        "propuestos)"
+    ),
+    "detection.coverage.summary_in_scope": (
+        "Resumen: {regions} regiones en el alcance | GuardDuty habilitado en {guard} | "
+        "Security Hub habilitado en {hub} | grabador de Config habilitado en {recorder} | "
+        "regiones con un servicio apagado y recursos: {gaps} (hallazgos medios "
+        "propuestos)"
+    ),
+    "detection.coverage.filters": (
+        "Filtros: región exacta y/o resource_type (guardduty, securityhub, config, "
+        "config_delivery o config_aggregator). Los filtros solo afectan a las filas; el "
+        "resumen y los límites describen la cuenta."
+    ),
+    "detection.coverage.limits": (
+        "Límites: solo presencia de configuración, leída de la evidencia guardada. "
+        "Inspector es el punto 6.8 y Macie los puntos 7.12 y 7.13; no se repiten aquí. La "
+        "evidencia no legible es un límite, nunca un resultado limpio. Nunca se muestran "
+        "identificadores de recursos, buckets de entrega ni texto de hallazgos."
+    ),
+    "detection.findings.summary": (
+        "Resumen: {rows} filas | hallazgos abiertos CRITICAL o HIGH: {high} | reglas de "
+        "Config no conformes: {noncompliant}"
+    ),
+    "detection.findings.filters": (
+        "Filtros: región exacta y/o resource_type (guardduty, securityhub o "
+        "config_rules). Los filtros solo afectan a las filas."
+    ),
+    "detection.findings.limits": (
+        "Límites: solo recuentos agregados. Abierto significa activo con flujo de trabajo "
+        "NEW, NOTIFIED o un estado no reconocido (UNKNOWN). Los recuentos cubren solo esta "
+        "cuenta y región; un administrador delegado o un agregador de regiones no añade "
+        "otras cuentas ni regiones. Las edades se cuentan desde la fecha de creación. No se "
+        "lee ni muestra ningún título, descripción, recurso ni dirección de hallazgo. Este "
+        "punto no propone hallazgos; si alguien los revisa es una pregunta para el cliente."
+    ),
+    "detection.row.guard": "GuardDuty | {region} | {state} | características: {features}",
+    "detection.row.hub": "Security Hub | {region} | {state} | estándares listos: {ready}",
+    "detection.row.recorder": "Grabador de AWS Config | {region} | {state}",
+    "detection.row.delivery": "Entrega de Config | {region} | {state} | canales: {channels}",
+    "detection.row.aggregator": (
+        "Agregador de Config | {region} | agregadores: {count} | todas las regiones: {all_regions}"
+    ),
+    "detection.row.resources": "Recursos | {region} | {state}",
+    "detection.row.resources_count": "presentes (recuento {count})",
+    "detection.row.resources_none": "ninguno guardado",
+    "detection.row.limit": "Límite | {region} | {evidence}: {status}",
+    "detection.row.findings_guard": (
+        "Hallazgos abiertos de GuardDuty | {region} | detectores habilitados: {detectors} "
+        "| por gravedad: {counts}"
+    ),
+    "detection.row.findings_hub": (
+        "Security Hub | {region} | abiertos por gravedad: {open} | CRITICAL o HIGH "
+        "abiertos por edad: {high_ages} | activos por tipo: {types} | activos por flujo "
+        "de trabajo: {workflows} | activos por edad: {ages}"
+    ),
+    "detection.row.findings_rules": "Reglas de Config | {region} | {counts}",
+    "detection.state.enabled": "habilitado",
+    "detection.state.not_enabled": "no habilitado",
+    "detection.state.unknown": "desconocido",
+    "detection.state.not_configured": "no configurado",
+    "detection.state.delivering": "entregando",
+    "detection.state.failing": "con fallos",
+    "detection.status.not_collected": "no recogido",
+    "detection.status.access_denied": "acceso denegado",
+    "detection.status.error": "error",
+    "detection.status.malformed": "malformado",
+    "detection.status.service_disabled": "servicio deshabilitado",
+    "detection.status.unknown": "desconocido",
+    "detection.proposal.title": "Servicio de detección apagado en una región con recursos",
+    "detection.proposal.row": "{region}: {services} apagado donde existen {count} recursos",
+    # On-demand report labels (drystone/report).
+    "report.iam.exact_filters": "Filtros exactos: {filters}",
+    "report.title": "Informe bajo demanda",
+    "report.draft": "Entregable preliminar (borrador)",
+    "report.masked": "Cuentas enmascaradas",
+    "report.project": "Proyecto",
+    "report.name": "Nombre",
+    "report.scope": "Alcance",
+    "report.state": "Estado",
+    "report.row_range": "Filas {start}–{end}",
+    "report.date": "Fecha",
+    "report.snapshot": "Foto",
+    "report.not_recorded": "no registrada",
+    "report.index": "Índice",
+    "report.findings": "Hallazgos",
+    "report.evidence": "Evidencias",
+    "report.limits": "Límites",
+    "report.agent_comment": "Comentario del agente",
+    "report.agent_text": "Texto del agente",
+    "report.citations": "Evidencias citadas",
+    "report.page": "Página {page} de {pages}",
+    "report.notice.info": "Nota",
+    "report.notice.warning": "Aviso",
+    "report.notice.limit": "Límite",
+    "report.row_cap": "mostrando {shown} de {total} filas; el informe del ítem tiene el resto",
+    "report.row_cap_from": (
+        "mostrando {shown} de {total} filas, desde la fila {start}; "
+        "el informe del ítem tiene el resto"
+    ),
+    "report.finding.accepted": "Hallazgo aceptado",
+    "report.finding.to_revalidate": "A revalidar",
+    "report.finding.provisional": "Propuesta provisional",
+    "report.finding.judgement": "Juicio confirmado",
+    "report.finding.hypothesis": "Hipótesis (sin confirmar)",
+    "report.finding.lead": "Pista",
+    "report.finding.client_question": "Pregunta al cliente",
+    "report.finding.not_applicable": "n/d",
+    "report.tool.created": "Informe creado: {path}",
+    "report.tool.items": "Ítems: {count}",
+    "report.tool.blocks": "Bloques: {counts}",
+    "report.tool.warnings": "Avisos:",
+    "report.tool.failed": "Informe no creado: {reason}",
+    "report.tool.empty": "No hay informes en este proyecto.",
+    "report.tool.list_header": "Informes ({count}):",
+    "report.tool.snapshot": "foto",
+    "report.tool.masked": "enmascarado",
+    "report.tool.state.current": "vigente",
+    "report.tool.state.outdated": "desactualizado (cambiaron hechos, bitácora o foto)",
+    "report.tool.state.unknown": "desconocido (falta el archivo auxiliar o es ilegible)",
+    "report.error.blocks": "como máximo {count} bloques libres",
+    "report.error.filter_size": "un valor de filtro debe tener como máximo {count} caracteres",
+    "report.error.filter_chars": (
+        "un valor de filtro no puede contener caracteres de control ni invisibles"
+    ),
+    "report.error.unsafe_scope": (
+        "el alcance del informe contiene un ID de cuenta, correo, dirección IP o credencial; "
+        "no se creó el informe"
+    ),
+    "report.error.repeated": "los ids de ítem no se pueden repetir: {ids}",
+    "report.error.title": "el título no puede contener un id de cuenta, en ninguna forma escrita",
+    "report.error.free_text": (
+        "el texto libre es demasiado grande: como máximo {count} caracteres en total"
+    ),
+    "report.error.too_large": "el informe es demasiado grande (más de {mb} MB)",
+    "report.error.page_budget": "más de {pages} páginas; use un filtro o un informe menor",
+    "report.error.time_budget": "más de 90 segundos; use un filtro o un informe menor",
+    "report.summary.remaining": "Resto de ítems y límites",
+    "report.counter.findings": "hallazgos",
+    "report.counter.evidence_collected": "evidencia recogida",
+    "report.counter.evidence_not_collected": "evidencia no recogida o con error",
+    "report.note.agent_added": (
+        "añadido por el agente: sin hallazgos relevantes, se muestra por su comentario citado"
+    ),
+    "report.note.more_relevant": "y {count} ítems relevantes más; pídelos por separado",
+    "report.note.without_relevant": "{count} ítems sin puntos relevantes",
+    "report.note.not_collected": (
+        "límites: {count} ítems no recogidos o con error; la completitud de cada ítem no se "
+        "evalúa en este resumen, pide el detalle del ítem para verla"
+    ),
+    "report.error.detail": "detail debe ser summary o full",
+    "report.error.summary_scope": (
+        "detail summary no admite filtros ni desplazamiento de filas; "
+        "pide detail full para las páginas"
+    ),
+    "report.error.summary_findings": (
+        "detail summary siempre lista los hallazgos; mantén include_findings"
+    ),
+    "report.error.added": "el agente solo puede añadir un ítem a un resumen",
+    "report.error.phases_scope": (
+        "indica un solo alcance: ítems, una fase, una lista de fases o todas las fases"
+    ),
+    "report.error.phases_repeated": "los ids de fase no se pueden repetir: {phases}",
+    "report.error.phase_unknown": "fase desconocida o aún no disponible: {phase}",
+    "report.error.full_phases": "varias fases solo admiten detail summary (full: una fase o ítems)",
+    "report.error.phase_block": "un bloque de una fase necesita varias fases en la petición",
+    "report.error.phase_outside": "el bloque nombra una fase fuera del informe: {phase}",
+    "report.error.phase_and_item": "un bloque va a un ítem o a una fase, no a ambos",
+    "report.error.not_shown": "el comentario nombra un ítem que el resumen no muestra: {item}",
+    "report.warning.missing_comment": "el ítem no tiene comentario del agente: {title}",
+    "report.warning.foreign_number": (
+        "el comentario del agente contiene un número que no figura en los datos del ítem "
+        "ni en sus citas: {number}"
+    ),
+    "report.warning.foreign_number_free": (
+        "el texto del agente contiene un número que no figura en los datos del ítem: {number}"
+    ),
     "data.credentials.summary": "Resumen: {count} marcadores coinciden con los filtros.",
     "data.credentials.summary_one": "Resumen: 1 marcador coincide con los filtros.",
     "data.credentials.complete": "Cobertura completa.",
@@ -2952,6 +4374,17 @@ _ES = {
         "Resumen: {routes} vías, {resources} recursos y {accounts} cuentas externas en las filas "
         "guardadas que coinciden."
     ),
+    "data.sharing.iam_trust_counts": (
+        "El recuento de 7.11 solo abarca recursos compartidos, no confianza IAM. Los puntos "
+        "4.2, 4.7, 4.8, 4.10 y 5.5–5.6 cubren la confianza de roles: {total} cuentas "
+        "distintas nombradas en confianza entre cuentas, incluidas {management} cuentas de "
+        "gestión verificadas de la organización (confianza interna, no terceros). No se "
+        "verificó la pertenencia de las demás. La confianza no demuestra acceso efectivo."
+    ),
+    "data.sharing.iam_trust_unavailable": (
+        "El recuento de 7.11 solo abarca recursos compartidos; la confianza IAM corresponde "
+        "a 4.2, 4.7, 4.8, 4.10 y 5.5–5.6. No hay un recuento verificado de confianza IAM."
+    ),
     "data.sharing.filters": (
         "Filtros: región exacta, resource_type (código del tipo), resources (identificador o ARN) "
         "e identity (ID de cuenta o principal identificado)."
@@ -3278,6 +4711,28 @@ _ES = {
         "prueban conexiones, vías alternativas ni permisos efectivos. No se evalúa el tránsito "
         "de DynamoDB, SQS, SNS, EFS ni EBS."
     ),
+    "data.encryption.transit.viewer_limit": (
+        "Límite: los ajustes de CloudFront del tramo cliente a borde son independientes del "
+        "transporte al almacén; no prueban cifrado de extremo a extremo ni de origen a almacén. "
+        "La redirección a HTTPS permite una solicitud HTTP inicial: cifrado significa entrega "
+        "por HTTPS, no todas las solicitudes. Si falta la política del visitante, el tramo "
+        "no está comprobado aunque exista una versión TLS mínima. Los filtros exactos "
+        "region=global y resources=id de distribución se aplican al contexto del visitante; "
+        "resource_type de almacén excluye estas filas. Los recuentos reflejan los filtros; "
+        "si falta evidencia de CloudFront no se puede afirmar que no haya distribuciones."
+    ),
+    "data.encryption.transit.viewer_missing": (
+        "Límite: falta evidencia de políticas del visitante de CloudFront o está incompleta; "
+        "el tramo cliente a borde no está comprobado."
+    ),
+    "data.encryption.transit.viewer_summary": (
+        "Contexto cliente a borde de CloudFront: {count} distribuciones activas; "
+        "cifrado={encrypted}; HTTP permitido={plaintext}; no comprobado={unknown}."
+    ),
+    "data.encryption.transit.viewer_row": (
+        "Distribución CloudFront {resource} (global): tramo cliente a borde {leg}; "
+        "políticas del visitante (predeterminada y ordenadas): {policies}."
+    ),
     "data.encryption.outside": (
         "Fuera del inventario: Redshift, OpenSearch, ElastiCache, Kinesis, MSK, DocumentDB y "
         "Neptune. Consulte 2.6 y 2.9 para la exposición pública."
@@ -3321,6 +4776,12 @@ _ES = {
     "data.encryption.key": "Clave: {key} ({manager})",
     "data.encryption.manager.aws": "KMS administrada por AWS",
     "data.encryption.manager.owned": "propiedad de AWS",
+    "data.encryption.manager.s3_provider": (
+        "S3 gestionada por el proveedor (ajuste AES256 guardado)"
+    ),
+    "data.encryption.manager.s3_default": (
+        "cifrado predeterminado de S3; sin ajuste de clave guardado"
+    ),
     "data.encryption.manager.customer": "KMS administrada por el cliente",
     "data.encryption.manager.unknown": "clave desconocida o sin administrador identificado",
     "data.encryption.certificate": "Autoridad del certificado: {ca}; caducidad: {expiry}",
@@ -3412,6 +4873,209 @@ _ES = {
     "data.retention.value.sns_days": "Retención del archivo FIFO: {amount} días",
     "data.retention.value.sns_standard": "Tema estándar; sin archivo FIFO",
     "data.retention.value.sns_disabled": "Archivo FIFO sin configurar",
+    "data.trails.summary": (
+        "Trayectorias: {count} | Multirregión: {multi} | Registrando: {logging} | "
+        "Detenidas: {stopped} | Organización (aparte): {organization} | Regiones: "
+        "{regions}"
+    ),
+    "data.trails.exclusions_summary": (
+        "Trayectorias: {count} | Con eventos de gestión: {management} | Fuentes de "
+        "gestión excluidas: {excluded} | Familias de eventos de datos: {families}"
+    ),
+    "data.trails.statement": (
+        "Solo configuración: los errores de entrega no se guardan, así que una "
+        "trayectoria con fallos no se detecta aquí. No se leyeron eventos de registro."
+    ),
+    "data.trails.exclusions_statement": (
+        "Solo configuración: no verificado con datos. Esta página muestra los selectores "
+        "guardados de cada trayectoria, no los eventos registrados."
+    ),
+    "data.trails.filters": (
+        "Filtros: región (región de origen exacta) y resources (nombre exacto de la "
+        "trayectoria). Los nombres de bucket nunca se muestran: solo se clasifican."
+    ),
+    "data.trails.classes": (
+        "Clases de destino: bucket propio (presente en el inventario de buckets guardado) "
+        "o fuera del inventario (otra cuenta o no legible). No se busca el propietario "
+        "del bucket."
+    ),
+    "data.trails.limits": (
+        "Límites: los errores de entrega no se guardan. La evidencia de trayectorias "
+        "ausente, fallida o heredada se muestra como límite, nunca como limpia. Fuentes y "
+        "familias como se guardaron en la captura."
+    ),
+    "data.trails.gap": (
+        "Límite: {evidence} en {region} está {status}; las trayectorias allí son desconocidas."
+    ),
+    "data.trails.read_write_unknown": "desconocido",
+    "data.protection.unreadable": (
+        "Trayectorias cuyo bucket no es legible: {count}; su protección es desconocida, "
+        "nunca limpia."
+    ),
+    "data.retention_trails.gap": (
+        "Límite: {evidence} en {region} está {status}; la retención que cubre es desconocida."
+    ),
+    "data.retention_trails.flow_row": (
+        "Flow logs hacia el log group {group} en {region}: retención {value}. "
+        "Vinculados al ítem 7.10."
+    ),
+    "data.trails.inventory_gap": (
+        "Límite: el inventario de buckets no es legible; las clases de destino son desconocidas."
+    ),
+    "data.trails.proposals": "Hallazgos propuestos: {count} (alto, provisional).",
+    "data.trails.no_findings": "Sin hallazgos propuestos.",
+    "data.trails.incomplete": (
+        "No se proponen hallazgos: la evidencia de trayectorias está incompleta en al "
+        "menos una región."
+    ),
+    "data.trails.details": "Detalles citados completos: páginas 2–{total}.",
+    "data.trails.apart": "Trayectorias de organización (listadas aparte)",
+    "data.trails.no_rows": "No hay filas de trayectorias guardadas que coincidan con la selección.",
+    "data.trails.withheld": "Configuración de trayectorias retenida por la puerta de privacidad.",
+    "data.trails.unavailable": (
+        "Configuración de trayectorias guardada no disponible; las trayectorias son desconocidas."
+    ),
+    "data.trails.filters_unsupported": (
+        "Solo los filtros de región y resources aplican a los ítems 9.1 y 9.2."
+    ),
+    "data.trails.scope.single": "una región",
+    "data.trails.scope.multi": "multirregión",
+    "data.trails.scope.organization": "organización",
+    "data.trails.scope.unknown": "ámbito desconocido",
+    "data.trails.state.logging": "registrando",
+    "data.trails.state.stopped": "detenida",
+    "data.trails.state.unknown": "estado de registro desconocido",
+    "data.trails.destination.own": "bucket propio",
+    "data.trails.destination.outside": "fuera del inventario (otra cuenta o no legible)",
+    "data.trails.destination.none": "sin bucket",
+    "data.trails.destination.unknown": "clase de bucket desconocida",
+    "data.trails.management.yes": "sí",
+    "data.trails.management.no": "no",
+    "data.trails.management.unknown": "no registrados",
+    "data.trails.row": "trayectoria {name} | {region} | {scope} | {state} | {destination}",
+    "data.trails.exclusion_row": (
+        "trayectoria {name} | {region} | gestión: {management} | lectura/escritura: "
+        "{read_write} | fuentes de gestión excluidas: {excluded} | familias de datos: "
+        "{families}"
+    ),
+    "data.trails.none": "ninguna",
+    "data.protection.filters_unsupported": (
+        "Solo los filtros de región y resources aplican a los ítems 9.3 y 9.4."
+    ),
+    "data.protection.summary": (
+        "Trayectorias: {count}. Validación de integridad desactivada: {disabled}. Buckets de "
+        "trayectorias con protección contra borrado: {protected}. Sin protección contra borrado: "
+        "{unprotected}."
+    ),
+    "data.protection.statement": (
+        "La validación de integridad y el cifrado KMS son la configuración guardada de la "
+        "trayectoria. La protección contra borrado es Object Lock o MFA delete en el bucket de la "
+        "trayectoria; el versionado por sí solo no impide borrar. Un ajuste de MFA delete ausente "
+        "se lee como nunca activado. Nunca se leen contenidos de registro."
+    ),
+    "data.protection.classes": (
+        "Un bucket de trayectoria fuera del inventario no se lee: su protección es desconocida, "
+        "nunca limpia."
+    ),
+    "data.protection.filters": "Filtros: región de origen exacta o nombre exacto de trayectoria.",
+    "data.protection.limits": (
+        "Límites: la integridad, el cifrado y la protección del bucket son configuración guardada, "
+        "no verificada con datos de registro. La evidencia ausente, fallida o heredada se muestra "
+        "abajo."
+    ),
+    "data.protection.proposals": "Hallazgos propuestos: {count} (medio, provisional).",
+    "data.protection.no_findings": "Sin hallazgos propuestos.",
+    "data.protection.no_rows": (
+        "No hay filas de trayectorias guardadas que coincidan con la selección."
+    ),
+    "data.protection.row": (
+        "trayectoria {name} | {region} | {destination} | validación de integridad: {integrity} | "
+        "cifrado: {encryption} | versionado: {versioning} | MFA delete: {mfa} | "
+        "Object Lock: {lock} | protección contra borrado: {deletion}"
+    ),
+    "data.protection.value.integrity.enabled": "activa",
+    "data.protection.value.integrity.disabled": "desactivada",
+    "data.protection.value.integrity.unknown": "desconocida",
+    "data.protection.value.encryption.kms_in_account": "clave KMS de esta cuenta",
+    "data.protection.value.encryption.kms_other": "clave KMS fuera de esta cuenta",
+    "data.protection.value.encryption.no_kms": "sin clave KMS",
+    "data.protection.value.encryption.unknown": "desconocido",
+    "data.protection.value.versioning.enabled": "activado",
+    "data.protection.value.versioning.suspended": "suspendido",
+    "data.protection.value.versioning.not_reported": "nunca activado",
+    "data.protection.value.versioning.unknown": "desconocido",
+    "data.protection.value.versioning.not_applicable": "no aplica",
+    "data.protection.value.mfa_delete.enabled": "activado",
+    "data.protection.value.mfa_delete.not_enabled": "no activado",
+    "data.protection.value.mfa_delete.unknown": "desconocido",
+    "data.protection.value.mfa_delete.not_applicable": "no aplica",
+    "data.protection.value.object_lock.enabled": "activado",
+    "data.protection.value.object_lock.disabled": "desactivado",
+    "data.protection.value.object_lock.unknown": "desconocido",
+    "data.protection.value.object_lock.not_applicable": "no aplica",
+    "data.protection.value.deletion.protected": "protegido",
+    "data.protection.value.deletion.unprotected": "no protegido",
+    "data.protection.value.deletion.unknown": "desconocido",
+    "data.protection.value.deletion.not_applicable": "no aplica",
+    "data.protection.finding.title": (
+        "Bucket de trayectoria sin validación de integridad ni protección contra borrado"
+    ),
+    "data.protection.finding.description": (
+        "{row}. Pregunte al cliente si alguien podría alterar o borrar estos registros sin que se "
+        "note y quién revisa los cambios en el almacén de la trayectoria."
+    ),
+    "data.retention_trails.summary": (
+        "Trayectorias: {count}. Destinos leídos: buckets de trayectoria {buckets}, grupos de "
+        "logs {groups}."
+    ),
+    "data.retention_trails.statement": (
+        "La retención es configuración guardada: un bucket muestra la caducidad de su ciclo "
+        "de vida "
+        "para todo el bucket y un grupo de logs su retención. No se comprueba la vida real de "
+        "objetos ni de eventos."
+    ),
+    "data.retention_trails.flow_logs": (
+        "Flow logs guardados: {count} ({types}). Solo se vincula el destino que es un log group de "
+        "esta cuenta, a su retención de 7.10 (ver detalles); la expiración de los demás flow logs "
+        "no está vinculada: límite declarado, nunca limpio."
+    ),
+    "data.retention_trails.limits": (
+        "Límites: un destino cuya retención es desconocida nunca se propone. Un destino fuera del "
+        "inventario se clasifica, nunca se lee ni se nombra."
+    ),
+    "data.retention_trails.filters": (
+        "Filtros: región de origen exacta o nombre exacto de trayectoria."
+    ),
+    "data.retention_trails.proposals": "Hallazgos propuestos: {count} (bajo, provisional).",
+    "data.retention_trails.no_findings": "Sin hallazgos propuestos.",
+    "data.retention_trails.no_rows": (
+        "No hay filas de trayectorias guardadas que coincidan con la selección."
+    ),
+    "data.retention_trails.row": "trayectoria {name} | {region} | {destinations}",
+    "data.retention_trails.destination": "{kind}: {value}",
+    "data.retention_trails.kind.bucket": "bucket de trayectoria",
+    "data.retention_trails.kind.log_group": "grupo de logs de CloudWatch",
+    "data.retention_trails.kind.outside": "fuera del inventario",
+    "data.retention_trails.kind.unknown": "destino desconocido",
+    "data.retention_trails.days": "{amount} días",
+    "data.retention_trails.never": "sin caducidad",
+    "data.retention_trails.unknown": "retención desconocida",
+    "data.retention_trails.only": "único destino",
+    "data.retention_trails.recorded": "ya propuesto en 7.10",
+    "data.retention_trails.finding.title": "Destino de trayectoria con logs de menos de 90 días",
+    "data.retention_trails.finding.description": (
+        "{row}. Pregunte al cliente si existe una copia más larga en otro lugar y qué queda "
+        "tras la caducidad."
+    ),
+    "data.trails.finding.trail_no_all_region.title": "Sin trayectoria multirregión",
+    "data.trails.finding.trail_no_all_region.description": (
+        "Ninguna trayectoria cubre todas las regiones en la evidencia guardada. Pregunte "
+        "al cliente qué trayectoria registra la actividad de la cuenta en todas partes."
+    ),
+    "data.trails.finding.trail_stopped.title": "Trayectoria multirregión detenida",
+    "data.trails.finding.trail_stopped.description": (
+        "{row}. Pregunte al cliente si la detención es intencionada y quién lo notaría."
+    ),
     "data.retention.value.rds_days": (
         "Retención de copias automáticas: {amount} días (no indica la caducidad de datos)"
     ),
@@ -3787,7 +5451,10 @@ _ES = {
         "no demuestra que se exija TLS, y los parámetros pendientes y las denegaciones parciales "
         "no bastan. Una configuración verificada que no exige cifrado es un hallazgo de gravedad "
         "media provisional, no una prueba de acceso efectivo. Proponga no aplicabilidad solo ante "
-        "una ausencia verificada de los almacenes revisados."
+        "una ausencia verificada de los almacenes revisados. Para el tramo cliente a "
+        "CloudFront consulte 2.11: la versión TLS mínima no demuestra cifrado; una política "
+        "de visitante ausente significa no comprobado, allow-all permite HTTP y https-only "
+        "o redirect-to-https exigen cifrado para la entrega."
     ),
     "data.script.7.9.question": (
         "¿Se pueden recuperar los datos tras un borrado accidental o malicioso?"
@@ -4973,7 +6640,10 @@ _ES = {
     "exposure.api.scope": (
         "Solo configuración guardada: no se verifican despliegues, dominios personalizados, "
         "políticas de recursos de Lambda ni invocaciones reales. Se listan los tipos de "
-        "autenticación de AppSync sin emitir un juicio."
+        "autenticación de AppSync sin emitir un juicio. Las claves de API se consideran "
+        "autenticación "
+        "para este recuento: se excluyen los métodos REST que solo exigen una clave de API, "
+        "sin verificar una autorización independiente."
     ),
     "exposure.api.entry_counts": (
         "Configuraciones de API y URL de funciones listadas: {count}. "
@@ -5272,9 +6942,14 @@ _ES = {
         "los dominios personalizados de API Gateway. Los conjuntos de cifrado guardados de los "
         "listeners se enumeran sin calificarlos."
     ),
+    "exposure.edge.viewer_leg.encrypted": "cifrado (HTTPS obligatorio o HTTP redirigido)",
+    "exposure.edge.viewer_leg.not_encrypted": "no cifrado (HTTP permitido)",
+    "exposure.edge.viewer_leg.not_checked": "no comprobado (faltan políticas del visitante)",
     "exposure.edge.cloudfront_tls": (
         "CloudFront {resource} ({region}), {dns}: {status}. Política TLS mínima: {policy}; "
         "compatibilidad SSL: {ssl_support}; ARN de certificados: {certificates}."
+        "\nTramo cliente a borde: {viewer_leg}; políticas del visitante "
+        "(predeterminada y ordenadas): {viewer_policies}."
     ),
     "exposure.edge.default_certificate": (
         "certificado predeterminado de CloudFront (*.cloudfront.net)"
@@ -5282,7 +6957,9 @@ _ES = {
     "exposure.edge.cloudfront_default_tls": (
         "CloudFront {resource} ({region}), {dns}: {status}. Política TLS mínima: {policy}; "
         "compatibilidad SSL: {ssl_support}. Usa el {certificate}. "
-        "El protocolo mínimo no se puede elevar sin un certificado personalizado."
+        "El protocolo mínimo no se puede elevar sin un certificado personalizado. "
+        "\nTramo cliente a borde: {viewer_leg}; políticas del visitante "
+        "(predeterminada y ordenadas): {viewer_policies}."
     ),
     "exposure.edge.finding_default_tls": (
         "{resource} ({region}): usa el {certificate}, cuya política {policy} "
@@ -6033,6 +7710,8 @@ _ES = {
     "closure.decision": "Decisión",
     "live.question": "¿Autorizar este comando de AWS{warning}? [ref {reference}]: {command}",
     "live.warning": " (lee contenido del cliente)",
+    "live.schema_warning_title": "La salida puede contener datos del cliente",
+    "live.schema_warning_description": "La salida puede contener datos del cliente.",
     "regions.question": "Confirma el alcance regional del inventario o edita la lista.",
     "regions.proposed": "Regiones propuestas",
     "regions.reason.resources": "recursos: {count}",
@@ -6074,6 +7753,31 @@ _ES = {
     "capture.full": "Última foto completa",
     "capture.snapshot": "{label}: {name} | Fecha: {date} | Regiones: {regions} | Huecos: {gaps}",
     "capture.gaps_unknown": "desconocidos",
+    "capture.denied": (
+        "acceso denegado: corrija los permisos; entonces un reintento podría recuperarlo"
+    ),
+    "capture.region_total": (
+        "{count} regiones habilitadas; el progreso incluye una ejecución adicional del "
+        "recolector global."
+    ),
+    "capture.progress_scope": (
+        "El progreso del inventario cuenta ejecuciones de recolectores; el inventario "
+        "global es una ejecución adicional, no una región habilitada."
+    ),
+    "capture.entries_definition": (
+        "Las entradas de evidencia son entradas (clave, región) recopiladas y distintas "
+        "de la familia de fotos actual, incluido el inventario vinculado; no son archivos, "
+        "lecturas brutas ni filas de datos."
+    ),
+    "capture.retry_scope": (
+        "Un reintento ejecuta todas las claves no recopiladas de la foto completa (incluido "
+        "acceso denegado), agrupadas por recolector y región; una ejecución puede producir "
+        "varias entradas de evidencia. No se garantiza la recuperación."
+    ),
+    "capture.reference": (
+        "Foto completa de referencia: {snapshot}; esta foto y sus complementos sellados "
+        "forman la familia de evidencia actual. La última foto completa sigue siendo la original."
+    ),
     "regions.selection": "Selección",
     "regions.none": "ninguna",
     "regions.form": "Confirmar regiones del inventario",
@@ -6180,6 +7884,472 @@ _ES = {
     ),
     "scribe.reason.finding is not awaiting revalidation": "el hallazgo no está por revalidar",
     "scribe.reason.annotation refused": "el motor rechazó la anotación",
+    # Items 9.5 and 9.11 (network and service log sources, centralization).
+    "logsrc.family.flow_logs": "Registros de flujo",
+    "logsrc.family.load_balancers": "Balanceadores de carga",
+    "logsrc.family.cloudfront": "Distribuciones de CloudFront",
+    "logsrc.family.waf": "ACL web de WAF",
+    "logsrc.family.api": "Etapas de API Gateway",
+    "logsrc.family.buckets": "Registros de acceso a buckets",
+    "logsrc.family.functions": "Registros de funciones",
+    "logsrc.state.on": "activo",
+    "logsrc.state.off": "inactivo",
+    "logsrc.state.unknown": "desconocido",
+    "logsrc.state.error": "error de entrega",
+    "logsrc.state.configured": "configurado por defecto",
+    "logsrc.state.not_classic": "sin registro clásico",
+    "logsrc.state.no_access": "sin registro de acceso",
+    "logsrc.detail.classic": "clásico",
+    "logsrc.detail.not_in_read": "no está en la lectura de registros",
+    "logsrc.detail.default_group": "grupo por defecto",
+    "logsrc.detail.custom_group": "grupo propio",
+    "logsrc.account.own": "esta cuenta",
+    "logsrc.account.outside": "otra cuenta o no legible",
+    "logsrc.account.unflagged": "cuenta no mostrada (S3)",
+    "logsrc.status.not_collected": "no recopilado",
+    "logsrc.status.access_denied": "acceso denegado",
+    "logsrc.status.error": "error",
+    "logsrc.status.malformed": "malformado",
+    "logsrc.status.service_disabled": "servicio desactivado",
+    "logsrc.status.unknown": "desconocido",
+    "central.class.logs": "CloudWatch Logs",
+    "central.class.s3": "S3",
+    "central.class.firehose": "Firehose",
+    "central.class.other": "otro servicio",
+    "central.class.unknown": "no guardado",
+    "logsrc.summary": (
+        "Fuentes de registro: {count} | Activas: {on} | Inactivas: {off} | Desconocidas: "
+        "{unknown} | Error de entrega: {error} | Configuradas por defecto: {configured} | "
+        "Regiones: {regions}"
+    ),
+    "logsrc.summary.family": (
+        "{family}: {count} | activas {on} | inactivas {off} | desconocidas {unknown} | "
+        "error de entrega {error} | configuradas {configured}"
+    ),
+    "logsrc.summary.partial": (
+        "Sin registro clásico o de acceso (no mostrado como inactivo): {partial}"
+    ),
+    "logsrc.filters": (
+        "Filtros: región exacta (las fuentes globales solo aparecen sin filtro de región) y "
+        "resource_type (flow_logs, load_balancers, cloudfront, waf, api, buckets o functions). "
+        "Los filtros solo cambian las filas."
+    ),
+    "logsrc.filters_only": (
+        "Filtros: solo se admiten la región exacta y, en el punto 9.5, resource_type."
+    ),
+    "logsrc.resource_type.invalid": (
+        "resource_type debe ser uno de: flow_logs, load_balancers, cloudfront, waf, api, "
+        "buckets, functions."
+    ),
+    "logsrc.limit.unknown_not_off": (
+        "Límite: una fuente cuyo estado de registro no está guardado es desconocida, nunca "
+        "inactiva. Un ajuste de registro ausente en CloudFront, un bucket cuya región no se "
+        "recopiló y un bucket ausente de la lectura de registros son desconocidos."
+    ),
+    "logsrc.limit.flow_resource": (
+        "Límite: los registros de flujo solo nombran el tipo de recurso, así que no se puede "
+        "determinar qué VPC carece de registro de flujo."
+    ),
+    "logsrc.limit.s3_account": (
+        "Límite: los accesos a buckets se clasifican por el inventario; otros destinos S3 no "
+        "llevan indicador de cuenta."
+    ),
+    "logsrc.limit.waf_scope": (
+        "Límite: una ACL web que no esté en el inventario ni en la lectura de registros no es "
+        "visible."
+    ),
+    "logsrc.limit.flow_expiry": (
+        "Límite: la retención de los registros de flujo no se enlaza aquí; ver el punto 9.4."
+    ),
+    "logsrc.limit.cloudfront_classic": (
+        "Límite: en CloudFront, sin registro clásico solo cubre el ajuste clásico; los v2 y en "
+        "tiempo real no se leen."
+    ),
+    "logsrc.limit.api_access": (
+        "Límite: en API Gateway, sin registro de acceso solo cubre el acceso de la etapa; los de "
+        "ejecución no se leen."
+    ),
+    "logsrc.limit.destinations_unsaved": (
+        "Límite: los destinos de los registros de balanceadores y de CloudFront no están "
+        "guardados; se muestran como no guardados."
+    ),
+    "logsrc.limit.functions": (
+        "Límite: los registros de funciones vienen configurados por defecto; su entrega depende "
+        "del rol de ejecución y no está verificada. No se lee contenido de registros."
+    ),
+    "logsrc.limit.no_findings": "No se propone ningún hallazgo para los puntos 9.5 y 9.11.",
+    "logsrc.limit.more_rows": (
+        "{count} filas de límite más no se muestran en esta página: filtre por región exacta "
+        "para verlas."
+    ),
+    "logsrc.limit.more_regions": "y {count} más",
+    "logsrc.scope.counts": (
+        "Regiones: {enabled} habilitadas, {inside} dentro del alcance confirmado de la captura."
+    ),
+    "logsrc.scope.out_of_scope": (
+        "Límite: {count} regiones habilitadas están fuera del alcance confirmado de la captura "
+        "y no se leyeron: {regions}. Su cobertura no se lee."
+    ),
+    "phase9.overview": (
+        "Página 1 de la fase 9: los puntos 9.1 a 9.9, 9.11 y 9.12 tienen página propia. El "
+        "punto 9.2 es solo configuración y no está verificado con datos: muestra selectores "
+        "guardados, no eventos registrados. El punto 9.10 (detectabilidad de rutas de ataque) "
+        "está pendiente de la fase 8: no tiene evidencia aquí y no se lee como detectable. El "
+        "plan lo marca como obligatorio, pero no impide cerrar la fase 9 mientras la fase 8 "
+        "esté abierta."
+    ),
+    "phase9.script.conditional_required": "obligatorio una vez cerrada la fase 8",
+    "phase9.overview.closed": (
+        "El punto 9.10 revisa las rutas confirmadas de la fase 8 con los registros y las alarmas "
+        "guardados. Es obligatorio tras cerrar la fase 8; sin rutas confirmadas no aplica."
+    ),
+    "attack.detect.summary": (
+        "Rutas vigentes: {considered}; excluidas: {excluded}; obsoletas: {stale}; "
+        "candidatos truncados: {truncated}; búsquedas agotadas: {exhausted}."
+    ),
+    "attack.detect.filters": "Filtros: región exacta y/o ID de ruta en resources.",
+    "attack.detect.limits": (
+        "Límites: solo acciones y regiones guardadas en los enlaces. Registro y aviso son "
+        "posibilidades de configuración, no eventos observados; selectores de recursos de datos, "
+        "entrega, acciones desconocidas, captura ausente o fallida y candidatos truncados "
+        "siguen siendo desconocidos. No se asignan hallazgos, gravedad ni confirmación "
+        "automáticamente."
+    ),
+    "attack.detect.none": "No aplica: la fase 8 cerró sin ninguna ruta confirmada.",
+    "attack.detect.no_current": (
+        "No hay rutas vigentes elegibles; las excluidas u obsoletas no se consideran detectables."
+    ),
+    "attack.detect.path": "Ruta confirmada {path}: {links} enlaces.",
+    "attack.detect.link": (
+        "Enlace {number} ({kind}, {source} -> {target}): {action} en {region}; "
+        "registro: {logged}; aviso: {notification}."
+    ),
+    "attack.detect.potential": "posible según configuración guardada (sin verificar eventos)",
+    "attack.detect.unknown": "desconocido",
+    "attack.detect.no_action": "sin acción API guardada",
+    "attack.detect.pages": "Páginas de detalle: 2–{count}.",
+    "phase9.pending.item": (
+        "El punto 9.10 está pendiente de la fase 8. Ninguna evidencia ni hallazgo guardado lo "
+        "cubre; su ausencia no indica que las rutas de ataque serían detectadas."
+    ),
+    "logsrc.limit.centralization_optional": (
+        "La centralización es opcional: se muestra a partir de las clases de destino y nunca "
+        "es un hallazgo. Nunca se muestran nombres de destino ni identificadores de cuentas "
+        "ajenas."
+    ),
+    "logsrc.limit.gap": "Límite: {key} en {regions} es {status}; las fuentes ahí son desconocidas.",
+    "logsrc.central.summary": (
+        "Destinos: esta cuenta {own} | otra cuenta {outside} | cuenta no mostrada (S3) "
+        "{unflagged} | no guardados {unknown}"
+    ),
+    "logsrc.central.by_class": (
+        "Por clase: CloudWatch Logs {logs} | S3 {s3} | Firehose {firehose} | otro {other}"
+    ),
+    "logsrc.central.trails": (
+        "Destinos de trails: esta cuenta {own} | otra cuenta {outside} | sin bucket {none} | "
+        "desconocido {unknown}"
+    ),
+    "logsrc.row.destination": "Destino | {service} | {account}",
+    "logsrc.row.no_destination": "Destino: ninguno guardado",
+    "logsrc.row.unknown_destination": "Destino: no guardado",
+    "logsrc.row.trail": "Trail | {region} | {name} | {destination}",
+    "logsrc.row.source": "{family} | {region} | {identity} | {state}{detail}",
+    "logsrc.none": "No hay filas guardadas que coincidan con la selección.",
+    "logsrc.withheld": "Evidencia de fuentes de registro retenida por la puerta de privacidad.",
+    "logsrc.unavailable": "No se pudo leer la evidencia de fuentes de registro.",
+    "attack.objective": (
+        "Determinar si la evidencia guardada forma rutas de ataque de extremo a extremo "
+        "hasta objetivos graves, o explicar por qué no se conectan."
+    ),
+    "attack.milestone": (
+        "Revisar cada enlace, registrar exclusiones y qué corta cada ruta confirmada; "
+        "el corte mínimo es una pista, no un arreglo automático."
+    ),
+    "attack.assumed_compromise": "compromiso supuesto (carga privada hipotética)",
+    "attack.network_only_limit": (
+        "Interfaz de red observada; sin alcance establecido hasta un objetivo. "
+        "Excluida hasta calcular una ruta."
+    ),
+    "attack.script.8.1.title": "Puntos de partida",
+    "attack.script.8.1.question": "¿Qué posiciones permiten iniciar una ruta de forma realista?",
+    "attack.script.8.1.why": "Una ruta importa solo si alguien puede iniciarla.",
+    "attack.script.8.1.background": (
+        "Leer phase_facts 8.1 página 1 y luego las páginas citadas. "
+        "Las cuentas externas se muestran con alias, no con el ID de cuenta original."
+    ),
+    "attack.script.8.2.title": "Objetivos",
+    "attack.script.8.2.question": (
+        "¿Qué almacenes sensibles, señales administrativas y controles importan?"
+    ),
+    "attack.script.8.2.why": "Los objetivos diferencian los impactos.",
+    "attack.script.8.2.background": "Leer phase_facts 8.2 página 1 y luego las páginas citadas.",
+    "attack.script.8.3.title": "De Internet a los datos",
+    "attack.script.8.3.question": "¿Llega una entrada pública a datos sensibles declarados?",
+    "attack.script.8.3.why": "El acceso externo a datos sensibles merece atención.",
+    "attack.script.8.3.background": "Leer phase_facts 8.3 página 1 y los detalles citados.",
+    "attack.internet.summary": (
+        "Considerados: {starts} inicios, {objectives} objetivos; excluidos: {excluded}; "
+        "candidatos: {paths}. Páginas de detalle: 2-{pages}."
+    ),
+    "attack.internet.limits": (
+        "Límites: solo pruebas guardadas; sin llamada AWS ni ejecución. 6 eslabones; "
+        "máximo 3 por pareja; truncados: {truncated}; presupuesto agotado: {exhausted}. "
+        "Solo roles EC2 y lecturas S3, DynamoDB y API de datos de clúster RDS. "
+        "Las señales IAM no prueban acceso efectivo; los puertos públicos no prueban "
+        "ejecución. Sin confirmación ni gravedad automáticas; cobertura ausente no es limpia."
+    ),
+    "attack.internet.filters": (
+        "Filtros: región exacta, resource_type public_entry y recursos de entrada; "
+        "identity no selecciona entradas públicas."
+    ),
+    "attack.internet.considered": "Considerado",
+    "attack.internet.excluded": "Excluido",
+    "attack.internet.boundary": "sin entrada pública efectiva; la frontera interrumpe la ruta",
+    "attack.internet.no_role": "sin vínculo de rol observado; falta el eslabón de identidad",
+    "attack.internet.role_signal": "el alcance público no prueba adquisición del rol",
+    "attack.internet.unsafe": "identificador no representable de forma segura",
+    "attack.internet.undeclared": "sin declaración afirmativa de sensibilidad con origen",
+    "attack.internet.not_modelled": "enlace de acceso no modelado para este tipo de almacén",
+    "attack.internet.none": "ninguno",
+    "attack.internet.gap": "pruebas ausentes o ilegibles; sin veredicto limpio",
+    "attack.internet.no_path": "Sin ruta",
+    "attack.internet.basis": (
+        "base: {starts} inicios públicos y {objectives} objetivos declarados considerados; "
+        "sin cadena continua demostrada"
+    ),
+    "attack.internet.not_confirmable": "deducida; no confirmable",
+    "attack.internet.candidates": "Los candidatos son hipótesis, no rutas confirmadas.",
+    "attack.script.8.4.title": "De identidad limitada a administrador",
+    "attack.script.8.4.question": (
+        "¿Puede una identidad limitada alcanzar la administración de la cuenta?"
+    ),
+    "attack.script.8.4.why": "Un usuario comprometido puede controlar la cuenta.",
+    "attack.script.8.4.background": (
+        "Leer phase_facts 8.4 página 1 y sus detalles citados; los enlaces deducidos "
+        "no son confirmables."
+    ),
+    "attack.script.8.7.title": "Borrado de rastros y persistencia",
+    "attack.script.8.7.question": "¿Puede una ruta borrar rastros o preservar acceso?",
+    "attack.script.8.7.why": "Cambiar controles puede ocultar actividad o preservar acceso.",
+    "attack.script.8.7.background": (
+        "Leer phase_facts 8.7 página 1 y las páginas citadas; "
+        "los enlaces deducidos no son confirmables."
+    ),
+    "attack.script.8.8.title": "Validación de cada ruta",
+    "attack.script.8.8.question": "¿Qué enlaces están verificados y qué interrumpe la ruta?",
+    "attack.script.8.8.why": "Una ruta sin validar es una hipótesis, no un hallazgo confirmado.",
+    "attack.script.8.8.background": (
+        "Leer phase_facts 8.8 página 1 y todos los detalles citados. Comparar la evidencia "
+        "actual con la huella guardada; las conclusiones obsoletas requieren revalidación. "
+        "Los enlaces manuales requieren evidencia existente. Solo el auditor confirma, "
+        "descarta o determina la gravedad."
+    ),
+    "attack.script.8.9.title": "Corte mínimo y prioridad",
+    "attack.script.8.9.question": "¿Qué arreglo corta más rutas confirmadas?",
+    "attack.script.8.9.why": "Los enlaces compartidos orientan la remediación del auditor.",
+    "attack.script.8.9.background": (
+        "Leer phase_facts 8.9 página 1 y los detalles citados. Solo cuentan rutas "
+        "vigentes, confirmadas por el auditor y totalmente verificadas. El corte "
+        "voraz es una pista, no una estimación del esfuerzo; el auditor decide."
+    ),
+    "attack.cut.summary": (
+        "Confirmadas: {confirmed}; excluidas: {excluded}; candidatas truncadas: {truncated}."
+    ),
+    "attack.cut.limits": (
+        "Límites: seis enlaces, tres por par; búsqueda acotada; falta de "
+        "cobertura no significa seguridad. Sin estimación del esfuerzo."
+    ),
+    "attack.cut.filters": (
+        "Filtros exactos: region (enlace), resource_type (manual/generated), "
+        "resources (id de ruta), identity (origen)."
+    ),
+    "attack.cut.per_path": "Corte mínimo de la ruta (un enlace)",
+    "attack.cut.priority": "Pista de prioridad",
+    "attack.cut.breaks": "interrumpe {count} rutas",
+    "attack.validation.summary": (
+        "Considerados: {considered}; excluidos por filtros: {excluded}; truncados: {truncated}."
+    ),
+    "attack.validation.limits": (
+        "Máximo 6 enlaces y 3 candidatos por par inicio-objetivo; la búsqueda limitada "
+        "puede omitir rutas. La falta de evidencia es un límite, no un dictamen limpio; "
+        "no se ejecuta ninguna ruta."
+    ),
+    "attack.validation.filters": (
+        "Filtrar por región exacta del enlace, tipo de objetivo (manual para rutas "
+        "manuales), id de ruta o identidad inicial."
+    ),
+    "attack.validation.state": "Juicio",
+    "attack.validation.confirmable": "Todos los enlaces verificados",
+    "attack.validation.considered": "considerado",
+    "attack.validation.confirmed": "confirmado",
+    "attack.validation.discarded": "descartado",
+    "attack.validation.to_revalidate": "por revalidar",
+    "attack.validation.not_confirmable": "no confirmable",
+    "attack.validation.legacy": "heredado, sin validar, nunca confirmable",
+    "attack.erasure.considered": "Considerado",
+    "attack.erasure.excluded": "Excluido",
+    "attack.erasure.deduced": "deducido; no confirmable",
+    "attack.erasure.gap": (
+        "sin permiso aplicable, denegación explícita, permiso ilegible o límite no resuelto; "
+        "enlace no establecido"
+    ),
+    "attack.erasure.empty": "Sin enlace guardado de cambio de control; no es un dictamen limpio.",
+    "attack.erasure.summary": (
+        "Considerados: {considered}; excluidos: {excluded}; candidatos truncados: {truncated}. "
+        "Siguen páginas de detalle."
+    ),
+    "attack.erasure.limits": (
+        "Límites: 6 enlaces; máximo 3 por par inicio-objetivo. Solo permisos de identidad "
+        "guardados de 5.9; controles de destino, SCP, políticas de sesión y recurso y condiciones "
+        "no se evalúan completamente. Los cambios de red sugieren persistencia, no acceso "
+        "duradero. Sin llamadas AWS, ejecución, gravedad ni confirmación automática."
+    ),
+    "attack.erasure.filters": (
+        "Filtros: región global exacta, tipo de objetivo, identificador de objetivo o identidad, "
+        "ARN de identidad."
+    ),
+    "attack.account_admin": "administración de la cuenta",
+    "attack.third_party.considered": "Considerado",
+    "attack.third_party.excluded": "Excluido",
+    "attack.third_party.not_sensitive": "Sin objetivo sensible declarado; sin ruta",
+    "attack.third_party.unsupported": "Enlace no modelado para este almacén",
+    "attack.third_party.trust_limit": "Sin confianza hacia un rol administrador; sin ruta",
+    "attack.third_party.gap": "Falta cobertura guardada; no es un dictamen limpio",
+    "attack.third_party.no_path": (
+        "Sin ruta: {starts} cuentas externas y {objectives} objetivos considerados; "
+        "ningún enlace compatible los conecta"
+    ),
+    "attack.third_party.summary": (
+        "Cuentas externas consideradas: {starts}; objetivos: {objectives}; "
+        "excluidos: {excluded}; rutas candidatas: {paths}; truncadas: {truncated}"
+    ),
+    "attack.third_party.limits": (
+        "Límite: hasta 6 enlaces, 3 rutas por pareja origen-objetivo; "
+        "expansión agotada: {exhausted}. IAM, condiciones, SCP, límites y acceso efectivo "
+        "a recursos no evaluados completamente; enlaces deducidos no confirmables; "
+        "sin gravedad ni confirmación automática."
+    ),
+    "attack.third_party.filters": (
+        "Filtros exactos: región, resource_type=external_account, "
+        "resources=ID de cuenta, identity=ID de cuenta."
+    ),
+    "attack.script.8.6.title": "Desde un tercero u otra cuenta",
+    "attack.script.8.6.question": "¿Pueden cuentas externas alcanzar objetivos sensibles?",
+    "attack.script.8.6.why": "El acceso externo no depende de la seguridad del cliente.",
+    "attack.script.8.6.background": (
+        "Leer phase_facts 8.6 página 1 y detalles citados; las cuentas externas se "
+        "muestran con alias, no con el ID de cuenta original; enlaces deducidos no confirmables."
+    ),
+    "attack.identity_admin.considered": "Considerado",
+    "attack.identity_admin.excluded": "Excluido",
+    "attack.identity_admin.deduced": "deducido; no confirmable",
+    "attack.identity_admin.unconfirmed": "administración no evaluada completamente",
+    "attack.identity_admin.broken": (
+        "una denegación explícita rompe el enlace o no hay permiso aplicable"
+    ),
+    "attack.identity_admin.boundary": "el límite de permisos bloquea la acción",
+    "attack.identity_admin.unknown": (
+        "política ilegible o condición sin resolver; enlace no establecido"
+    ),
+    "attack.identity_admin.no_rows": (
+        "No hay señales de identidad coincidentes; no es una conclusión limpia."
+    ),
+    "attack.identity_admin.summary": (
+        "Considerados: {considered}; excluidos: {excluded}; candidatos truncados: "
+        "{truncated}. Siguen las páginas de detalle."
+    ),
+    "attack.identity_admin.limits": (
+        "Límites: 6 enlaces; máximo 3 por pareja inicio-objetivo; solo se evalúan "
+        "permisos de identidad guardados y denegaciones explícitas. Límites de "
+        "permisos, SCP, políticas de sesión y recursos y condiciones no se evalúan "
+        "por completo. Sin llamadas AWS, rutas ejecutadas, gravedad ni confirmación automática."
+    ),
+    "attack.identity_admin.filters": (
+        "Filtros: región global exacta, clase identidad, ARN de identidad o ARN en resources."
+    ),
+    "attack.script.8.5.title": "Desde un componente comprometido",
+    "attack.script.8.5.question": "¿Puede un componente comprometido alcanzar un objetivo?",
+    "attack.script.8.5.why": "La contención limita el impacto del fallo de un componente.",
+    "attack.script.8.5.background": (
+        "Leer phase_facts 8.5 página 1 y luego las páginas citadas. Se consideran "
+        "exposición pública y compromiso hipotético; no se ejecuta ninguna ruta."
+    ),
+    "attack.component.summary": (
+        "Candidatas: {candidates}; inicios considerados: {starts}; objetivos: {objectives}; "
+        "excluidos: {excluded}; truncadas: {truncated}; páginas de detalle: 2-{pages}."
+    ),
+    "attack.component.limits": (
+        "Límites: solo evidencia guardada, sin llamadas AWS ni rutas ejecutadas. El alcance "
+        "de red se calcula, no se prueba. La administración no está totalmente evaluada. "
+        "Solo roles administradores y datos sensibles declarados son objetivos aquí; "
+        "los cambios de controles de seguridad corresponden a 8.7. "
+        "Los enlaces desconocidos y la cobertura ausente no demuestran contención. Máximo "
+        "6 enlaces; 3 candidatas por par inicio-objetivo; presupuesto agotado: {exhausted}. "
+        "Sin confirmación ni gravedad automática: decide el auditor."
+    ),
+    "attack.component.coverage": (
+        "Brechas de evidencia: administración {admin}; inventarios de cargas {workloads}; "
+        "cálculos de red no resueltos {network}; cobertura/rutas de datos {stores}; "
+        "señales de lectura condicionadas excluidas {guarded}. "
+        "Estos límites no prueban la ausencia de rutas."
+    ),
+    "attack.component.filters": (
+        "Filtros exactos: región, tipo de inicio (resource_type), identificador (resources), "
+        "rol asociado (identity)."
+    ),
+    "attack.component.considered": "Considerado",
+    "attack.component.role_observed": "rol asociado resuelto",
+    "attack.component.network_observed": "interfaz de red guardada; alcance calculado por separado",
+    "attack.component.no_path": (
+        "Sin ruta desde los inicios considerados hasta los objetivos guardados. "
+        "La falta de rol, permiso o enlace de red no prueba contención."
+    ),
+    "attack.component.no_role": "Sin rol asociado verificado ni enlace de red aplicable",
+    "attack.component.excluded": "Excluido",
+    "attack.component.undeclared": "sin declaración afirmativa de sensibilidad con origen",
+    "attack.limits": (
+        "Solo hechos guardados de las fases 2–7 y herramientas de cálculo existentes; sin "
+        "llamadas AWS, acciones contra la cuenta ni ejecución de rutas. Revisar inicios y "
+        "objetivos considerados, exclusiones y lagunas en la página 1 de cada punto. Búsqueda: "
+        "hasta 6 enlaces, máximo 3 por pareja inicio-objetivo; cada página 1 informa sus "
+        "candidatos truncados y límites. Un enlace deducido no permite confirmar la ruta; "
+        "solo el auditor confirma, descarta y asigna gravedad. Solo se modela esta cuenta, "
+        "no el sistema operativo, la aplicación ni otra cuenta. Se heredan los límites del "
+        "trazado y del evaluador de permisos; no se estima la probabilidad. Los puntos 8.10 "
+        "y 8.11 quedan fuera de la entrega. Tras cerrar la fase 8, 9.10 es obligatorio para "
+        "rutas confirmadas (no aplica si no hay ninguna)."
+    ),
+    "attack.summary": (
+        "Considerados: {considered}; excluidos: {excluded}. Páginas de detalle: 2-{pages}."
+    ),
+    "attack.plan_limits": (
+        "Límites: solo hechos guardados; sin llamadas AWS ni ejecución de rutas. La falta "
+        "de cobertura es un límite, nunca una conclusión limpia. Límite de búsqueda: "
+        "6 enlaces; máximo por pareja: 3; candidatos truncados: 0 (solo inventario; "
+        "sin búsqueda). Sin confirmación ni gravedad automática."
+    ),
+    "attack.admin_limit": (
+        "Administración no evaluada completamente: no se modelan las políticas de sesión, "
+        "políticas de recursos, RCP ni algunas condiciones. La clasificación de un objetivo "
+        "no cambia el estado verificado/deducido de los enlaces."
+    ),
+    "attack.filters": (
+        "Filtros: región exacta, clase (resource_type), identificador guardado (resources), "
+        "identidad."
+    ),
+    "attack.admin_state": "administración no evaluada completamente",
+    "attack.broad_state": "señal de política amplia",
+    "attack.privilege_state": (
+        "señal de permisos para cambiar privilegios; acceso efectivo no confirmado"
+    ),
+    "attack.enabled": "habilitado",
+    "attack.disabled": "no habilitado",
+    "attack.considered": "Considerado",
+    "attack.excluded": "Excluido",
+    "attack.undeclared": "sin declaración afirmativa de sensibilidad con fuente",
+    "attack.no_signal": "sin señal de permisos administrativos",
+    "attack.missing": "evidencia ausente o ilegible; no se puede clasificar",
+    "attack.no_rows": "No hay entradas guardadas que coincidan; esto no demuestra ausencia.",
 }
 
 _TRANSLATIONS = {"es": _ES}

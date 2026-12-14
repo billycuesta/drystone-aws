@@ -15,7 +15,7 @@ from drystone.facts.iam.broad_permissions_fact import FACT as BROAD_PERMISSIONS_
 from drystone.facts.iam.broad_permissions_fact import broad_permissions
 from drystone.facts.iam.credentials import credentials
 from drystone.facts.iam.cross_account_trust import FACT as CROSS_ACCOUNT_TRUST_FACT
-from drystone.facts.iam.cross_account_trust import cross_account_trust
+from drystone.facts.iam.cross_account_trust import _organization_context, cross_account_trust
 from drystone.facts.iam.data_access_permissions import FACT as DATA_ACCESS_PERMISSIONS_FACT
 from drystone.facts.iam.data_access_permissions import data_access_permissions
 from drystone.facts.iam.external_access import FACT as EXTERNAL_ACCESS_FACT
@@ -141,15 +141,25 @@ def run_fact(
             {key: entry for (key, region), (entry, _) in view.items() if region == "global"},
             account_id=account_id,
         )
-    if name == IDENTITIES_FACT:
-        return identities(
-            {key: entry for (key, region), (entry, _) in view.items() if region == "global"},
-            audit_identity=audit_identity,
+    if name in (IDENTITIES_FACT, EXTERNAL_ACCESS_FACT):
+        entries = {key: entry for (key, region), (entry, _) in view.items() if region == "global"}
+        context, _, _ = _organization_context(
+            entries, account_id, partition, verified_scope_sources, unverified_sources
         )
-    if name == EXTERNAL_ACCESS_FACT:
+        manager = context.get("management_account_id")
+        management_keys = tuple(context.get("management_evidence_keys", ())) if manager else ()
+        if name == IDENTITIES_FACT:
+            return identities(
+                entries,
+                audit_identity=audit_identity,
+                management_account_id=manager,
+                management_evidence_keys=management_keys,
+            )
         return external_access(
-            {key: entry for (key, region), (entry, _) in view.items() if region == "global"},
+            entries,
             audit_identity=audit_identity,
+            management_account_id=manager,
+            management_evidence_keys=management_keys,
         )
     if name == ROLE_TRUST_FACT:
         return role_trust(

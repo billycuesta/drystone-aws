@@ -474,7 +474,10 @@ def test_trail_destinations_report_independent_cited_coverage_without_declaratio
 
     trail_source = cite(full, TRAILS, region)
     assert {row["source"] for row in review["trails"]} == {trail_source}
-    assert {(row["bucket"], row["key"]) for row in review["trails"]} == set(records)
+    assert {(row["bucket"], row["key"]) for row in review["trails"]} == {
+        (bucket, key.replace("210987654321", "external-account-a") if key else key)
+        for bucket, key in records
+    }
     assert (
         next(row for row in review["trails"] if row["bucket"] == "no-key")["key_status"]
         == "not configured"
@@ -508,7 +511,9 @@ def test_trail_destinations_report_independent_cited_coverage_without_declaratio
         (malformed, "malformed"),
     ):
         assert (by_key[key]["status"], by_key[key]["source"]) == (status, key_source)
-    assert by_key[external]["status"] == "outside the audited account"
+    assert by_key[external.replace("210987654321", "external-account-a")]["status"] == (
+        "outside the audited account"
+    )
     assert by_key[outside]["status"] == "outside confirmed regions"
     assert (directory / "logbook.jsonl").read_bytes() == before
 

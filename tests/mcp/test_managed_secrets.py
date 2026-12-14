@@ -163,10 +163,12 @@ def test_7_6_cited_pages_and_provisional_findings_without_legacy_text(tmp_path, 
     assert all(f"[[evidence:{name}/{PARAMETERS}@{EAST}]]" in row for row in parameters)
     late = next(row for row in secrets if "late-aaaaaa" in row)
     assert f"[[evidence:{name}/{DETAILS}@{EAST}]]" in late
-    assert KEY in late and FOREIGN in late and ago(110)[:10] in late
+    assert KEY.replace(FOREIGN, "external-account-a") in late
+    assert ("cuenta externa A" if es else "external account A") in late
+    assert ago(110)[:10] in late
     assert ("sin acceso reciente" if es else "no recent access") in late
     assert FUNCTION in detail
-    assert f"arn:aws:iam::{FOREIGN}:role/example" in detail
+    assert "arn:aws:iam::external-account-a:role/example" in detail
     assert "secretsmanager:GetSecretValue" in detail
     for exact in ("late", "late-aaaaaa", arn("late"), KEY):
         matched = "\n".join(pages(read, region=EAST, resource_type="secret", resources=[exact]))
@@ -190,7 +192,9 @@ def test_7_6_cited_pages_and_provisional_findings_without_legacy_text(tmp_path, 
     public = next(f for f in findings if f.severity == "critical")
     assert "open-aaaaaa" in public.description
     assert {citation.key for citation in public.citations} == {SECRETS, POLICIES}
-    external = next(f for f in findings if FOREIGN in f.description)
+    external = next(
+        f for f in findings if ("cuenta externa A" if es else "external account A") in f.description
+    )
     assert KNOWN not in external.description and "late-aaaaaa" in external.description
     assert ("relación" if es else "relationship") in external.description
     assert not any("recent-aaaaaa" in f.description or KEY in f.description for f in findings)

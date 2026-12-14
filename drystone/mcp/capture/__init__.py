@@ -49,7 +49,9 @@ def _gap_field(text: str | None, account_id: str) -> str:
     return safe if len(safe) <= _GAP_FIELD_LIMIT else safe[: _GAP_FIELD_LIMIT - 1] + "…"
 
 
-def _gap_lines(view: SnapshotView, account_id: str, inventory: str | None) -> list[str]:
+def _gap_lines(
+    view: SnapshotView, account_id: str, inventory: str | None, language: str
+) -> list[str]:
     gaps = sorted(
         (key, region, entry, source == inventory)
         for (key, region), (entry, source) in view.items()
@@ -66,6 +68,8 @@ def _gap_lines(view: SnapshotView, account_id: str, inventory: str | None) -> li
         reason = _gap_field(entry.error_message, account_id)
         if inventory_gap:
             advice = "inventory gap; not part of a snapshot retry"
+        elif entry.status is CollectionStatus.access_denied:
+            advice = engine_text("capture.denied", language)
         elif retry_worthy(entry.status, entry.error_code):
             advice = "retry may help"
         else:
@@ -102,6 +106,9 @@ def _job_lines(job: Job, account_id: str, directory: Path, language: str) -> lis
         lines.extend((f"Snapshot: {result.snapshot} (signing: {result.signing})", *result.summary))
         lines.append(f"{engine_text('regions.proposed', language)}: {proposed}")
         lines.extend(region_reason_lines(result, language))
+        lines.append(
+            engine_text("capture.region_total", language, count=len(result.enabled_regions))
+        )
         lines.append("Gaps:")
         lines.extend(result.gaps or ("No inventory collection gaps reported.",))
     elif isinstance(result, CollectionResult) and job.status == "completed":
@@ -110,13 +117,14 @@ def _job_lines(job: Job, account_id: str, directory: Path, language: str) -> lis
             (
                 f"Snapshot: {result.snapshot} (signing: {result.signing})",
                 f"Collected evidence entries: {result.collected}",
+                engine_text("capture.entries_definition", language),
                 f"Coverage gaps at job completion: {gaps}",
             )
         )
         view = current_snapshot(directory)
         if view is not None and result.snapshot in view.snapshot_names:
             inventory = job.target.inventory if job.target else None
-            lines.extend(_gap_lines(view, account_id, inventory))
+            lines.extend(_gap_lines(view, account_id, inventory, language))
         else:
             lines.append("Current gap details are not available for this snapshot job.")
         if result.affected_points is not None:
@@ -126,6 +134,9 @@ def _job_lines(job: Job, account_id: str, directory: Path, language: str) -> lis
                 revalidation += f", {result.marked_phases} {noun} with later evidence"
             lines.append(revalidation)
         if job.kind == "retry":
+            lines.append(engine_text("capture.retry_scope", language))
+            if job.target is not None and job.target.full is not None:
+                lines.append(engine_text("capture.reference", language, snapshot=job.target.full))
             for label, entries in (
                 ("Recovered", result.recovered),
                 ("Still failed", result.still_failed),

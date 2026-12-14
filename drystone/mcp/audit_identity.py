@@ -8,6 +8,7 @@ from pathlib import Path
 
 from drystone.core.evidence import CollectionStatus, SnapshotManifest
 from drystone.logbook.citations import (
+    MANIFEST_KEY,
     ArtefactCitation,
     Citation,
     SnapshotCitation,
@@ -67,7 +68,7 @@ def _identity_from_point(
     for citation in entry.citations:
         if not (
             isinstance(citation, SnapshotCitation)
-            and citation.key == "iam/account_summary"
+            and citation.key == MANIFEST_KEY
             and citation.region == "global"
         ):
             continue
@@ -76,7 +77,12 @@ def _identity_from_point(
                 directory, ("snapshots", citation.snapshot, "manifest.json"), max_bytes=65536
             )
             manifest = SnapshotManifest.model_validate_json(raw)
-            recorded = read_snapshot_entry(directory, citation)
+            recorded = read_snapshot_entry(
+                directory,
+                SnapshotCitation(
+                    snapshot=citation.snapshot, key="iam/account_summary", region="global"
+                ),
+            )
         except (OSError, ValueError, RecursionError):
             continue
         arn = manifest.collected_by

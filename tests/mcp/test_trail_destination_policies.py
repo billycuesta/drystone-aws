@@ -49,6 +49,16 @@ LOCK = {
 }
 
 
+def _alias_expected(value):
+    if isinstance(value, str):
+        return value.replace("210987654321", "external-account-a")
+    if isinstance(value, list):
+        return [_alias_expected(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _alias_expected(item) for key, item in value.items()}
+    return value
+
+
 def _trail(project, bucket, key):
     return {
         "TrailARN": f"arn:aws:cloudtrail:{project.regions[0]}:{project.account_id}:trail/{bucket}",
@@ -151,8 +161,8 @@ def test_destination_declarations_and_restrictions_keep_their_own_sources(tmp_pa
     (bucket,) = review["buckets"]
     (key,) = review["keys"]
     assert bucket["policy_review"]["declarations"] == [
-        {"statement": 1, "declaration": S3_ALLOW, "source": bucket_source},
-        {"statement": 3, "declaration": deny, "source": bucket_source},
+        {"statement": 1, "declaration": _alias_expected(S3_ALLOW), "source": bucket_source},
+        {"statement": 3, "declaration": _alias_expected(deny), "source": bucket_source},
     ]
     (policy,) = key["policy_reviews"]
     assert policy["policy"] == "default"
@@ -261,7 +271,7 @@ def test_partial_policy_and_restriction_reads_keep_only_supported_observations(t
     mixed = buckets["mixed"]
     assert mixed["restrictions"]["versioning"]["value"] == "Suspended"
     assert mixed["restrictions"]["mfa_delete"]["status"] == "not reported"
-    assert mixed["policy_review"]["declarations"][0]["declaration"] == S3_ALLOW
+    assert mixed["policy_review"]["declarations"][0]["declaration"] == _alias_expected(S3_ALLOW)
     assert {gap["statement"] for gap in mixed["policy_review"]["statement_gaps"]} == {1, 3}
     keys = {row["key"]: row for row in review["keys"]}
     assert keys[refs["absent"]]["status"] == "missing"
@@ -269,8 +279,8 @@ def test_partial_policy_and_restriction_reads_keep_only_supported_observations(t
         ("denied", "outside the audited account"),
         ("malformed", "outside confirmed regions"),
     ):
-        assert keys[refs[ref]]["status"] == limitation
-        assert "policy_reviews" not in keys[refs[ref]]
+        assert keys[_alias_expected(refs[ref])]["status"] == limitation
+        assert "policy_reviews" not in keys[_alias_expected(refs[ref])]
     policies = {row["policy"]: row for row in keys[refs["mixed"]]["policy_reviews"]}
     assert policies["default"]["declarations"][0]["declaration"] == KMS_ALLOW
     assert policies["bad"]["status"] == "malformed"
@@ -317,7 +327,9 @@ def test_unavailable_destination_source_does_not_hide_the_other(tmp_path, destin
         assert key["policy_reviews"][0]["declarations"][0]["declaration"] == KMS_ALLOW
     else:
         assert key["status"] == status and "source" not in key
-        assert bucket["policy_review"]["declarations"][0]["declaration"] == S3_ALLOW
+        assert bucket["policy_review"]["declarations"][0]["declaration"] == _alias_expected(
+            S3_ALLOW
+        )
         assert bucket["restrictions"]["object_lock"]["value"] == LOCK
     assert fact["observation"] == "security-control change signal observed"
     assert "pending" in next(

@@ -99,11 +99,23 @@ def _tls(kind, key, region, resource, policy, obsolete, modern, **metadata):
     )
 
 
+def _viewer_leg(row):
+    default = _get(row.get("DefaultCacheBehavior"), "ViewerProtocolPolicy")
+    ordered = row.get("CacheBehaviors")
+    if not isinstance(ordered, (list, tuple)) or not isinstance(default, str):
+        return (), "not_checked"
+    policies = (default, *(_get(behavior, "ViewerProtocolPolicy") for behavior in ordered))
+    if any(policy not in ("allow-all", "redirect-to-https", "https-only") for policy in policies):
+        return (), "not_checked"
+    return policies, "not_encrypted" if "allow-all" in policies else "encrypted"
+
+
 def cloudfront_tls_rows(view):
     for row in _distribution_rows(view):
         if row.get("Enabled") is not True:
             continue
         cert = row.get("ViewerCertificate")
+        viewer_policies, viewer_leg = _viewer_leg(row)
         policy = text(_get(cert, "MinimumProtocolVersion"))
         yield _tls(
             "cloudfront_tls",
@@ -114,6 +126,8 @@ def cloudfront_tls_rows(view):
             _CF_OBSOLETE,
             re.fullmatch(r"TLSv1\.[23]_20(?:1[89]|[2-9][0-9])", policy) is not None,
             dns=text(row.get("DomainName")),
+            viewer_policies=viewer_policies,
+            viewer_leg=viewer_leg,
             ssl_support=text(_get(cert, "SSLSupportMethod")),
             certificates=_strings((_get(cert, "ACMCertificateArn"),)),
             default_certificate=(

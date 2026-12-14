@@ -178,7 +178,7 @@ class PermissionSummary:
             return self.fact["scope"] + " " + _EFFECTIVE_LIMIT
         return self.fact["scope"]
 
-    def filtered(self, *, identity, policy, family):
+    def filtered(self, *, identity, policy, family, identity_kind=None, administrative_only=False):
         """Return an unknown selector name, or matching rows and their source keys."""
         identities = {
             name
@@ -192,8 +192,20 @@ class PermissionSummary:
             return "policy", []
         if family is not None and family not in FAMILIES.get(self.item_id, {}):
             return "family", []
+        if identity_kind is not None and identity_kind not in ("user", "role", "group"):
+            return "identity_kind (user, role or group)", []
+        if administrative_only and self.item_id != "5.1":
+            return "administrative_only (supported on 5.1)", []
 
         indices = set(range(len(self.primary)))
+        if identity_kind is not None:
+            indices.intersection_update(
+                i for i, row in enumerate(self.primary) if row.get("identity_kind") == identity_kind
+            )
+        if administrative_only:
+            indices.intersection_update(
+                i for i, row in enumerate(self.primary) if row.get("administrative_grants")
+            )
         if identity is not None:
             indices.intersection_update(i for name in identities for i in self.by_identity[name])
         if policy is not None:

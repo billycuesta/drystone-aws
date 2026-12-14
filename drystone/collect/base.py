@@ -580,6 +580,7 @@ def run_collectors(
             try:
                 if run_ctx.raw_recorder is not None:
                     run_ctx.raw_recorder.collector = collector.service
+                    run_ctx.raw_recorder.account_id = run_ctx.account_id
                 for entry in collector.collect(run_ctx):
                     enforce_contract(collector, entry)
                     if entry.region != region:

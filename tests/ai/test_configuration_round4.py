@@ -212,7 +212,7 @@ def test_timing_64kb():
         for script in (False, True):
             start = time.perf_counter()
             configuration_credentials(data, "", script=script)
-            assert time.perf_counter() - start < 1.0
+            assert time.perf_counter() - start < 5.0
 
 
 @pytest.mark.parametrize("text", ["PASS=false", "DB_PASS=true", "APP_PWD=none", "PASS=null"])

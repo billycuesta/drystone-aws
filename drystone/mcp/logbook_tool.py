@@ -22,6 +22,7 @@ from drystone.logbook.models import (
     FindingToRevalidate,
     Hypothesis,
     ItemReviewed,
+    LegacyAttackPath,
     LiveRead,
     LogEntry,
     Note,
@@ -46,6 +47,7 @@ from drystone.mcp.reading import (
 from drystone.mcp.scribe.extract import annotation_scopes
 from drystone.mcp.scribe.privacy import live_citation_token
 from drystone.privacy.gate import PrivacyLeakError, model_gate
+from drystone.privacy.redact import Redactor
 from drystone.project.models import resolve_project_language
 from drystone.project.store import load_project, project_dir
 
@@ -172,6 +174,8 @@ def _amendment_details(entry: Amendment, original: LogEntry) -> list[_HistoryLin
         or getattr(original, "reason", None)
         or getattr(original, "statement", "")
     )
+    if isinstance(original, LegacyAttackPath):
+        claim = Redactor().redact(claim)
     original_turn = getattr(original, "turn_id", None) or "-"
     details = [_HistoryLine(f"Original (turn {original_turn}): {claim}")]
     if citations := getattr(original, "citations", ()):
@@ -184,6 +188,8 @@ def _amendment_details(entry: Amendment, original: LogEntry) -> list[_HistoryLin
                 correction_citations += _CITATIONS.validate_python(value)
                 changes.append("citations updated" if value else "citations removed")
             else:
+                if isinstance(original, LegacyAttackPath) and field in {"text", "reason"}:
+                    value = Redactor().redact(value) if isinstance(value, str) else value
                 changes.append(f"{field}: {value}" if isinstance(value, str) else field)
         details.append(_HistoryLine(f"Change: {'; '.join(changes)}"))
     if correction_citations:
@@ -317,6 +323,8 @@ def _entry_line(
             text = "; ".join(parts)
         case PhaseReopened():
             text = entry.reason
+        case LegacyAttackPath():
+            text = Redactor().redact(entry.text)
         case _:
             text = getattr(entry, "text", "")
     item = item_id or "-"

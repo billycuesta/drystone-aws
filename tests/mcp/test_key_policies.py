@@ -173,10 +173,14 @@ def test_7_4_review_declarations_only_with_safe_paged_details_and_two_findings(t
     assert ("identidad local guardada" if es else "saved local identity") in next(
         row for row in policy_rows if PRESENT in row
     )
-    related = next(row for row in policy_rows if f": {MANAGER} |" in row)
+    related = next(
+        row
+        for row in policy_rows
+        if f": {'cuenta de gestión' if es else 'management account'} |" in row
+    )
     assert f"/{ORG}@global]]" in related
     assert ("confirmar relación" if es else "confirm relationship") in next(
-        row for row in policy_rows if EXTERNAL in row
+        row for row in policy_rows if ("cuenta externa A" if es else "external account A") in row
     )
     assert all(SENTINEL not in page for page in [script, first, *rest])
     fact = "drystone.facts.key_policies:key_policies"

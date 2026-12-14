@@ -110,7 +110,7 @@ def test_reads_current_phase_annotations_and_pending_proposals(annotated):
     assert correction in lines
     assert "Proposed findings:\nH-1 Check the inventory <secret:" in body
     assert "(low)\nH-2 Check the other item (low)" in body
-    assert _SECRET not in body and "auditor@private.example" in body
+    assert _SECRET not in body and "<email>" in body
     assert "[defused untrusted marker]" in body
     assert not any(value in body for value in ("Earlier phase", "Older phase correction", "H-3"))
     assert all(file.read_bytes() == contents for file, contents in before.items())

@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "id": "phase-8",
+  "number": 8,
+  "title": "Attack paths",
+  "objective": "Determine whether saved evidence connects starting points to serious objectives in end-to-end attack paths, or justify why it does not.",
+  "milestone": "Review every plausible candidate link by link, record exclusions and evidence gaps, and identify what breaks each confirmed path. No path is executed; confirmation and severity remain the auditor's judgement.",
+  "items": [
+    {
+      "id": "8.1", "required": true, "title": "Starting points",
+      "question": "Which starting positions are realistic: public entries, identities with findings or broad permissions, third parties with access, exposed components?",
+      "why_it_matters": "A path only matters if someone can start it.",
+      "background": "Use phase_facts for 8.1. Page 1 lists considered, excluded and limits; detail pages cite each row. Filter by exact region, kind code (resource_type), identifier (resources) or identity. External accounts are shown by alias, not raw account ID. Derive only from saved phase 2, phase 5 and phase 7 facts; an unknown link or coverage gap is an exclusion, not a clean verdict. No path is executed. Do not assign severity or confirm automatically.",
+      "evidence": [
+        {"key": "inventory/regions"}, {"key": "ec2/network_interfaces", "facts": ["drystone.facts.exposure:public_entry_points"]},
+        {"key": "ec2/security_group_rules"}, {"key": "ec2/network_acls"}, {"key": "ec2/subnets"},
+        {"key": "ec2/route_tables"}, {"key": "ec2/internet_gateways"},
+        {"key": "elbv2/load_balancers"}, {"key": "elb/load_balancers"},
+        {"key": "cloudfront/distributions"}, {"key": "apigateway/rest_api_access"},
+        {"key": "apigatewayv2/api_access"}, {"key": "lambda/function_urls"},
+        {"key": "appsync/graphql_api_access"}, {"key": "inventory/ec2_instances"},
+        {"key": "s3/bucket_replication", "facts": ["drystone.facts.shared_accounts:shared_accounts"]},
+        {"key": "ec2/snapshot_sharing"}, {"key": "ec2/image_sharing"},
+        {"key": "rds/snapshot_sharing"}, {"key": "rds/cluster_snapshot_sharing"},
+        {"key": "s3/bucket_policies"}, {"key": "s3/access_points"},
+        {"key": "s3/access_point_sharing"}, {"key": "secretsmanager/resource_policies"},
+        {"key": "dynamodb/resource_policies"}, {"key": "accessanalyzer/findings"},
+        {"key": "kms/key_policies"}, {"key": "kms/keys"},
+        {"key": "organizations/organization"},
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.administrative_permissions:administrative_permissions", "drystone.facts.iam.broad_permissions_fact:broad_permissions"]},
+        {"key": "iam/managed_policy_documents", "facts": ["drystone.facts.iam.privilege_change:privilege_change"]}, {"key": "inventory/s3_buckets"}, {"key": "s3/bucket_public_access"}
+      ]
+    },
+    {
+      "id": "8.2", "required": true, "title": "Objectives",
+      "question": "Which declared sensitive stores, administrative-permission identities and security controls would be serious to reach?",
+      "why_it_matters": "Without defined objectives every path looks equally important.",
+      "background": "Use phase_facts for 8.2. Page 1 lists considered, excluded and all limits; detail pages cite each row. Filter by exact region, kind code (resource_type), identifier (resources) or identity. Only a sourced affirmative 7.1 sensitivity declaration qualifies a store. Phase 5 administrative-permission signals qualify as 'administration not fully evaluated': session policies, resource policies, RCPs and some conditions are not modeled. One account_administration objective (account:administration) is backed by saved privilege-change signals and has the same limit. A signal does not make any path link deduced; each link retains its own status. Missing evidence is an exclusion with a reason, never a clean verdict. The auditor alone confirms paths and assigns severity.",
+      "evidence": [
+        {"key": "inventory/regions", "facts": ["drystone.facts.data_store_inventory:data_store_inventory"]},
+        {"key": "inventory/s3_buckets"}, {"key": "inventory/rds_instances"}, {"key": "inventory/rds_clusters"},
+        {"key": "inventory/dynamodb_tables"}, {"key": "inventory/sqs_queues"}, {"key": "inventory/sns_topics"},
+        {"key": "inventory/efs_file_systems"}, {"key": "inventory/ec2_volumes"},
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.administrative_permissions:administrative_permissions", "drystone.facts.iam.privilege_change:privilege_change"]}, {"key": "iam/managed_policy_documents"},
+        {"key": "guardduty/detectors", "facts": ["drystone.facts.security_services:summarize_security_services"]},
+        {"key": "securityhub/hub"}, {"key": "config/recorders"},
+        {"key": "inspector2/account_status"}, {"key": "macie2/session"},
+        {"key": "cloudtrail/management_event_coverage"}, {"key": "accessanalyzer/analyzers"}
+      ]
+    },
+    {
+      "id": "8.3", "required": true, "title": "From the internet to data",
+      "question": "Does a public entry lead to declared sensitive data via exposure, identity and data access?",
+      "why_it_matters": "An external route to sensitive data is a serious candidate, not an executed attack.",
+      "background": "Read phase_facts 8.3 page 1 for starts, objectives, exclusions, truncation and limits, then all detail pages for cited links and no-path basis. Exact filters: region and public_entry resource_type, resources (entry identifier); identity matches no public entry. Only saved effective 2.1 exposure, observed EC2 role bindings and phase 5 S3 object-read, DynamoDB read and RDS cluster data-API policy signals linked to sourced 7.1 declarations are modeled. Unsupported store types are excluded with 'access link not modelled for this store type'. Public reach does not establish code execution; IAM Allows do not establish effective access. All links are deduced and not confirmable without auditor validation. No severity or confirmation is automatic; no account action is performed.",
+      "evidence": [
+        {"key": "inventory/regions", "facts": ["drystone.facts.data_store_inventory:data_store_inventory"]},
+        {"key": "inventory/s3_buckets"}, {"key": "inventory/rds_instances"}, {"key": "inventory/rds_clusters"},
+        {"key": "inventory/dynamodb_tables"}, {"key": "inventory/sqs_queues"},
+        {"key": "inventory/sns_topics"}, {"key": "inventory/efs_file_systems"},
+        {"key": "inventory/ec2_volumes"},
+        {"key": "inventory/ec2_instances", "facts": ["drystone.facts.iam.workload_roles:workload_roles"]},
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.data_access_permissions:data_access_permissions"]},
+        {"key": "iam/managed_policy_documents"},
+        {"key": "ec2/network_interfaces", "facts": ["drystone.facts.exposure:public_entry_points"]},
+        {"key": "ec2/security_group_rules"}, {"key": "ec2/network_acls"}, {"key": "ec2/subnets"},
+        {"key": "ec2/route_tables"}, {"key": "ec2/internet_gateways"},
+        {"key": "elbv2/load_balancers"}, {"key": "elb/load_balancers"},
+        {"key": "cloudfront/distributions"}, {"key": "apigateway/rest_api_access"},
+        {"key": "apigatewayv2/api_access"}, {"key": "lambda/function_urls"},
+        {"key": "appsync/graphql_api_access"}
+      ]
+    },
+    {
+      "id": "8.4", "required": true, "title": "From a limited identity to administrator",
+      "question": "Can a limited identity reach account administration through saved privilege-change permissions?",
+      "why_it_matters": "Compromise of a limited user might become control of the account.",
+      "background": "Read phase_facts 8.4 page 1 for considered and excluded identities, truncation and evaluator limits, then cited detail pages. Self-directed IAM policy grants are candidate links only: evaluate saved identity policy Allows and explicit Denies against the user's ARN; boundary, SCP, session and other policy layers are not fully evaluated. Unresolved permissions are excluded, not clean. Each link cites saved phase 5 evidence and its action and region. No path is executed. A deduced link is never confirmable; only the auditor confirms or rates a path.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.privilege_change:privilege_change"]},
+        {"key": "iam/managed_policy_documents"}, {"key": "organizations/organization"},
+        {"key": "organizations/effective_scps"}
+      ]
+    },
+    {
+      "id": "8.6", "required": true, "title": "From a third party or another account",
+      "question": "Can external accounts with saved access reach declared sensitive stores or administrator roles?",
+      "why_it_matters": "An external entry does not depend on the client's security.",
+      "background": "Read phase_facts 8.6 page 1 for considered and excluded starts, objectives, truncation and limits, then all detail pages for cited links and no-path basis. Exact filters: region, external_account resource_type, account ID in resources or identity. External accounts are shown by alias, not raw account ID. Saved phase 7 sharing and explicit cross-account IAM role trust are signals only. A sourced affirmative 7.1 sensitivity declaration or phase 5 administrative-permission signal is required as objective. Trust without permissions, non-sensitive sharing, replication, denied or conditional trust and unsupported store types are excluded. Resource-policy and trust links are deduced, not confirmable; policy conditions, boundaries, SCPs and effective access are not fully evaluated. No action is executed; only the auditor confirms and rates a path.",
+      "evidence": [
+        {"key": "inventory/regions", "facts": ["drystone.facts.data_store_inventory:data_store_inventory"]},
+        {"key": "inventory/s3_buckets"}, {"key": "inventory/dynamodb_tables"},
+        {"key": "s3/bucket_policies", "facts": ["drystone.facts.shared_accounts:shared_accounts"]},
+        {"key": "dynamodb/resource_policies"}, {"key": "accessanalyzer/findings"},
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.administrative_permissions:administrative_permissions"]},
+        {"key": "iam/managed_policy_documents"}
+      ]
+    },
+    {
+      "id": "8.5", "required": true, "title": "From a compromised component",
+      "question": "Could a compromised function, instance or container reach an administrative identity or declared sensitive store over the network or through its attached role?",
+      "why_it_matters": "A failure in one component should not spread across the account.",
+      "background": "Use phase_facts 8.5 page 1 for considered starts, administrative and declared sensitive store objectives, exclusions, truncation and limits; read every detail page for each saved-evidence citation and verified link. Both effective public exposure and hypothetical assumed compromise are considered. Only resolved same-account workload roles with saved administrative-permission or direct store-read signals and calculated reachable network links can form these candidates. A network route alone does not establish access to data inside a store. A network interface without proven reach and a role without a signal do not establish a path. Missing coverage is a limit, not containment. Filter by exact region, start kind (resource_type), identifier (resources) or attached role (identity). No AWS action or route is executed. Administrative-permission signals are not fully evaluated. Confirmation and severity are the auditor's judgement.",
+      "evidence": [
+        {"key": "inventory/lambda_functions", "facts": ["drystone.facts.iam.workload_roles:workload_roles"]},
+        {"key": "inventory/ec2_instances"}, {"key": "ecs/tasks"}, {"key": "ecs/task_definitions"},
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.administrative_permissions:administrative_permissions"]},
+        {"key": "iam/managed_policy_documents"}, {"key": "ec2/network_interfaces", "facts": ["drystone.facts.exposure:public_entry_points"]},
+        {"key": "ec2/security_group_rules"}, {"key": "ec2/network_acls"}, {"key": "ec2/route_tables"},
+        {"key": "ec2/subnets"}, {"key": "ec2/internet_gateways"},
+        {"key": "inventory/regions"}, {"key": "inventory/s3_buckets"},
+        {"key": "inventory/rds_instances"}, {"key": "inventory/dynamodb_tables"},
+        {"key": "s3/bucket_policies"}, {"key": "dynamodb/resource_policies"},
+        {"key": "ec2/managed_prefix_lists"}, {"key": "ec2/vpc_peering_connections"},
+        {"key": "ec2/egress_only_internet_gateways"}, {"key": "ec2/nat_gateways"},
+        {"key": "ec2/transit_gateways"}, {"key": "ec2/vpn_gateways"},
+        {"key": "ec2/vpc_endpoints"}, {"key": "lambda/network_configurations"},
+        {"key": "inventory/rds_clusters"}, {"key": "inventory/sqs_queues"},
+        {"key": "inventory/sns_topics"}, {"key": "inventory/efs_file_systems"},
+        {"key": "inventory/ec2_volumes"}, {"key": "s3/bucket_public_access"},
+        {"key": "kms/keys"}, {"key": "kms/key_policies"}, {"key": "kms/grants"},
+        {"key": "secretsmanager/secrets"}, {"key": "secretsmanager/resource_policies"},
+        {"key": "ssm/parameters"}, {"key": "rds/instance_iam_authentication"},
+        {"key": "rds/cluster_iam_authentication"}
+      ]
+    },
+    {
+      "id": "8.7", "required": true, "title": "Erasure of traces and persistence",
+      "question": "Could an identity disable logging, delete evidence or leave persistent network access?",
+      "why_it_matters": "Control changes can hide activity or preserve access.",
+      "background": "Read phase_facts 8.7 page 1 for considered and excluded control paths, truncation and limits, then cited detail pages. Reuse 5.9 saved IAM security-control permissions. Logging and detection changes are trace-erasure objectives; lasting network-rule changes are persistence candidates, not proof of durable access. Explicit Deny or missing grants break a link. Missing documents or unresolved boundaries are limits, never clean. Every link is deduced because effective permissions, SCPs, session policies, conditions and target controls are not fully evaluated. Filter by exact global region, objective kind, objective or identity identifier. No account action is executed. Only the auditor confirms or rates a path.",
+      "evidence": [
+        {"key": "iam/authorization_details", "facts": ["drystone.facts.iam.security_control_permissions:security_control_permissions"]},
+        {"key": "iam/managed_policy_documents"}, {"key": "organizations/organization"},
+        {"key": "organizations/effective_scps"}
+      ]
+    },
+    {
+      "id": "8.8", "required": true, "title": "Validation of each path",
+      "question": "Which candidate links are verified, and what breaks the path?",
+      "why_it_matters": "An unvalidated path is a hypothesis; presenting it as certain undermines the report.",
+      "background": "Read phase_facts 8.8 page 1 for considered and excluded candidates, truncation and search limits, then every cited detail page. Each link has its status, action, region and saved-evidence citation. Manual links must cite existing evidence. Compare stored evidence fingerprints with current evidence; stale judgement is to revalidate without rewriting it. A deduced link is never confirmable. The auditor alone confirms, discards, gives a reason and sets severity; no path is executed.",
+      "evidence": [
+        {"key": "iam/authorization_details"}, {"key": "iam/managed_policy_documents"},
+        {"key": "ec2/security_groups"}, {"key": "ec2/network_interfaces"},
+        {"key": "inventory/ec2_instances"}, {"key": "s3/buckets"},
+        {"key": "organizations/effective_scps"}
+      ]
+    },
+    {
+      "id": "8.9", "required": true, "title": "Minimum cut and priority",
+      "question": "Which single link could be broken in each confirmed path, and which fix interrupts the most confirmed paths?",
+      "why_it_matters": "A shared interruption point gives the auditor a lead for ordering remediation.",
+      "background": "Read phase_facts 8.9 page 1 for confirmed and excluded counts, search truncation and limits, then all cited detail pages. Only current, auditor-confirmed all-verified paths contribute. A stale, deduced, missing or discarded path cannot contribute. Each cited link is a possible interruption, not a proven fix or an effort estimate; a greedy set cover picks shared links as a priority lead. Filter by exact link region, manual or generated resource_type, path id (resources), or start identifier (identity). No AWS action is performed; severity and remediation order are the auditor's judgement.",
+      "evidence": [
+        {"key": "iam/authorization_details"}, {"key": "iam/managed_policy_documents"},
+        {"key": "ec2/security_groups"}, {"key": "ec2/network_interfaces"},
+        {"key": "inventory/ec2_instances"}, {"key": "s3/buckets"},
+        {"key": "organizations/effective_scps"}
+      ]
+    }
+  ]
+}

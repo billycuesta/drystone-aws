@@ -11,8 +11,13 @@ from tests.mcp.test_reading import call_server_tool
 from tests.mcp.test_segmentation_phase import entry, make_project, save_full_snapshot
 
 
-def prepared_edge(tmp_path, language, *, empty=False, default_cert=False, shared_origin=False):
+def prepared_edge(
+    tmp_path, language, *, empty=False, default_cert=False, shared_origin=False, viewer_policy=None
+):
     saved = edge_fixture()
+    if viewer_policy is not None:
+        saved[CF, "global"][0]["DefaultCacheBehavior"] = {"ViewerProtocolPolicy": viewer_policy}
+        saved[CF, "global"][0]["CacheBehaviors"] = []
     if shared_origin:
         origins = saved[CF, "global"][0]["Origins"]
         origins.append(dict(origins[0], Id="also-app"))
@@ -150,3 +155,47 @@ def test_2_10_repeated_origin_balancer_uses_name_after_first_arn(tmp_path):
         brief_origin = f"origin {origin}: dualstack.WEB.example.test. (Internet-facing ALB; web)"
         assert brief_origin in rendered[rendered.index(ARN) :]
     assert "[[evidence:" in rendered and "/elbv2/load_balancers@" in rendered
+
+
+@pytest.mark.parametrize("language, phrase", [("en", "not checked"), ("es", "no comprobado")])
+def test_2_11_missing_viewer_policy_is_not_inferred_from_tls(tmp_path, language, phrase):
+    server, _ = prepared_edge(tmp_path, language)
+    output = call_server_tool(server, "phase_facts", item_id="2.11", region="global")
+    assert phrase in output
+    assert "[[evidence:" in output and "/cloudfront/distributions@global" in output
+
+
+@pytest.mark.parametrize(
+    "language, encrypted, unchecked",
+    [("en", "encrypted", "not checked"), ("es", "cifrado", "no comprobado")],
+)
+def test_7_8_cites_viewer_legs_separately_and_limits_page_one(
+    tmp_path, language, encrypted, unchecked
+):
+    server, _ = prepared_edge(tmp_path, language)
+    first = call_server_tool(server, "phase_facts", item_id="7.8", page=1)
+    assert unchecked in first and "[[evidence:" in first
+    assert "/cloudfront/distributions@global" in first
+    assert ("Limit:" if language == "en" else "Límite:") in first
+
+
+@pytest.mark.parametrize(
+    "language, policy, phrase",
+    [
+        ("en", "https-only", "encrypted (HTTPS required"),
+        ("es", "https-only", "cifrado (HTTPS obligatorio"),
+        ("en", "allow-all", "not encrypted (HTTP allowed)"),
+        ("es", "allow-all", "no cifrado (HTTP permitido)"),
+    ],
+)
+def test_7_8_saved_viewer_policy_rows_are_cited(tmp_path, language, policy, phrase):
+    server, _ = prepared_edge(tmp_path, language, viewer_policy=policy)
+    pages = "\n".join(
+        call_server_tool(server, "phase_facts", item_id="7.8", page=page) for page in (1, 2, 3)
+    )
+    assert phrase in pages
+    assert "distribution" in pages or "Distribución" in pages
+    assert "/cloudfront/distributions@global" in pages
+    filtered = call_server_tool(server, "phase_facts", item_id="7.8", resource_type="s3_bucket")
+    assert "CloudFront distribution edge" not in filtered
+    assert "Distribución CloudFront edge" not in filtered

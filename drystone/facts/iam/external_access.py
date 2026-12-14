@@ -224,7 +224,11 @@ def _external_statements(document, owner, name, inventory, gaps):
 
 
 def external_access(
-    entries: Mapping[str, EvidenceEntry], *, audit_identity: Mapping[str, str] | None = None
+    entries: Mapping[str, EvidenceEntry],
+    *,
+    audit_identity: Mapping[str, str] | None = None,
+    management_account_id: str | None = None,
+    management_evidence_keys: tuple[str, ...] = (),
 ) -> dict:
     """Describe saved trust statements; copy an already-resolved B04 context if supplied."""
     gaps = defaultdict(list)
@@ -259,6 +263,17 @@ def external_access(
                     gaps,
                 )
             )
+            for statement in statements:
+                for principal in statement["principals"]:
+                    if (
+                        principal["kind"] == "account"
+                        and principal["account_id"] == management_account_id
+                    ):
+                        principal["classification"] = "within organization"
+                        principal["classification_evidence_keys"] = [
+                            AUTH,
+                            *management_evidence_keys,
+                        ]
             if statements:
                 roles.append(
                     {
@@ -273,8 +288,30 @@ def external_access(
         gaps["audit_identity"].append(
             "No resolved evidence-backed identity for this audit was supplied."
         )
+    accounts = {
+        principal["account_id"]: principal.get("classification", "membership unverified")
+        for role in roles
+        for statement in role["statements"]
+        for principal in statement["principals"]
+        if principal["kind"] == "account"
+    }
     return {
         "roles": roles,
+        "account_counts": {
+            "cross_account_total_including_management": len(accounts),
+            "within_organization": sum(
+                value == "within organization" for value in accounts.values()
+            ),
+            "outside_organization": 0,
+            "membership_unverified": sum(
+                value == "membership unverified" for value in accounts.values()
+            ),
+            "scope": (
+                "Distinct accounts named in saved Allow role trust; the verified management "
+                "account is included in the total, not counted as a third party. Other "
+                "accounts require relationship confirmation."
+            ),
+        },
         "audit_identity": (
             {**audit_identity, "proposed_class": "third party", "label": "third party (this audit)"}
             if audit_identity is not None
@@ -285,6 +322,7 @@ def external_access(
             "access. Principals and ExternalId status are statement-local; other conditions, "
             "denials, caller permissions and identity provider behavior are not evaluated."
         ),
-        "evidence_keys": [key for key in EVIDENCE_KEYS if key in entries],
+        "evidence_keys": [key for key in EVIDENCE_KEYS if key in entries]
+        + list(management_evidence_keys),
         "gaps": {key: reasons for key, reasons in gaps.items() if reasons},
     }

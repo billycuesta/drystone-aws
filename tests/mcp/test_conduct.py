@@ -68,6 +68,28 @@ def test_conduct_forbids_suggesting_shell_or_tool_bypasses():
     assert "If Drystone cannot do what the auditor asks, say so" in conduct
 
 
+def test_cross_phase_synthesis_requires_citations_per_content_claim():
+    guide = " ".join(_CONDUCT.read_text(encoding="utf-8").split())
+    assert "For syntheses across phases, attach a supporting evidence-key citation" in guide
+    assert "to every content claim" in guide
+    assert "If the auditor asks for citations, check each content claim individually" in guide
+    assert "State coverage gaps and partial collection next to the affected claim" in guide
+
+
+def test_cross_phase_synthesis_fixture_citations_resolve(tmp_path):
+    from drystone.logbook.citations import SnapshotCitation, check_citation
+    from tests.facts.test_tables import entry
+    from tests.mcp.test_reading import save_full_snapshot
+
+    project = make_project()
+    directory = create_project(project, base=tmp_path)
+    keys = ("iam/account_summary", "ec2/vpcs")
+    name = save_full_snapshot(directory, project, [entry(key, "global", {}) for key in keys])
+    claims = tuple(SnapshotCitation(snapshot=name, key=key, region="global") for key in keys)
+    assert all(check_citation(directory, claim).exists for claim in claims)
+    assert {claim.key for claim in claims} == set(keys)
+
+
 def test_conduct_disambiguates_foto_from_an_attached_image():
     conduct = " ".join(_CONDUCT.read_text(encoding="utf-8").split())
 
@@ -207,3 +229,86 @@ def test_conduct_leaves_phase_lifecycle_decisions_to_the_auditor():
     assert "the auditor chooses Cerrar or No cerrar in Drystone's single dialog" in conduct
     assert "Use `phase_reopen` only when the auditor asks to reopen" in conduct
     assert "without a dialog and preserves previous closures" in conduct
+
+
+def test_conduct_guides_on_demand_reports_with_limits_masking_and_warnings():
+    conduct = " ".join(_CONDUCT.read_text(encoding="utf-8").split())
+
+    assert "Build on-demand reports only when asked" in conduct
+    assert "never supply data" in conduct
+    assert "Mention the report's limits" in conduct
+    assert "The report is a draft deliverable" in conduct
+    assert "offer account masking" in conduct
+    assert "lists warnings" in conduct
+    assert "Warnings do not block the report" in conduct
+    assert "A correction is a new report. Nothing is edited or deleted." in conduct
+
+
+def test_conduct_guides_summary_and_detail_modes_for_phases():
+    conduct = " ".join(_CONDUCT.read_text(encoding="utf-8").split())
+
+    assert "one section per item" not in conduct
+    assert "A phase, several phases or all phases: the default is a summary" in conduct
+    assert 'Pass one phase as phase="phase-7"' in conduct
+    assert "several as phases=[" in conduct
+    assert "every one with all_phases=true" in conduct
+    assert "With several or all phases, add one general conclusion with no phase" in conduct
+    assert "one conclusion per phase, written as a paragraph with its phase id" in conduct
+    assert (
+        "Drystone decides which items are relevant (a finding of medium severity or higher)"
+        in conduct
+    )
+    assert (
+        "You may add one non-relevant item per phase, only with a comment that cites data"
+        in conduct
+    )
+    assert "A summary never restates rows or figures" in conduct
+    assert "has no data rows" in conduct
+    assert (
+        'Use `detail="full"` only when the auditor explicitly asks for the full detail' in conduct
+    )
+    assert "It is not available for several phases" in conduct
+    assert "at most 200 rows per item" in conduct
+    assert "row_limit notice" in conduct
+    assert "at most 8 relevant items per phase" in conduct
+    assert "Never promise rows or items that were cut" in conduct
+    assert "row_offset=200" in conduct
+    assert "build an item report for that item with filters=" in conduct
+    assert "instead of a bigger summary" in conduct
+    assert "items not collected or with error" in conduct
+    assert "per-item completeness is not evaluated in the summary" in conduct
+    assert "A summary with no relevant items does not mean the phase is clean" in conduct
+
+
+def test_conduct_warns_before_slow_item_or_full_reports_and_suggests_filters():
+    conduct = " ".join(_CONDUCT.read_text(encoding="utf-8").split())
+
+    assert (
+        'An item report, or a full-detail report (`detail="full"`), of an item or phase '
+        "with hundreds of pages, such as item 7.5 with about 448 pages, can take several "
+        "minutes during which the call returns nothing: warn the auditor before requesting it."
+        in conduct
+    )
+    assert (
+        "When only part is needed, narrow it first with filters= so fewer pages are read; "
+        "summaries are fast and need no warning." in conduct
+    )
+
+
+def test_conduct_scopes_openings_ambiguous_questions_and_non_audit_work():
+    conduct = " ".join(_CONDUCT.read_text(encoding="utf-8").split())
+    assert "name the phase goal and explain that the work uses saved evidence" in conduct
+    assert "do not collect new evidence or run live reads just to open a phase" in conduct
+    assert "define the criterion and scope before giving a verdict" in conduct
+    assert "ask which resources and destinations the auditor means" in conduct
+    assert "declare it out of audit scope or non-binding support before drafting" in conduct
+    assert "Do not write ‘we recommend’ actions without an accepted finding" in conduct
+
+
+def test_conduct_keeps_summaries_and_spanish_terms_consistent():
+    conduct = " ".join(_CONDUCT.read_text(encoding="utf-8").split())
+    assert "make the opening summary agree with every gap in the table" in conduct
+    assert "distinguish gaps for this item from gaps for other items" in conduct
+    assert "evidencia guardada" in conduct
+    assert "bibliotecas" in conduct
+    assert "Do not mix English prose into Spanish answers" in conduct

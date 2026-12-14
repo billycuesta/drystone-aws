@@ -1570,7 +1570,7 @@ def test_masks_turn_and_model_output_before_use(audit):
         runner=lambda project: extract_pending(project, backend),
     )
     ((prompt, system, timeout),) = backend.calls
-    assert topology in prompt and "[REDACTED]" in prompt
+    assert "external-account-a" in prompt and "<ip>/16" in prompt and "[REDACTED]" in prompt
     assert all(value not in prompt for value in (_SECRET, password, private_path))
     assert "<drystone-untrusted" in prompt and "untrusted" in system and timeout > 0
     (note,) = read_logbook(audit).by_type("note")

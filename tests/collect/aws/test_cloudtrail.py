@@ -22,6 +22,11 @@ ROOT_PATTERN = (
 
 
 class TrailClient:
+    def list_buckets(self, **kwargs):
+        # Only the audited account's buckets are listed; the other trail bucket is foreign.
+        assert kwargs == {}
+        return {"Buckets": [{"Name": "trail-archive"}]}
+
     def describe_trails(self, **kwargs):
         assert kwargs == {"includeShadowTrails": True}
         self.descriptions = getattr(self, "descriptions", 0) + 1
@@ -84,7 +89,7 @@ def test_description_survives_detail_failure_for_both_consumers(failed_call):
         {
             "TrailARN": ARN + "-no-key",
             "CloudWatchLogsLogGroupArn": None,
-            "S3BucketName": "other-archive",
+            "S3BucketClass": "outside_inventory",
             "KmsKeyId": None,
         },
     ]
