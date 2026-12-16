@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 import drystone.phases.progress as progress
+from drystone.core.evidence import save_snapshot
 from drystone.logbook.models import ENTRY_ADAPTER, LogbookError
 from drystone.logbook.store import CurrentEntry, LogbookView, append, read_logbook
 from drystone.phases.loader import get_phase
@@ -21,6 +22,7 @@ from drystone.phases.progress import (
     start_phase,
     summarize_phase,
 )
+from tests.core.test_evidence import make_snapshot
 
 
 def _phase(items=2):
@@ -357,9 +359,17 @@ def test_unavailable_phase_cannot_start(tmp_path):
         start_phase(tmp_path, "phase-2")
 
 
-def test_later_phase_is_refused_before_phase_one_starts(tmp_path):
-    with pytest.raises(ProgressError):
+def _readable_full(tmp_path):
+    save_snapshot(make_snapshot(), tmp_path / "snapshots" / "full")
+    append(tmp_path, {"type": "snapshot_collected", "snapshot": "full", "kind": "full"})
+
+
+def test_later_phase_is_refused_without_full_snapshot(tmp_path):
+    with pytest.raises(ProgressError) as error:
         start_phase(tmp_path, "phase-2", phases=(_phase(), _phase_two()))
+    assert "phase 2 requires a readable full snapshot" in str(error.value)
+    assert "Confirme las regiones" in str(error.value)
+    assert "item 1.3" in str(error.value)
 
 
 @pytest.mark.parametrize("number", [4, 5])
@@ -380,6 +390,7 @@ def test_later_phase_can_start_and_work_while_phase_one_is_open(tmp_path):
     first, second = _phase(), _phase_two()
     phases = (first, second)
     start_phase(tmp_path, first.id, phases=phases)
+    _readable_full(tmp_path)
     started = start_phase(tmp_path, second.id, phases=phases)
     assert started.earlier_required_open == ((first.id, "1.1"),)
 
@@ -551,6 +562,7 @@ def test_starting_later_phase_identifies_revalidate_open_items(tmp_path):
     )
     close_phase(tmp_path, phase1.id, phases=(phase1, phase2))
     proof.unlink()
+    _readable_full(tmp_path)
     result = start_phase(tmp_path, phase2.id, phases=(phase1, phase2))
     assert result.earlier_required_open == ((phase1.id, "1.1"),)
 
@@ -563,6 +575,7 @@ def test_starting_later_phase_returns_prior_blocked_item_warning(tmp_path):
         tmp_path, phase1.id, "1.1", "blocked", reason="access denied", phases=(phase1, phase2)
     )
     close_phase(tmp_path, phase1.id, phases=(phase1, phase2))
+    _readable_full(tmp_path)
     result = start_phase(tmp_path, phase2.id, phases=(phase1, phase2))
     assert result.earlier_required_open == ()
     assert result.earlier_required_blocked == ((phase1.id, "1.1"),)

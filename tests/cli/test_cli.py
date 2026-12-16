@@ -114,6 +114,8 @@ def test_cli_exposes_only_supported_subcommands() -> None:
         "project",
         "hook",
         "capture",
+        "snapshot",
+        "framework",
     }
 
 

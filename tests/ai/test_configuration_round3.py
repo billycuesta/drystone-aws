@@ -97,16 +97,16 @@ def test_r2_r3_plain_references_stay_clean(text):
 
 # R4: command line credentials.
 R4 = [
-    "curl -s \\\n  -u admin:Sup3rS3cretPw \\\n  https://api.example.com",
-    'curl -H "X-Foo: bar" \\\n -u admin:Sup3rS3cretPw https://x',
-    "curl -sSu admin:Sup3rS3cretPw https://x",
+    "curl -s \\\n  -u admin:Sup3rS3cretPw \\\n  https://api.example.com",  # gitleaks:allow
+    'curl -H "X-Foo: bar" \\\n -u admin:Sup3rS3cretPw https://x',  # gitleaks:allow
+    "curl -sSu admin:Sup3rS3cretPw https://x",  # gitleaks:allow
     "curl -su admin:Sup3rS3cretPw https://x",
     "curl -uadmin:Sup3rS3cretPw https://x",
     "curl --user=admin:Sup3rS3cretPw https://x",
     "curl --user admin:Sup3rS3cretPw https://x",
     'curl -u admin:"Sup3rS3cretPw" https://x',
-    "curl -u admin:'Sup3rS3cretPw' https://x",
-    'curl -u "admin:Sup3rS3cretPw" https://x',
+    "curl -u admin:'Sup3rS3cretPw' https://x",  # gitleaks:allow
+    'curl -u "admin:Sup3rS3cretPw" https://x',  # gitleaks:allow
     "curl -u :Sup3rS3cretPw https://x",
     "curl --proxy-user admin:Sup3rS3cretPw https://x",
     "curl --proxy-user=admin:Sup3rS3cretPw https://x",
@@ -261,7 +261,7 @@ def test_r6_references_and_plain_users_stay_clean(url):
 
 
 # N1: webhook and token path shapes.
-TOKEN20 = "rZIZfR7rEqjUgWn45jTS"
+TOKEN20 = "rZIZfR7rEqjUgWn45jTS"  # gitleaks:allow
 N1 = [
     "API_URL=https://api.example.com/v1/" + TOKEN20,
     "HOOK_URL=https://example.com/hooks/" + TOKEN20,

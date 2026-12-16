@@ -222,6 +222,10 @@ def register_capture_tools(
         """Verify the saved AWS account and start an independent inventory job."""
         try:
             project = load_project(slug, base=root)
+            if project.imported:
+                return engine_text(
+                    "transfer.imported_project", resolve_project_language(project.language)
+                )
             verified = verify_project_account(factory, project)
         except ProjectAccountMismatch:
             return "Account mismatch: no AWS inventory was started."
@@ -246,6 +250,11 @@ def register_capture_tools(
 
     def start_snapshot(kind: str, label: str, prepare_target: PrepareTarget) -> str:
         try:
+            project = load_project(slug, base=root)
+            if project.imported:
+                return engine_text(
+                    "transfer.imported_project", resolve_project_language(project.language)
+                )
             directory = project_dir(slug, base=root)
             store = JobStore(directory)
             with store.locked():

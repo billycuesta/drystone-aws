@@ -390,6 +390,13 @@ def run_aws(
 
     ``run_id`` optionally selects a validated artifact ID for crash recovery.
     """
+    if getattr(project, "imported", False):
+        from drystone.mcp.i18n import engine_text
+        from drystone.project.models import resolve_project_language
+
+        raise AwsCommandError(
+            engine_text("transfer.imported_project", resolve_project_language(project.language))
+        )
     project_dir = Path(project_dir)
     parsed = _parse_aws_command(argv) if isinstance(argv, str) else tuple(argv)
     # Revalidate even tuple input: callers cannot bypass parser policy.

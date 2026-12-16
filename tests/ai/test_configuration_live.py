@@ -64,12 +64,18 @@ def test_real_secret_after_the_imds_line_is_still_detected(line, secret):
 @pytest.mark.parametrize(
     "command",
     [
-        f'curl -H "Authorization: Bearer {RANDOM}" https://example.invalid/token',
+        f'curl -H "Authorization: Bearer {RANDOM}" https://example.invalid/token',  # gitleaks:allow
         'curl -H "Authorization: Bearer abcdef123456" https://example.invalid/token',
-        'curl -H "Authorization: Basic dXNlcjpwYXNzd29yZA==" https://example.invalid/token',
-        'curl -H "X-Api-Key: 5f4dcc3b5aa765d61d8327deb882cf99" https://example.invalid/token',
-        f'curl -H "X-Api-Key: {B64}" https://example.invalid/token',
-        'curl -H "X-Api-Key: abc123def456" https://example.invalid/token',
+        (
+            'curl -H "Authorization: Basic dXNlcjpwYX'
+            'Nzd29yZA==" https://example.invalid/token'  # gitleaks:allow
+        ),
+        (
+            'curl -H "X-Api-Key: 5f4dcc3b5aa765d61d832'  # gitleaks:allow
+            '7deb882cf99" https://example.invalid/token'  # gitleaks:allow
+        ),
+        f'curl -H "X-Api-Key: {B64}" https://example.invalid/token',  # gitleaks:allow
+        'curl -H "X-Api-Key: abc123def456" https://example.invalid/token',  # gitleaks:allow
         'curl -H "X-Foo: abc123def456" https://example.invalid/token',
         'curl -H "Cookie: session=abc123def456" https://example.invalid/token',
         "curl -u admin:Sup3rS3cretPw https://example.invalid/token",
@@ -124,7 +130,11 @@ def test_arn_with_secret_segment_or_without_region_and_account_is_detected(value
 
 @pytest.mark.parametrize(
     "header",
-    ["X-Foo: password=hunter2hunter2", "X-Foo: token=abc123def456", "X-Foo: api_key: abc123def456"],
+    [
+        "X-Foo: password=hunter2hunter2",  # gitleaks:allow
+        "X-Foo: token=abc123def456",  # gitleaks:allow
+        "X-Foo: api_key: abc123def456",  # gitleaks:allow
+    ],
 )
 def test_header_value_with_a_secret_key_value_is_detected(header):
     assert configuration_credentials(

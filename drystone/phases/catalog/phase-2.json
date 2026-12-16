@@ -15,7 +15,7 @@
         {"key":"ec2/network_interfaces","facts":["drystone.facts.exposure:public_entry_points"]},
         {"key":"elbv2/load_balancers"}, {"key":"elb/load_balancers"}, {"key":"cloudfront/distributions"},
         {"key":"apigateway/rest_api_access"}, {"key":"apigatewayv2/api_access"}, {"key":"lambda/function_urls"}, {"key":"appsync/graphql_api_access"},
-        {"key":"inventory/ec2_addresses"}, {"key":"inventory/ec2_instances"}, {"key":"ec2/instances"},
+        {"key":"inventory/ec2_addresses"}, {"key":"inventory/ec2_instances"},
         {"key":"ec2/subnets"}, {"key":"ec2/route_tables"}, {"key":"ec2/internet_gateways"}, {"key":"ec2/egress_only_internet_gateways"}, {"key":"ec2/nat_gateways"}, {"key":"ec2/managed_prefix_lists"}, {"key":"ec2/network_acls"}, {"key":"ec2/security_group_rules"}
       ]
     },
@@ -35,13 +35,13 @@
       "id":"2.4", "required":true, "title":"Effective exposure",
       "question":"Which resources are reachable when the public address, route, network ACL and security group are considered together?",
       "why_it_matters":"A broad rule or public address alone does not establish a path from the internet.",
-      "evidence":[{"key":"ec2/network_interfaces","facts":["drystone.facts.exposure:effective_exposure"]},{"key":"inventory/ec2_addresses"},{"key":"inventory/ec2_instances"},{"key":"ec2/instances"},{"key":"ec2/subnets"},{"key":"ec2/route_tables"},{"key":"ec2/internet_gateways"},{"key":"ec2/egress_only_internet_gateways"},{"key":"ec2/nat_gateways"},{"key":"ec2/managed_prefix_lists"},{"key":"ec2/network_acls"},{"key":"ec2/security_group_rules"},{"key":"elbv2/load_balancers"},{"key":"elb/load_balancers"},{"key":"ec2/vpc_peering_connections"},{"key":"ec2/transit_gateways"},{"key":"ec2/vpn_gateways"},{"key":"ec2/vpc_endpoints"}]
+      "evidence":[{"key":"ec2/network_interfaces","facts":["drystone.facts.exposure:effective_exposure"]},{"key":"inventory/ec2_addresses"},{"key":"inventory/ec2_instances"},{"key":"ec2/subnets"},{"key":"ec2/route_tables"},{"key":"ec2/internet_gateways"},{"key":"ec2/egress_only_internet_gateways"},{"key":"ec2/nat_gateways"},{"key":"ec2/managed_prefix_lists"},{"key":"ec2/network_acls"},{"key":"ec2/security_group_rules"},{"key":"elbv2/load_balancers"},{"key":"elb/load_balancers"},{"key":"ec2/vpc_peering_connections"},{"key":"ec2/transit_gateways"},{"key":"ec2/vpn_gateways"},{"key":"ec2/vpc_endpoints"}]
     },
     {
       "id":"2.5", "required":true, "title":"Administration and data ports",
       "question":"Which administration and data ports are reachable from the internet?",
       "why_it_matters":"Reachable remote administration and database ports deserve review first.",
-      "evidence":[{"key":"ec2/network_interfaces","facts":["drystone.facts.exposure:administration_and_data_ports"]},{"key":"inventory/ec2_addresses"},{"key":"inventory/ec2_instances"},{"key":"ec2/instances"},{"key":"ec2/subnets"},{"key":"ec2/route_tables"},{"key":"ec2/internet_gateways"},{"key":"ec2/egress_only_internet_gateways"},{"key":"ec2/nat_gateways"},{"key":"ec2/managed_prefix_lists"},{"key":"ec2/network_acls"},{"key":"ec2/security_group_rules"}]
+      "evidence":[{"key":"ec2/network_interfaces","facts":["drystone.facts.exposure:administration_and_data_ports"]},{"key":"inventory/ec2_addresses"},{"key":"inventory/ec2_instances"},{"key":"ec2/subnets"},{"key":"ec2/route_tables"},{"key":"ec2/internet_gateways"},{"key":"ec2/egress_only_internet_gateways"},{"key":"ec2/nat_gateways"},{"key":"ec2/managed_prefix_lists"},{"key":"ec2/network_acls"},{"key":"ec2/security_group_rules"}]
     },
     {
       "id":"2.6", "required":true, "title":"Public storage and backups",

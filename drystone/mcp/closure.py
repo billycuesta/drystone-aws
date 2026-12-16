@@ -28,6 +28,7 @@ from drystone.phases.progress import (
     close_phase,
     phase_status,
     reopen_phase,
+    require_phase_prerequisite,
     summarize_phase,
 )
 from drystone.project.models import ProjectLanguage, resolve_project_language
@@ -87,8 +88,14 @@ class _Closure:
 def _pending_proposals(directory: Path, phase_id: str, view: LogbookView) -> tuple[str, ...]:
     # The finding module currently registers phase_close as well.
     from drystone.mcp.findings import list_proposed
+    from drystone.phases.review import pending_review_relations, proposal_status
 
-    return tuple(row.finding_id for row in list_proposed(directory, phase_id=phase_id, view=view))
+    items, _ = proposal_status(view, phase_id)
+    return (
+        *(row.finding_id for row in list_proposed(directory, phase_id=phase_id, view=view)),
+        *(proposal.id for proposal in items.values()),
+        *(proposal.id for proposal in pending_review_relations(view, phase_id)),
+    )
 
 
 def register_phase_close(server: MCPServer, slug: str, root: Path) -> None:
@@ -222,8 +229,10 @@ def register_phase_reopen(server: MCPServer, slug: str, root: Path) -> None:
             directory = project_dir(slug, base=root)
             language = resolve_project_language(project.language)
             reason = engine_text("logbook.phase_reopened", language)
-            if phase_status(phase_id, read_logbook(directory)) is not PhaseStatus.closed:
+            view = read_logbook(directory)
+            if phase_status(phase_id, view) is not PhaseStatus.closed:
                 raise ProgressError(f"phase {phase_id} is not closed")
+            require_phase_prerequisite(directory, phase_id, view)
             updated = project.model_copy(update={"active_phase": phase_id, "active_item": None})
             changed = updated != project
             # Don't record a reopen if the active selection cannot be saved. If the

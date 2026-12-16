@@ -95,11 +95,30 @@ def build_parser() -> argparse.ArgumentParser:
     audit_target = audit.add_mutually_exclusive_group(required=True)
     audit_target.add_argument("slug", nargs="?", help="saved project slug")
     audit_target.add_argument("--new", metavar="NAME", help="create a project from the session")
-    project = commands.add_parser("project", help="manage saved audit project settings")
+    project = commands.add_parser("project", help="manage saved audit projects")
     project_commands = project.add_subparsers(dest="project_command", required=True)
+    project_commands.add_parser("list", help="list saved projects")
+    delete = project_commands.add_parser("delete", help="permanently delete a saved project")
+    delete.add_argument("slug", metavar="name", help="saved project slug")
     language = project_commands.add_parser("language", help="set a saved project's language")
     language.add_argument("slug", help="saved project slug")
     language.add_argument("language", choices=PROJECT_LANGUAGES)
+    framework = commands.add_parser("framework", help="inspect framework reference format")
+    framework_commands = framework.add_subparsers(dest="framework_command", required=True)
+    framework_commands.add_parser(
+        "schema", help="print reference JSON schema and synthetic example"
+    )
+    snapshot = commands.add_parser("snapshot", help="export or import encrypted evidence snapshots")
+    transfer_commands = snapshot.add_subparsers(dest="snapshot_command", required=True)
+    export_parser = transfer_commands.add_parser("export")
+    export_parser.add_argument("project")
+    export_parser.add_argument("--snapshot")
+    export_parser.add_argument("--output", type=Path)
+    import_parser = transfer_commands.add_parser("import")
+    import_parser.add_argument("file", type=Path)
+    import_target = import_parser.add_mutually_exclusive_group(required=True)
+    import_target.add_argument("project", nargs="?")
+    import_target.add_argument("--new", metavar="NAME")
     hook = commands.add_parser("hook", help="run a Claude Code audit hook")
     hooks = hook.add_subparsers(dest="hook_command", required=True)
     hooks.add_parser("stop", help="archive the latest turn from a Stop payload")
@@ -151,6 +170,11 @@ def main(
             if args.command is None:
                 parser.print_help(file=out)
                 exit_code = EXIT_OK
+            elif args.command == "framework":
+                from drystone.mcp.framework import schema_output
+
+                print(schema_output(), end="", file=out)
+                exit_code = EXIT_OK
             elif args.command == "logs":
                 exit_code = _logs(args, out, current=runlog.path)
             elif args.command == "ai":
@@ -160,17 +184,16 @@ def main(
                     args.snapshot, args.root, args.require_signature, args.signer, out
                 )
             elif args.command == "mcp":
-                from drystone.mcp.server import build_server
+                from drystone.mcp.server import serve_project
 
                 if args.name is not None and not args.pending:
                     raise UserError("--name requires --pending")
                 try:
-                    server = build_server(
+                    serve_project(
                         args.project, base=args.projects_dir, pending=args.pending, name=args.name
                     )
                 except ProjectError as exc:
                     raise UserError(str(exc)) from exc
-                server.run(transport="stdio")
                 exit_code = EXIT_OK
             elif args.command == "audit":
                 from drystone.mcp.launcher import launch_audit
@@ -183,12 +206,63 @@ def main(
                 except (ProjectError, OSError) as exc:
                     raise UserError(str(exc)) from exc
                 exit_code = EXIT_OK
-            elif args.command == "project" and args.project_command == "language":
+            elif args.command == "snapshot":
+                from drystone.mcp.i18n import engine_text
+                from drystone.project.models import resolve_project_language
+                from drystone.project.store import load_project, project_dir
+                from drystone.project.transfer import TransferError, import_snapshot
+                from drystone.project.transfer import export as export_snapshot
+
+                if args.snapshot_command == "import" and args.new is not None:
+                    saved = None
+                    directory = None
+                    language = resolve_project_language()
+                else:
+                    saved = load_project(args.project)
+                    directory = project_dir(args.project)
+                    language = resolve_project_language(saved.language)
                 try:
-                    save_language(args.slug, args.language)
-                except (ProjectError, OSError) as exc:
+                    if args.snapshot_command == "export":
+                        result = export_snapshot(
+                            directory,
+                            snapshot=args.snapshot,
+                            destination=args.output,
+                            account_id=saved.account_id,
+                            partition=saved.partition,
+                        )
+                        message = engine_text("transfer.export_success", language, path=result)
+                    else:
+                        result = import_snapshot(
+                            args.file,
+                            directory,
+                            account_id=saved.account_id if saved else None,
+                            partition=saved.partition if saved else None,
+                            new=args.new,
+                        )
+                        imported = ", ".join(result.imported)
+                        skipped = ", ".join(result.skipped)
+                        message = engine_text(
+                            "transfer.import_success", language, imported=imported, skipped=skipped
+                        )
+                except TransferError as exc:
+                    raise UserError(engine_text(exc.key, language, **exc.values)) from exc
+                except ValueError as exc:
                     raise UserError(str(exc)) from exc
-                print(f"Project {args.slug!r} language set to {args.language}", file=out)
+                print(message, file=out)
+                exit_code = EXIT_OK
+            elif args.command == "project":
+                from drystone.cli.projects import delete_project, print_projects
+
+                if args.project_command == "list":
+                    print_projects(out)
+                elif args.project_command == "delete":
+                    delete_project(args.slug, sys.stdin, out)
+                else:
+                    try:
+                        save_language(args.slug, args.language)
+                    except (ProjectError, OSError) as exc:
+                        raise UserError(str(exc)) from exc
+                    print(f"Project {args.slug!r} language set to {args.language}", file=out)
                 exit_code = EXIT_OK
             else:
                 raise UserError(f"unknown command: {args.command}")

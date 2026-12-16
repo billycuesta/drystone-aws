@@ -210,6 +210,7 @@ READ_ONLY = {
         "describe_db_cluster_snapshot_attributes",
     },
     "secretsmanager": {"list_secrets", "describe_secret", "get_resource_policy"},
+    "events": {"list_event_buses", "list_rules", "list_targets_by_rule"},
     "ssm": {"describe_parameters"},
     "security_services": {
         "list_detectors",
@@ -662,6 +663,7 @@ READ_ONLY["credential_markers"] = {
     "describe_stacks",
 }
 READ_ONLY["ssm_credential_markers"] = {"describe_parameters", "get_parameters"}
+READ_ONLY["ssm_patch_states"] = {"describe_instance_information", "describe_instance_patch_states"}
 
 
 def test_credential_actions_are_explicitly_pinned():

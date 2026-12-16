@@ -88,6 +88,7 @@ class ProjectModel(StrictModel):
     account_id: str = Field(pattern=r"^\d{12}$")
     partition: str
     profile: str | None
+    imported: bool = False
     regions: tuple[str, ...] = ()
     framework: str
     style: str | None = None

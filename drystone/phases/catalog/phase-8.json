@@ -142,8 +142,9 @@
       "background": "Read phase_facts 8.8 page 1 for considered and excluded candidates, truncation and search limits, then every cited detail page. Each link has its status, action, region and saved-evidence citation. Manual links must cite existing evidence. Compare stored evidence fingerprints with current evidence; stale judgement is to revalidate without rewriting it. A deduced link is never confirmable. The auditor alone confirms, discards, gives a reason and sets severity; no path is executed.",
       "evidence": [
         {"key": "iam/authorization_details"}, {"key": "iam/managed_policy_documents"},
-        {"key": "ec2/security_groups"}, {"key": "ec2/network_interfaces"},
-        {"key": "inventory/ec2_instances"}, {"key": "s3/buckets"},
+        {"key": "ec2/security_group_rules"}, {"key": "inventory/ec2_security_groups"},
+        {"key": "ec2/network_interfaces"}, {"key": "inventory/ec2_instances"},
+        {"key": "s3/bucket_settings"}, {"key": "s3/bucket_policies"},
         {"key": "organizations/effective_scps"}
       ]
     },
@@ -154,8 +155,9 @@
       "background": "Read phase_facts 8.9 page 1 for confirmed and excluded counts, search truncation and limits, then all cited detail pages. Only current, auditor-confirmed all-verified paths contribute. A stale, deduced, missing or discarded path cannot contribute. Each cited link is a possible interruption, not a proven fix or an effort estimate; a greedy set cover picks shared links as a priority lead. Filter by exact link region, manual or generated resource_type, path id (resources), or start identifier (identity). No AWS action is performed; severity and remediation order are the auditor's judgement.",
       "evidence": [
         {"key": "iam/authorization_details"}, {"key": "iam/managed_policy_documents"},
-        {"key": "ec2/security_groups"}, {"key": "ec2/network_interfaces"},
-        {"key": "inventory/ec2_instances"}, {"key": "s3/buckets"},
+        {"key": "ec2/security_group_rules"}, {"key": "inventory/ec2_security_groups"},
+        {"key": "ec2/network_interfaces"}, {"key": "inventory/ec2_instances"},
+        {"key": "s3/bucket_settings"}, {"key": "s3/bucket_policies"},
         {"key": "organizations/effective_scps"}
       ]
     }

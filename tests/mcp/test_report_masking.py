@@ -10,7 +10,7 @@ from tests.report.test_report_data import AUTH, role, saved_project  # noqa: F40
 
 ACCOUNT = re.compile(r"(?<![A-Za-z0-9])(?:\d{12}|\d{4}-\d{4}-\d{4})(?![A-Za-z0-9])")
 SECRET = "AKIAIOSFODNN7EXAMPLE"  # synthetic credential marker found in evidence
-TYPED = "AKIAABCDEFGHIJKLMNOP"  # synthetic credential typed by the agent
+TYPED = "AKIAABCDEFGHIJKLMNOP"  # synthetic credential typed by the agent  # gitleaks:allow
 DATA_ID = "123456789012"  # account of the fixture role ARN (item data)
 ARN_ID = "210987654321"
 COMMENT_ID = "111122223333"

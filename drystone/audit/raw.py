@@ -21,12 +21,16 @@ from drystone.audit import data_access_archive as data_access
 from drystone.audit import deployment_chain_archive as deployment
 from drystone.audit import edge_archive as edge
 from drystone.audit import eks_clusters_archive as eks_clusters
+from drystone.audit import events_rules_archive as events_rules
+from drystone.audit import iam_archive as iam
 from drystone.audit import instance_access_archive as instance_access
+from drystone.audit import inventory_archive as inventory
 from drystone.audit import kms_aliases_archive as aliases
 from drystone.audit import load_balancer_archive as balancers
 from drystone.audit import log_retention_archive as log_retention
 from drystone.audit import macie_archive as macie
 from drystone.audit import managed_exposure_archive as managed
+from drystone.audit import network_archive as topology
 from drystone.audit import network_connections_archive as connections
 from drystone.audit import network_inspection_archive as inspection
 from drystone.audit import network_path_archive as network_path
@@ -34,6 +38,9 @@ from drystone.audit import phase9_archive as phase9
 from drystone.audit import public_storage_archive as storage
 from drystone.audit import route53_archive as dns
 from drystone.audit import s3_destination_archive as s3_destination
+from drystone.audit import secrets_kms_archive as secrets_kms
+from drystone.audit import services_archive as services
+from drystone.audit import ssm_patch_states_archive as patch_states
 from drystone.audit import store_settings_archive as store_settings
 from drystone.audit.ecs_archive import (
     DESCRIBE_DEFINITION,
@@ -70,6 +77,8 @@ SECRET_FIELD_NAMES = frozenset(
         "SecretValue",
         "PreSharedKey",
         "CustomerGatewayConfiguration",
+        "Base32StringSeed",
+        "QRCodePNG",
     )
 )
 SECRET_FIELD_PLACEHOLDER = "<redacted: secret-bearing field not persisted>"
@@ -255,6 +264,32 @@ class RawApiRecorder:
             )
             response_metadata = {}
         elif (
+            self.collector == patch_states.COLLECTOR
+            and (service, operation) in patch_states.OPERATIONS
+        ):
+            params, response, error, status = patch_states.project_archive(
+                service,
+                operation,
+                params=params,
+                response=response,
+                error=error,
+                http_status=http_status,
+            )
+            response_metadata = {}
+        elif (
+            self.collector == events_rules.COLLECTOR
+            and (service, operation) in events_rules.OPERATIONS
+        ):
+            params, response, error, status = events_rules.project_archive(
+                service,
+                operation,
+                params=params,
+                response=response,
+                error=error,
+                http_status=http_status,
+            )
+            response_metadata = {}
+        elif (
             self.collector not in ("lambda_credential_markers", phase9.FUNCTIONS)
             and (service, operation) in network_path.OPERATIONS
         ):
@@ -395,6 +430,55 @@ class RawApiRecorder:
         ):
             params, response, error, status = macie.project_archive(
                 operation, params=params, response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if self.collector == iam.COLLECTOR and (service, operation) in iam.OPERATIONS:
+            params, response, error, status = iam.project_archive(
+                operation, params=params, response=response, error=error, http_status=http_status
+            )
+            response_metadata = {}
+        if (self.collector, service, operation) in secrets_kms.OPERATIONS:
+            params, response, error, status = secrets_kms.project_archive(
+                self.collector,
+                operation,
+                params=params,
+                response=response,
+                error=error,
+                http_status=http_status,
+            )
+            response_metadata = {}
+        if (self.collector, service, operation) in topology.OPERATIONS:
+            params, response, error, status = topology.project_archive(
+                self.collector,
+                operation,
+                params=params,
+                response=response,
+                error=error,
+                http_status=http_status,
+            )
+            response_metadata = {}
+        if (self.collector, service, operation) in inventory.OPERATIONS:
+            params, response, error, status = inventory.project_archive(
+                self.collector,
+                service,
+                operation,
+                params=params,
+                response=response,
+                error=error,
+                http_status=http_status,
+            )
+            response_metadata = {}
+        if (self.collector, service, operation) in services.OPERATIONS:
+            params, response, error, status = services.project_archive(
+                self.collector,
+                service,
+                operation,
+                params=params,
+                response=response,
+                error=error,
+                http_status=http_status,
+                region=region,
+                account_id=self.account_id,
             )
             response_metadata = {}
         if (self.collector, service, operation) in phase9.OPERATIONS:

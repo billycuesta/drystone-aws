@@ -14,6 +14,7 @@ from drystone.logbook.citations import SnapshotCitation, check_citation, read_sn
 from drystone.logbook.models import (
     Finding,
     ItemBasis,
+    ItemProposed,
     ItemReviewed,
     PhaseClosed,
     ProposedFinding,
@@ -533,6 +534,42 @@ def _ensure_open(view: LogbookView, phase_id: str, catalog: tuple[Phase, ...]) -
         raise ProgressError(f"phase {phase_id} is not in progress")
 
 
+def phase_prerequisite_met(project_dir: Path, phase_id: str, view: LogbookView) -> bool:
+    """Whether the evidence prerequisite for starting this phase is readable."""
+    if phase_id == "phase-1":
+        return True
+    full = next(
+        (
+            entry
+            for entry in reversed(view.entries)
+            if isinstance(entry, SnapshotCollected) and entry.kind == "full"
+        ),
+        None,
+    )
+    if full is None:
+        return False
+    try:
+        _historical_snapshot_view(project_dir, full)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def require_phase_prerequisite(project_dir: Path, phase_id: str, view: LogbookView) -> None:
+    """Reject phase transitions when their full snapshot is not readable."""
+    if phase_prerequisite_met(project_dir, phase_id, view):
+        return
+    number = phase_id.removeprefix("phase-")
+    raise ProgressError(
+        f"phase {number} requires a readable full snapshot. "
+        "Confirm regions and capture the full snapshot (item 1.3); "
+        "I can help start the capture. / "
+        f"La fase {number} requiere un snapshot completo legible. "
+        "Confirme las regiones y capture el snapshot completo (punto 1.3); "
+        "puedo ayudar a iniciar la captura."
+    )
+
+
 def start_phase(
     project_dir: Path, phase_id: str, *, phases: Iterable[Phase] | None = None
 ) -> StartResult:
@@ -544,27 +581,7 @@ def start_phase(
     def guard(view: LogbookView) -> None:
         if phase_status(phase_id, view, phases=catalog) is not PhaseStatus.not_started:
             raise ProgressError(f"phase {phase_id} is already started or closed")
-        if phase.id in {"phase-4", "phase-5"}:
-            requirement = f"phase {phase.number} requires a readable full snapshot"
-            full = next(
-                (
-                    entry
-                    for entry in reversed(view.entries)
-                    if isinstance(entry, SnapshotCollected) and entry.kind == "full"
-                ),
-                None,
-            )
-            if full is None:
-                raise ProgressError(requirement)
-            try:
-                _historical_snapshot_view(project_dir, full)
-            except (OSError, ValueError) as exc:
-                raise ProgressError(requirement) from exc
-        elif (
-            phase.id != "phase-1"
-            and phase_status("phase-1", view, phases=catalog) is PhaseStatus.not_started
-        ):
-            raise ProgressError("phase 1 must start before another phase starts")
+        require_phase_prerequisite(project_dir, phase.id, view)
         if phase.number > 1:
             for earlier in catalog:
                 if earlier.number >= phase.number:
@@ -594,6 +611,7 @@ def record_resolution(
     *,
     basis: ItemBasis | None = None,
     review_id: str | None = None,
+    expected_proposal: ItemProposed | None = None,
     conclusion: str | None = None,
     reason: str | None = None,
     citations: Iterable[Mapping[str, object]] = (),
@@ -608,6 +626,19 @@ def record_resolution(
         _ensure_open(view, phase_id, catalog)
         if item_id not in {item.id for item in phase.items}:
             raise ProgressError(f"unknown catalog item {phase_id}/{item_id}", (item_id,))
+        if expected_proposal is not None:
+            from drystone.phases.review import proposal_status
+
+            live, _ = proposal_status(view, phase_id)
+            if live.get(item_id) != expected_proposal:
+                raise ProgressError("item proposal changed")
+            point = next(
+                row
+                for row in summarize_phase(phase_id, view, project_dir).items
+                if row.item_id == item_id
+            )
+            if point.state is not PointState.pending:
+                raise ProgressError("item already addressed")
 
     return append(
         project_dir,
@@ -708,6 +739,7 @@ def reopen_phase(
     def guard(view: LogbookView) -> None:
         if phase_status(phase_id, view, phases=catalog) is not PhaseStatus.closed:
             raise ProgressError(f"phase {phase_id} is not closed")
+        require_phase_prerequisite(project_dir, phase_id, view)
         if not reason.strip():
             raise ProgressError("a non-empty reopen reason is required")
 

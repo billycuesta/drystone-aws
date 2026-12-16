@@ -88,6 +88,8 @@ def _run_read(root: Path, slug: str, read: _Read) -> str:
         directory = project_dir(slug, base=root)
     except ProjectError:
         return CONFIRMATION_REQUIRED
+    if project.imported:
+        return engine_text("transfer.imported_project", resolve_project_language(project.language))
     if _scope(project) != _scope(read.project):
         return CONFIRMATION_REQUIRED
 
@@ -152,6 +154,10 @@ def register_live_tool(server: MCPServer, slug: str, root: Path) -> None:
             project = load_project(slug, base=root)
         except ProjectError:
             return "AWS command refused: project is unavailable"
+        if project.imported:
+            return engine_text(
+                "transfer.imported_project", resolve_project_language(project.language)
+            )
         if not project.profile:
             return "AWS command refused: project has no AWS profile configured"
         return _Read(argv, preview, flags.reads_customer_data, project, generation)

@@ -112,7 +112,8 @@ def review(tmp_path, language, entries, *, mode="linked", full=()):
 
 @pytest.mark.parametrize("language", ["en", "es"])
 def test_7_1_phase_script_localizes_all_thirteen_items(tmp_path, language):
-    _, _, tool, read = review(tmp_path, language, (), mode="missing")
+    directory, _, tool, read = review(tmp_path, language, (), mode="missing")
+    save_full_snapshot(directory, make_project(language=language, regions=(EAST,)), ())
     es = language == "es"
     script = tool("phase_start", phase_id=7)
     assert ("phase-7: Datos y secretos" if es else "phase-7: Data and secrets") in script

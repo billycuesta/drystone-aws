@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from stat import S_IMODE
 
 import pytest
@@ -70,6 +70,34 @@ def test_build_empty_state_and_write_private_atomic_json(tmp_path):
         },
         "snapshot": None,
         "phase": None,
+        "phases": [
+            {
+                "id": f"phase-{number}",
+                "number": number,
+                "title": loader.get_phase_title(f"phase-{number}", "en"),
+                "status": "not_started",
+                "prerequisite_met": number == 1,
+                "review_available": number == 1,
+                "review_progress": {
+                    "reviewed": 0,
+                    "total": len(get_phase(f"phase-{number}").items),
+                },
+                "pending_proposals": 0,
+                "resolved": 0,
+                "total": sum(item.required for item in get_phase(f"phase-{number}").items),
+                "later_evidence": False,
+                "items": [
+                    {
+                        "id": item.id,
+                        "title": loader.get_item_title(item.id, "en"),
+                        "required": item.required,
+                        "state": "pending",
+                    }
+                    for item in get_phase(f"phase-{number}").items
+                ],
+            }
+            for number in range(1, 10)
+        ],
         "phases_with_later_evidence": [],
         "proposed_findings": [],
         "accepted_findings": [],
@@ -120,6 +148,87 @@ def test_ui_file_carries_resolved_language_without_rewriting_project(
     state = json.loads((directory / "mcp" / "ui_state.json").read_text(encoding="utf-8"))
     assert state["project"]["language"] == expected
     assert metadata.read_bytes() == before
+
+
+@pytest.mark.parametrize("language", ["en", "es"])
+def test_phase_navigation_projects_all_phases_without_changing_active_phase(tmp_path, language):
+    project = make_project(active_phase="phase-1", active_item="1.1", language=language)
+    directory = create_project(project, base=tmp_path)
+    start_phase(directory, "phase-1")
+    save_full_snapshot(directory, project, [])
+    start_phase(directory, "phase-2")
+    record_resolution(directory, "phase-2", "2.1", "blocked", reason="Synthetic limitation")
+    state = ui_state.build_ui_state(directory)
+    phases = state["phases"]
+    assert len(phases) == 9
+    assert [row["number"] for row in phases] == list(range(1, 10))
+    assert [row["status"] for row in phases[:3]] == ["in_progress", "in_progress", "not_started"]
+    assert phases[1]["resolved"] >= 1
+    assert phases[1]["total"] >= phases[1]["resolved"]
+    assert phases[1]["items"][0]["state"] == "blocked"
+    assert phases[1]["items"][0]["required"] is True
+    assert phases[1]["title"] == loader.get_phase_title("phase-2", language)
+    assert phases[1]["items"][0]["title"] == loader.get_item_title("2.1", language)
+    assert all(row["later_evidence"] is False for row in phases)
+    assert state["phase"]["id"] == "phase-1"
+    assert len(json.dumps(state).encode()) < 64 * 1024
+
+
+def test_phase_navigation_stays_below_mod_limit_with_all_phases_started(tmp_path):
+    project = make_project()
+    directory = create_project(project, base=tmp_path)
+    save_full_snapshot(directory, project, (entry("ec2/vpcs", "us-east-1", []),))
+    for number in range(1, 10):
+        start_phase(directory, f"phase-{number}")
+    state = ui_state.build_ui_state(directory)
+    assert len(state["phases"]) == 9
+    assert all(phase["status"] == "in_progress" for phase in state["phases"])
+    assert len(json.dumps(state).encode("utf-8")) < 64 * 1024
+
+
+def test_phase_navigation_includes_closed_status(tmp_path):
+    directory = create_project(make_project(active_phase="phase-1"), base=tmp_path)
+    start_phase(directory, "phase-1")
+    close_phase(directory, "phase-1")
+    phases = ui_state.build_ui_state(directory)["phases"]
+    assert phases[0]["status"] == "closed"
+    assert phases[0]["later_evidence"] is False
+
+
+@pytest.mark.parametrize("language", ["en", "es"])
+def test_phase_navigation_marks_closed_phase_with_later_evidence(tmp_path, language):
+    project = make_project(active_phase="phase-1", language=language)
+    directory = create_project(project, base=tmp_path)
+    initial = save_full_snapshot(
+        directory, project, (entry("ec2/vpcs", "us-east-1", [{"id": "old"}]),)
+    )
+    start_phase(directory, "phase-1")
+    record_resolution(
+        directory,
+        "phase-1",
+        "1.1",
+        basis="evidence",
+        conclusion="Checked initial evidence.",
+        citations=[{"snapshot": initial, "key": "ec2/vpcs", "region": "us-east-1"}],
+    )
+    close_phase(directory, "phase-1")
+    save_full_snapshot(
+        directory,
+        project,
+        (
+            entry("ec2/vpcs", "us-east-1", [{"id": "new"}]).model_copy(
+                update={"collected_at": NOW + timedelta(hours=1)}
+            ),
+        ),
+        started_at=NOW + timedelta(hours=1),
+    )
+
+    phase = ui_state.build_ui_state(directory)["phases"][0]
+    assert phase["status"] == "closed"
+    assert phase["later_evidence"] is True
+    assert phase["title"] == loader.get_phase_title("phase-1", language)
+    assert phase["items"][0]["title"] == loader.get_item_title("1.1", language)
+    assert phase["items"][0]["state"] == "revalidate"
 
 
 def test_build_state_projects_engine_progress_snapshot_and_latest_completed_turn(tmp_path):

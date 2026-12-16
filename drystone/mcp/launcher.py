@@ -132,15 +132,6 @@ def launch_audit(
     previous_cwd = Path.cwd()
     os.chdir(launch.cwd)
     try:
-        if new:
-            print(
-                "Drystone: the presentation mod may not appear while creating a new project; "
-                "reopen the saved project to show its band and pane. / "
-                "El mod de Drystone puede no aparecer al crear un proyecto; "
-                "reabrir el proyecto guardado permite ver la banda y el panel.",
-                file=sys.stderr,
-                flush=True,
-            )
         os.environ.update(hook_env)
         (exec_fn or os.execvp)(launch.argv[0], launch.argv)
     finally:

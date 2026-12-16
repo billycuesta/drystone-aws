@@ -32,7 +32,10 @@ from drystone.core.runlog import redact_secrets
         ("token=opaqueValue", "secret field"),
         ("Proxy-Authorization: Digest abc123", "authorization value"),
         ("sk-ant-opaqueValue", "Anthropic API key"),
-        ("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----", "PEM private key"),
+        (
+            "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",  # gitleaks:allow
+            "PEM private key",  # gitleaks:allow
+        ),
         ("eyJhbGciOiJIUzI1NiJ9.abcdefgh.abcdefgh", "JWT"),
         ("https://user:password@example.com/path", "URL userinfo"),
         ("aB1/" * 26, "long base64 token"),
@@ -89,7 +92,7 @@ def test_masks_each_credential_kind(value: str, kind: str) -> None:
         ("https://example:fake-password@example.invalid/db", 8, 21, "URL userinfo"),
         ("KEY=AKIAEXAMPLEFAKE00000", 4, 20, "AWS access key ID"),
         ("JWT=eyJhbGciOiJIUzI1NiJ9.syntheticPayload.syntheticSignature", 4, 56, "JWT"),
-        ("PASSWORD=Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb", 9, 32, "secret field"),
+        ("PASSWORD=Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb", 9, 32, "secret field"),  # gitleaks:allow
         (
             "-----BEGIN PRIVATE KEY-----\nSYNTHETIC-DEMO\n-----END PRIVATE KEY-----",
             0,

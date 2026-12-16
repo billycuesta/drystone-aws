@@ -48,6 +48,11 @@ def test_subscription_is_confirmed_only_for_a_real_subscription_arn():
                 {"Protocol": "sqs", "State": "confirmed", "Count": 1},
                 {"Protocol": "sqs", "State": "unknown", "Count": 1},
             ],
+            "Destinations": [
+                {"Protocol": "email", "State": "pending", "Destination": "bob@example.com"},
+                {"Protocol": "sqs", "State": "confirmed", "Destination": None},
+                {"Protocol": "sqs", "State": "unknown", "Destination": None},
+            ],
         }
     ]
 

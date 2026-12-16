@@ -34,6 +34,7 @@ class EntryType(StrEnum):
     phase_started = "phase_started"
     phase_closed = "phase_closed"
     phase_reopened = "phase_reopened"
+    framework_reference_loaded = "framework_reference_loaded"
     live_read = "live_read"
     web_read = "web_read"
     auditor_input = "auditor_input"
@@ -42,6 +43,16 @@ class EntryType(StrEnum):
     context_updated = "context_updated"
     project_updated = "project_updated"
     item_reviewed = "item_reviewed"
+    item_proposed = "item_proposed"
+    item_proposal_rejected = "item_proposal_rejected"
+    review_question = "review_question"
+    review_retry_authorized = "review_retry_authorized"
+    review_run_started = "review_run_started"
+    review_run_ended = "review_run_ended"
+    review_relation_proposed = "review_relation_proposed"
+    review_relation_accepted = "review_relation_accepted"
+    review_relation_rejected = "review_relation_rejected"
+    review_annex = "review_annex"
     proposed_finding = "proposed_finding"
     finding = "finding"
     finding_discarded = "finding_discarded"
@@ -98,6 +109,17 @@ class SnapshotCollected(Entry):
     inventory_snapshot: str | None = None
     regions: tuple[str, ...] = ()
     root_hash: str | None = None
+    captured_at: datetime | None = None
+    imported_at: datetime | None = None
+
+
+class FrameworkReferenceLoaded(Entry):
+    type: Literal[EntryType.framework_reference_loaded]
+    phase_id: str
+    framework: str
+    version: str
+    source_hash: str
+    loaded_at: datetime
 
 
 class PhaseStarted(Entry):
@@ -250,6 +272,132 @@ class ItemReviewed(Judgement):
         if self.resolution != _BASIS_RESOLUTIONS[self.basis]:
             raise ValueError("item treatment basis does not match resolution")
         return self
+
+
+class ItemProposed(Entry):
+    type: Literal[EntryType.item_proposed]
+    phase_id: str
+    item_id: str
+    basis: Literal["evidence", "limitation", "not_applicable"]
+    conclusion: str | None = None
+    reason: str | None = None
+    citations: tuple[Citation, ...] = ()
+    origin: Literal["agent_proposed"] = "agent_proposed"
+
+    @model_validator(mode="after")
+    def complete(self) -> ItemProposed:
+        if self.basis == "evidence" and not (self.conclusion or "").strip():
+            raise ValueError("evidence proposal requires a conclusion")
+        if self.basis in {"limitation", "not_applicable"} and not (self.reason or "").strip():
+            raise ValueError("limitation or not applicable proposal requires a reason")
+        return self
+
+
+class ItemProposalRejected(Entry):
+    type: Literal[EntryType.item_proposal_rejected]
+    proposal_id: str
+    phase_id: str
+    item_id: str
+    reason: str | None = None
+    confirmed_by_auditor: Literal[True] = True
+
+
+class ReviewRetryAuthorized(Entry):
+    """Auditor permission to revisit one previously rejected item."""
+
+    type: Literal[EntryType.review_retry_authorized]
+    phase_id: str
+    item_id: str
+    confirmed_by_auditor: Literal[True] = True
+
+
+class ReviewRunStarted(Entry):
+    """Boundary for one phase review (including its optional reference)."""
+
+    type: Literal[EntryType.review_run_started]
+    phase_id: str
+    source_hash: str | None = None
+    framework: str | None = None
+    version: str | None = None
+    items_only_complete_at_start: bool = False
+    # Whether the reference the run started with carried a review focus.
+    focused: bool = False
+
+
+class ReviewRunEnded(Entry):
+    """Auditor closure of an open review run; undecided proposals stay pending."""
+
+    type: Literal[EntryType.review_run_ended]
+    phase_id: str
+    run_id: str
+    confirmed_by_auditor: Literal[True] = True
+
+
+RelationState = Literal["supported", "contradicted", "not_determinable"]
+
+
+class ReviewRelationProposed(Entry):
+    type: Literal[EntryType.review_relation_proposed]
+    run_id: str
+    phase_id: str
+    framework: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    requirement_id: str = Field(min_length=1)
+    state: RelationState
+    explanation: str = Field(min_length=1)
+    item_ids: tuple[str, ...] = ()
+    finding_ids: tuple[str, ...] = ()
+    origin: Literal["agent_proposed"] = "agent_proposed"
+    confirmed_by_auditor: Literal[False] = False
+
+    @model_validator(mode="after")
+    def citations_required(self) -> ReviewRelationProposed:
+        if not self.item_ids and not self.finding_ids:
+            raise ValueError("a relation needs item or finding ids")
+        if self.state == "contradicted" and not self.finding_ids:
+            raise ValueError("a contradicted relation requires a finding")
+        return self
+
+
+class ReviewRelationAccepted(Entry):
+    type: Literal[EntryType.review_relation_accepted]
+    proposal_id: str
+    run_id: str
+    confirmed_by_auditor: Literal[True] = True
+
+
+class ReviewRelationRejected(Entry):
+    type: Literal[EntryType.review_relation_rejected]
+    proposal_id: str
+    run_id: str
+    confirmed_by_auditor: Literal[True] = True
+
+
+class ReviewAnnex(Entry):
+    type: Literal[EntryType.review_annex]
+    run_id: str
+    phase_id: str
+    framework: str = Field(min_length=1)
+    version: str = Field(min_length=1)
+    requirement_ids: tuple[str, ...] = ()
+
+
+class ReviewQuestion(Entry):
+    """Evidence gap raised by the assistant, not an auditor-confirmed treatment."""
+
+    type: Literal[EntryType.review_question]
+    phase_id: str
+    item_id: str
+    question: str = Field(min_length=1)
+    why: str = Field(min_length=1)
+    priority: str = "normal"
+    topic_block: str = "automatic_phase_review"
+    origin_id: str = ""
+    unblocks: str = ""
+    answer: str = ""
+    citations: tuple[Citation, ...] = ()
+    origin: Literal["agent_proposed"] = "agent_proposed"
+    confirmed_by_auditor: Literal[False] = False
 
 
 FindingId = Annotated[str, Field(pattern=r"^H-[1-9][0-9]*$")]
@@ -657,6 +805,7 @@ LogEntry = Annotated[
     | PhaseStarted
     | PhaseClosed
     | PhaseReopened
+    | FrameworkReferenceLoaded
     | LiveRead
     | WebRead
     | AuditorInput
@@ -665,6 +814,8 @@ LogEntry = Annotated[
     | ContextUpdated
     | ProjectUpdated
     | ItemReviewed
+    | ItemProposed
+    | ItemProposalRejected
     | ProposedFinding
     | FindingDisposition
     | FindingEdit
@@ -676,6 +827,14 @@ LogEntry = Annotated[
     | AttackPath
     | ScopeDecision
     | ClientRequest
+    | ReviewQuestion
+    | ReviewRetryAuthorized
+    | ReviewRunStarted
+    | ReviewRunEnded
+    | ReviewRelationProposed
+    | ReviewRelationAccepted
+    | ReviewRelationRejected
+    | ReviewAnnex
     | ExecutiveSummary
     | Note
     | Discrepancy

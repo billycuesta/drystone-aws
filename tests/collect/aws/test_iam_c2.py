@@ -272,6 +272,54 @@ class TestMfaDevices:
         by_user = entry.data["by_user"]
         assert list(by_user["alice"])[0]["SerialNumber"] == "arn:aws:iam::mfa/alice"
 
+    def test_virtual_device_evidence_keeps_only_reduced_fields(self, session, ctx):
+        client, stub = stubbed_client(session, "iam")
+        stub.add_response(
+            "list_virtual_mfa_devices",
+            {
+                "VirtualMFADevices": [
+                    {
+                        "SerialNumber": "arn:aws:iam::123456789012:mfa/alice",
+                        "Base32StringSeed": b"synthetic-seed-marker",
+                        "QRCodePNG": b"synthetic-qr-marker",
+                        "EnableDate": "2026-01-01T00:00:00+00:00",
+                        "User": {
+                            "Path": "/",
+                            "UserName": "alice",
+                            "UserId": "AIDAEXAMPLEALICE",
+                            "Arn": "arn:aws:iam::123456789012:user/alice",
+                            "CreateDate": "2025-12-01T00:00:00+00:00",
+                        },
+                        "Tags": [{"Key": "owner", "Value": "synthetic-tag-marker"}],
+                    }
+                ],
+                "IsTruncated": False,
+            },
+            {"AssignmentStatus": "Any"},
+        )
+        stub.add_response(
+            "list_mfa_devices",
+            {"MFADevices": [], "IsTruncated": False},
+            {"UserName": "alice"},
+        )
+        entry = IamCollector()._mfa_devices(ctx, client, auth_with_users("alice"))
+        stub.assert_no_pending_responses()
+        assert entry.status is CollectionStatus.collected
+        assert list(entry.data["virtual"]) == [
+            {
+                "SerialNumber": "arn:aws:iam::123456789012:mfa/alice",
+                "EnableDate": "2026-01-01T00:00:00+00:00",
+                "User": {
+                    "UserName": "alice",
+                    "UserId": "AIDAEXAMPLEALICE",
+                    "Arn": "arn:aws:iam::123456789012:user/alice",
+                },
+            }
+        ]
+        evidence = repr(entry.data)
+        for marker in ("synthetic-seed-marker", "synthetic-qr-marker", "synthetic-tag-marker"):
+            assert marker not in evidence
+
     def test_dependency_not_collected(self, session, ctx):
         client, _ = stubbed_client(session, "iam")
         entry = IamCollector()._mfa_devices(ctx, client, AUTH_DENIED)

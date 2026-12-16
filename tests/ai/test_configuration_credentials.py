@@ -19,7 +19,7 @@ TAIL = "Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1BbZ3aF9dK2"
         ("PGPASSWORD", "$(echo s3cretValue)"),
         ("TOKEN", "$(cat /etc/sample; echo syntheticPass)"),
         ("TOKEN", "$(cat /etc/sample | openssl base64 -d)"),
-        ("TOKEN", "$(curl --data syntheticPass https://example.invalid)"),
+        ("TOKEN", "$(curl --data syntheticPass https://example.invalid)"),  # gitleaks:allow
         ("TOKEN", "$(curl -H 'Authorization: syntheticPass' https://example.invalid)"),
         ("TOKEN", "$(curl -H 'X-aws-ec2-metadata-token: $TOKEN' https://example.invalid)"),
         ("TOKEN", "$(wget -qO- https://example.invalid syntheticPass)"),

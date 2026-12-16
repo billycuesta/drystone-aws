@@ -505,7 +505,7 @@ def test_ssm_does_not_dispatch_reserved_or_qualified_metadata_names(tmp_path, na
 
 def test_detector_reuses_model_shapes_and_adds_configuration_heuristics(tmp_path, caplog):
     github = "ghp_" + "EXAMPLE000000000000000000000000000000"
-    pem = "-----BEGIN PRIVATE KEY-----\nSYNTHETIC-DEMO\n-----END PRIVATE KEY-----"
+    pem = "-----BEGIN PRIVATE KEY-----\nSYNTHETIC-DEMO\n-----END PRIVATE KEY-----"  # gitleaks:allow
     db = "db://sample:fake-db-password@example.invalid/database"
     random = "Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb"
     password = "fake_short_pass"
@@ -571,13 +571,13 @@ def test_identifiers_and_credentials_in_the_same_configuration(tmp_path, caplog)
     jwt = "eyJhbGciOiJIUzI1NiJ9.syntheticPayload.syntheticSignature"
     pem_header = "-----BEGIN OPENSSH PRIVATE KEY-----"
     db_password = "synthetic-db-password"
-    password = "Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb"
-    api_key = "a0f9064a32710ef849d23b78c5c6e10a8f4bd513"
+    password = "Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb"  # gitleaks:allow
+    api_key = "a0f9064a32710ef849d23b78c5c6e10a8f4bd513"  # gitleaks:allow
     values = {
         "SECRET_ARN": arn,
         "TOKEN": queue,
         "S3_BUCKET_NAME": bucket,
-        "NETWORK_TOKEN": "vpc-0123456789abcdef0",
+        "NETWORK_TOKEN": "vpc-0123456789abcdef0",  # gitleaks:allow
         "AWS_KEY": SECRET,
         "JWT": jwt,
         "PEM_HEADER": pem_header,
@@ -960,7 +960,7 @@ def test_unsafe_cloud_init_references_are_only_saved_as_markers(tmp_path, caplog
 
 def test_lambda_keeps_dollar_literals_and_webhooks_private(tmp_path, caplog):
     dollars = "${uperS3cretPw}"
-    token = "Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb"
+    token = "Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb"  # gitleaks:allow
     webhook = f"https://hooks.slack.com/services/T0AAAAAAA/B0BBBBBBB/{token}"
     values = {
         "PASSWORD": dollars,

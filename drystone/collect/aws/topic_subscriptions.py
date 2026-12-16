@@ -1,9 +1,14 @@
-"""SNS subscription counts per topic: protocol and state only, never endpoints.
+"""SNS subscriptions per topic: counts by protocol and state, plus a minimised destination.
 
 `sns/topic_subscriptions` is evaluated per region over the account's own topics.
-Subscriptions are counted by protocol and by state (pending or confirmed); the
-endpoint, owner and subscription ARN are never saved. A failed or malformed page
-makes the whole region an error: partial counts are never stored as collected.
+Subscriptions are counted by protocol and by state (pending or confirmed). Each one also
+keeps a `Destination` chosen per protocol by `subscription_destination`: the email
+address (email, email-json), the last four digits of a phone number (sms), the host name
+of a web endpoint (http, https), or the endpoint ARN (lambda, sqs, firehose). Application
+and other protocols keep none, and a malformed endpoint keeps none. The owner, the
+subscription ARN and any URL path, query or user information are never saved. A failed or
+malformed page makes the whole region an error: partial counts are never stored as
+collected.
 """
 
 import re
@@ -12,6 +17,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from drystone.audit.data_access_archive import aws_error_code
+from drystone.audit.phase9_archive import subscription_destination
 from drystone.collect.base import CollectionContext, Collector, _build_entry
 from drystone.collect.errors import classify_error, error_code
 from drystone.core.evidence import CollectionStatus, EvidenceEntry
@@ -67,6 +73,11 @@ def _state(subscription_arn: Any) -> str:
     return "unknown"
 
 
+def _destination_order(row: Mapping[str, Any]) -> tuple[str, str, str]:
+    """Stable order for the destination list, independent of page order."""
+    return row["Protocol"], row["State"], row["Destination"] or ""
+
+
 def _topic_rows(ctx: CollectionContext, region: str) -> list[dict[str, Any]]:
     client = ctx.client("sns", region)
     prefix = f"arn:{ctx.partition}:sns:{region}:{ctx.account_id}:"
@@ -83,14 +94,23 @@ def _topic_rows(ctx: CollectionContext, region: str) -> list[dict[str, Any]]:
     rows = []
     for arn in sorted(arns):
         counts: Counter[tuple[str, str]] = Counter()
+        destinations: list[dict[str, Any]] = []
         for page in client.get_paginator("list_subscriptions_by_topic").paginate(TopicArn=arn):
             for subscription in page.get("Subscriptions") or []:
                 if not isinstance(subscription, Mapping):
                     raise MalformedTopicResponse("subscription row is not a mapping")
-                counts[
-                    _protocol(subscription.get("Protocol")),
-                    _state(subscription.get("SubscriptionArn")),
-                ] += 1
+                protocol = _protocol(subscription.get("Protocol"))
+                state = _state(subscription.get("SubscriptionArn"))
+                counts[protocol, state] += 1
+                destinations.append(
+                    {
+                        "Protocol": protocol,
+                        "State": state,
+                        "Destination": subscription_destination(
+                            protocol, subscription.get("Endpoint")
+                        ),
+                    }
+                )
         rows.append(
             {
                 "TopicArn": arn,
@@ -98,6 +118,7 @@ def _topic_rows(ctx: CollectionContext, region: str) -> list[dict[str, Any]]:
                     {"Protocol": protocol, "State": state, "Count": count}
                     for (protocol, state), count in sorted(counts.items())
                 ],
+                "Destinations": sorted(destinations, key=_destination_order),
             }
         )
     return rows

@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,12 @@ from .models import ContextModel, ProjectLanguage, ProjectModel
 
 class ProjectError(ValueError):
     """A project could not be read, validated, or written safely."""
+
+
+class ProjectPathError(ProjectError):
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 def projects_dir(base: Path | None = None) -> Path:
@@ -32,21 +39,25 @@ def projects_dir(base: Path | None = None) -> Path:
 
 def project_dir(slug: str, *, base: Path | None = None) -> Path:
     """Return an existing, non-symlink project directory safely."""
-    if not slug or Path(slug).name != slug or slug in {".", ".."}:
-        raise ProjectError("invalid project slug")
+    if not slug or "\0" in slug or Path(slug).name != slug or slug in {".", ".."}:
+        raise ProjectPathError("invalid", "invalid project slug")
     root = projects_dir(base)
     if root.is_symlink():
-        raise ProjectError("projects directory must not be a symlink")
+        raise ProjectPathError("root_symlink", "projects directory must not be a symlink")
     path = root / slug
     if path.is_symlink():
-        raise ProjectError(f"project directory {slug!r} must not be a symlink")
+        raise ProjectPathError("symlink", f"project directory {slug!r} must not be a symlink")
     try:
         resolved_root = root.resolve(strict=True)
         resolved = path.resolve(strict=True)
+        if not stat.S_ISDIR(resolved.stat().st_mode):
+            raise NotADirectoryError(path)
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise ProjectPathError("missing", f"Project {slug!r} is unavailable: {exc}") from exc
     except OSError as exc:
-        raise ProjectError(f"Project {slug!r} is unavailable: {exc}") from exc
+        raise ProjectPathError("unavailable", f"Project {slug!r} is unavailable: {exc}") from exc
     if resolved.parent != resolved_root:
-        raise ProjectError(f"project directory {slug!r} escapes projects directory")
+        raise ProjectPathError("invalid", f"project directory {slug!r} escapes projects directory")
     return path
 
 
@@ -153,16 +164,19 @@ class ProjectList:
 
 def list_projects(*, base: Path | None = None) -> ProjectList:
     root = projects_dir(base)
+    if root.is_symlink():
+        raise ProjectPathError("root_symlink", "projects directory must not be a symlink")
     if not root.exists():
         return ProjectList((), ())
-    if root.is_symlink():
-        raise ProjectError("projects directory must not be a symlink")
     projects, invalid = [], []
     for item in root.iterdir():
-        if not item.is_dir() or item.is_symlink() or not (item / "project.json").exists():
-            continue
         try:
+            if not stat.S_ISDIR(item.lstat().st_mode):
+                continue
+            (item / "project.json").lstat()
             projects.append(load_project(item.name, base=root))
+        except FileNotFoundError:
+            continue  # Not a saved project (or it disappeared during enumeration).
         except (ProjectError, OSError):
             invalid.append(item.name)
     projects.sort(key=lambda item: item.last_opened_at, reverse=True)

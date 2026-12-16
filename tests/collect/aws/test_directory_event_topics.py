@@ -34,7 +34,7 @@ def test_directory_topics_and_privacy():
     assert plain(entry.data)["topics"][0]["topic"] == "own"
     assert not any(
         s in json.dumps(plain(entry.data))
-        for s in ("private-name", "secret.example", "d-1234567890", arn)
+        for s in ("private-name", "secret.example", "d-1234567890", arn)  # gitleaks:allow
     )
 
 

@@ -103,10 +103,14 @@ def accepted_reply(result: ElicitationResult[ReplyT]) -> ReplyT | None:
     return result.data if result.action == "accept" else None
 
 
-def non_acceptance_message(reply: ElicitationResult[ReplyT]) -> str:
+def non_acceptance_message(reply: ElicitationResult[ReplyT], *, language: str | None = None) -> str:
     """Report explicit refusal only after the SDK resolves the current question."""
     if reply.action in {"decline", "cancel"}:
+        if language is not None:
+            return engine_text("review.confirmation.declined", language)
         return CONFIRMATION_DECLINED
+    if language is not None:
+        return engine_text("review.confirmation.required", language)
     return CONFIRMATION_REQUIRED
 
 
@@ -116,9 +120,18 @@ def _text(message: str) -> CallToolResult:
 
 
 def protect_confirmation(
-    server: MCPServer, tool: str, *, stale: str = CONFIRMATION_REQUIRED
+    server: MCPServer,
+    tool: str,
+    *,
+    stale: str | Callable[[], str] = CONFIRMATION_REQUIRED,
+    language: Callable[[], str] | None = None,
 ) -> None:
     """Normalize wire failures from the SDK, which resolves input before the tool runs."""
+
+    def required_text() -> str:
+        if language is None:
+            return CONFIRMATION_REQUIRED
+        return engine_text("review.confirmation.required", language())
 
     async def protect(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
         params = ctx.params or {}
@@ -132,18 +145,20 @@ def protect_confirmation(
             except MCPError:
                 if not call.resolving:
                     raise
-                result = _text(CONFIRMATION_REQUIRED)
+                result = _text(required_text())
             expiry = _legacy_expiry.get()
             if expiry is not None and call.expired:
                 return expiry()
             if call.resolving and isinstance(result, dict) and result.get("isError"):
-                return _text(CONFIRMATION_REQUIRED)
+                return _text(required_text())
             if call.resolving and params.get("requestState") and is_input_required(result):
                 # One question only. The SDK won't consume an answer to a different
                 # rendering; terminate rather than prompting again with newer data.
                 answers = params.get("inputResponses") or {}
                 accepted = any(answer.get("action") == "accept" for answer in answers.values())
-                return _text(stale if accepted else CONFIRMATION_REQUIRED)
+                return _text(
+                    (stale() if callable(stale) else stale) if accepted else CONFIRMATION_REQUIRED
+                )
             return result
         finally:
             _call.reset(token)

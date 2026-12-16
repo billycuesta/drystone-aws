@@ -9,13 +9,18 @@ Spanish. Item 9.12 is a lead only and never a finding.
 
 from datetime import timedelta
 
+import boto3
 import pytest
+from botocore.stub import Stubber
 
+from drystone.collect.aws.topic_subscriptions import TopicSubscriptionsCollector
+from drystone.collect.base import CollectionContext
 from drystone.logbook.store import read_logbook
 from drystone.mcp.i18n import engine_text
 from drystone.mcp.server import build_server
 from drystone.phases.loader import get_item_title, get_phase
 from drystone.project.store import create_project
+from tests.collect.aws.test_shared_reads import FixedSession, subscription
 from tests.mcp.test_data_store_inventory import EAST, regions, saved
 from tests.mcp.test_reading import NOW, call_server_tool, make_project, save_full_snapshot
 from tests.mcp.test_workload_inventory import pages
@@ -322,15 +327,67 @@ def test_9_9_foreign_topic_is_outside_the_inventory_and_never_named(tmp_path):
     assert "partner-topic" not in text and "999999999999" not in text
 
 
+SUB_TOKEN = "TOKEN-marker-5e2d"
+SUB_MARKER = "subscription-marker-19"
+SMS_NUMBER = "+1-555-010-1234"
+WEB_URL = f"https://user:pw@hooks.example.org:8443/services/{SUB_TOKEN}?token={SUB_TOKEN}"
+OWN_LAMBDA = f"arn:aws:lambda:{EAST}:{ACCOUNT}:function:security-handler"
+
+
+def collected_subscriptions(rows):
+    """The real collector run over a stubbed SNS listing: the saved evidence entry."""
+    client = boto3.Session(aws_access_key_id="stub", aws_secret_access_key="stub").client(
+        "sns", region_name=EAST
+    )
+    stub = Stubber(client)
+    stub.add_response("list_topics", {"Topics": [{"TopicArn": OWN_TOPIC}]}, {})
+    stub.add_response(
+        "list_subscriptions_by_topic", {"Subscriptions": rows}, {"TopicArn": OWN_TOPIC}
+    )
+    context = CollectionContext(
+        session=FixedSession({("sns", EAST): client}),
+        account_id=ACCOUNT,
+        regions=(EAST,),
+        clock=lambda: NOW,
+    )
+    with stub:
+        (found,) = TopicSubscriptionsCollector().collect(context)
+    return found
+
+
 @pytest.mark.parametrize("language", ["en", "es"])
-def test_subscriber_email_never_reaches_output_of_9_8_9_9_or_9_12(tmp_path, language):
-    entries = [
-        *healthy()[:2],
-        topics([topic(OWN_TOPIC, confirmed=1, endpoint=PRIVATE_EMAIL)]),
-    ]
+def test_destinations_are_shown_per_protocol_and_raw_endpoints_never_are(tmp_path, language):
+    subscriptions = collected_subscriptions(
+        [
+            subscription(f"{OWN_TOPIC}:{SUB_MARKER}", "email", "alerts@example.com"),
+            subscription("PendingConfirmation", "sms", SMS_NUMBER),
+            subscription(f"{OWN_TOPIC}:2", "https", WEB_URL),
+            subscription(f"{OWN_TOPIC}:3", "lambda", OWN_LAMBDA),
+        ]
+    )
+    entries = [*healthy()[:2], subscriptions]
     for item in ("9.8", "9.9", "9.12"):
         _, _, read = review(tmp_path / f"{language}{item}", language, entries, item=item)
-        assert PRIVATE_EMAIL not in text_of(read)
+        text = text_of(read)
+        if item in ("9.8", "9.9"):
+            # The address itself is masked by the response privacy layer; only its mask shows.
+            assert "alerts@example.com" not in text, item
+            assert "<email>" in text, item
+            for shown in ("***1234", "hooks.example.org", OWN_LAMBDA):
+                assert shown in text, (item, shown)
+        for private in (
+            SUB_TOKEN,
+            SUB_MARKER,
+            SMS_NUMBER,
+            "0101234",
+            "/services",
+            "?token",
+            "user:pw",
+            "pw@",
+            "https://",
+            "PendingConfirmation",
+        ):
+            assert private not in text, (item, private)
 
 
 def test_9_12_is_a_lead_only_and_never_a_finding(tmp_path):

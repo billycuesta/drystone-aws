@@ -31,6 +31,7 @@ from drystone.collect.aws.ecs import EcsCollector
 from drystone.collect.aws.edge import GlobalEdgeCollector, RegionalEdgeCollector
 from drystone.collect.aws.efs_store_settings import EfsStoreSettingsCollector
 from drystone.collect.aws.eks_clusters import EksClustersCollector
+from drystone.collect.aws.events import EventRulesCollector
 from drystone.collect.aws.iam import IamCollector
 from drystone.collect.aws.identity_center import IdentityCenterCollector
 from drystone.collect.aws.instance_access import InstanceAccessCollector
@@ -79,6 +80,7 @@ from drystone.collect.aws.secretsmanager import SecretsManagerCollector
 from drystone.collect.aws.security_services import SecurityServicesCollector
 from drystone.collect.aws.ssm import ParameterMetadataCollector
 from drystone.collect.aws.ssm_credential_markers import ParameterCredentialMarkersCollector
+from drystone.collect.aws.ssm_patch_states import SsmPatchStatesCollector
 from drystone.collect.aws.store_settings import (
     BucketSettingsCollector,
     QueueSettingsCollector,
@@ -154,6 +156,7 @@ __all__ = [
     "TrailPropertiesCollector",
     "TopicSubscriptionsCollector",
     "RdsEventSubscriptionsCollector",
+    "EventRulesCollector",
     "DirectoryEventTopicsCollector",
     "DetectionFindingsCollector",
     "ApiStageLoggingCollector",
@@ -212,6 +215,7 @@ def default_collectors() -> Iterator[Collector]:
             RdsIamAuthenticationCollector(),
             DeploymentChainCollector(),
             InstanceAccessCollector(),
+            SsmPatchStatesCollector(),
             BucketSettingsCollector(),
             TableSettingsCollector(),
             QueueSettingsCollector(),
@@ -230,6 +234,7 @@ def default_collectors() -> Iterator[Collector]:
             TrailPropertiesCollector(),
             TopicSubscriptionsCollector(),
             RdsEventSubscriptionsCollector(),
+            EventRulesCollector(),
             DirectoryEventTopicsCollector(),
             DetectionFindingsCollector(),
             ApiStageLoggingCollector(),

@@ -17,6 +17,7 @@ from drystone.collect.aws.inventory import InventoryRegionsUnavailableError
 from drystone.core.evidence import CollectionStatus, EvidenceEntry
 from drystone.mcp.capture.jobs import InventoryResult, JobStore, ProgressLog, RegionReason
 from drystone.mcp.i18n import engine_text
+from drystone.project.models import resolve_project_language
 from drystone.project.store import load_project, project_dir
 
 
@@ -44,6 +45,10 @@ def run_inventory(
     result = None
     try:
         project = load_project(slug, base=root)
+        if project.imported:
+            raise ValueError(
+                engine_text("transfer.imported_project", resolve_project_language(project.language))
+            )
         session, identity = verified or verify_project_account(session_factory, project)
         if identity.account_id != project.account_id:
             raise ProjectAccountMismatch(project.account_id, identity.account_id)

@@ -28,9 +28,10 @@ from drystone.mcp.capture.jobs import (
     JobStore,
     SnapshotTarget,
 )
+from drystone.mcp.i18n import engine_text
 from drystone.mcp.predefined_findings import propose_predefined_findings
 from drystone.project.coverage import summarize_coverage
-from drystone.project.models import ProjectModel
+from drystone.project.models import ProjectModel, resolve_project_language
 from drystone.project.store import load_project, project_dir
 
 _CONFIRM_REGIONS = "Confirm regions for the latest inventory before starting a full snapshot."
@@ -132,6 +133,10 @@ def run_snapshot(
     marked_findings = None
     try:
         project = load_project(slug, base=root)
+        if project.imported:
+            raise ValueError(
+                engine_text("transfer.imported_project", resolve_project_language(project.language))
+            )
         session, identity = verified or verify_project_account(session_factory, project)
         if identity.account_id != target.account_id or identity.partition != target.partition:
             raise ProjectAccountMismatch(target.account_id, identity.account_id)

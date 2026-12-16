@@ -1,6 +1,6 @@
 import type { CommandSpec, EngineInterface, EventName, HookFor, Next, On, ResultOf, UiPane } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
-import { register } from '../hooks/register'
+import { register, submitPhaseRequest } from '../hooks/register'
 
 const CWD = '/audit/project'
 const PLUGIN = 'drystone-mod'
@@ -68,8 +68,37 @@ const STATE = {
 function world(on: On, initial?: string, host: {
   open?: () => 'placed' | 'pending' | 'denied'
   close?: () => 'closed' | 'kept' | 'denied'
-} = {}) {
+} = {}, source?: {
+  path: string; env: Record<string, string | undefined>
+  projectLink?: boolean; stateRealPath?: string
+}) {
   const clock = mock.clock(on)
+  const reads: string[] = []
+  const stats: string[] = []
+  const submissions: string[] = []
+  const submissionRequests: { text: string; wait: boolean; origin: string }[] = []
+  if (source) {
+    on('env.get', (_, e) => ({ value: source.env[e.name] }))
+    on('fs.stat', (_, e) => {
+      stats.push(e.path)
+      const root = source.env.DRYSTONE_PROJECTS_DIR
+      const slug = source.env.DRYSTONE_PROJECT
+      if (!root || !slug) return { deny: 'missing path' }
+      const project = `${root}/${slug}`
+      if (e.path === root) return { value: {
+        kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: root,
+      } }
+      if (e.path === project) return { value: {
+        kind: 'dir', size: 0, mtimeMs: 0, isLink: source.projectLink ?? false,
+        realPath: source.projectLink ? '/outside/audit' : project,
+      } }
+      if (e.path === source.path) return { value: {
+        kind: 'file', size: 0, mtimeMs: 0, isLink: false,
+        realPath: source.stateRealPath ?? source.path,
+      } }
+      return { deny: 'missing path' }
+    })
+  }
   let file = initial
   let pane: UiPane | undefined
   const commands: CommandSpec[] = []
@@ -82,11 +111,16 @@ function world(on: On, initial?: string, host: {
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('prompt.submit', (_, e) => {
+    submissions.push(e.text)
+    submissionRequests.push({ text: e.text, wait: e.wait, origin: e.origin.kind })
+    return { text: e.text }
+  })
   on('session.cwd', () => ({ value: CWD }))
   on('ui.render', { component: 'Welcome' }, ($, e) => $.ui.resolve(e).Text({ children: ENGINE_WELCOME }))
   on('fs.read', (_, e) => {
-    if (e.path !== `${CWD}/mcp/ui_state.json` || file === undefined) {
+    reads.push(e.path)
+    if (e.path !== (source?.path ?? `${CWD}/mcp/ui_state.json`) || file === undefined) {
       return { deny: 'missing file' }
     }
     return { value: file }
@@ -116,7 +150,7 @@ function world(on: On, initial?: string, host: {
   on('ui.panes', () => ({ value: pane ? [pane] : [] }))
   on('ui.toast', (_, e) => { toasts.push(e); return { value: undefined } })
   return {
-    clock, commands, logs, status, panes, closed, toasts,
+    clock, commands, logs, status, panes, closed, toasts, reads, stats, submissions, submissionRequests,
     setFile: (text?: string) => { file = text },
     placePane: () => { if (pane) pane = { ...pane, isPlaced: true, isShown: true } },
   }
@@ -818,6 +852,7 @@ function nativeCloseFixture() {
   const opens: string[] = []
   const $ = {
     fs: { read: async () => file },
+    env: { get: async () => undefined },
     session: { cwd: async () => CWD },
     command: { register: async () => {} },
     state: {
@@ -1423,4 +1458,430 @@ test('English band, panes, notices and commands localize chrome without translat
   ])
   expect(seen.toasts).toHaveLength(1)
   await band.unmount()
+})
+
+// A pending audit starts at the projects root; only project_create writes its state.
+const ROOT = '/audit/projects'
+const PROJECT_STATE = `${ROOT}/new-audit/mcp/ui_state.json`
+const projectEnv = { DRYSTONE_PROJECTS_DIR: ROOT, DRYSTONE_PROJECT: 'new-audit' }
+
+test('a pending project activates its band and pane on the creation turn, without polling first', async ($, on) => {
+  const seen = world(on, undefined, {}, { path: PROJECT_STATE, env: projectEnv })
+  await $.session.start({ ...terminalStart, cwd: ROOT })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await band.find({ type: 'Text' })).toBeUndefined()
+  expect(await pane.find({ type: 'Text' })).toBeUndefined()
+  expect(seen.panes).toEqual([])
+  expect(seen.reads).toEqual([PROJECT_STATE])
+  seen.setFile(JSON.stringify(STATE))
+  await seen.clock.advance(9000)
+  expect(await band.find({ type: 'Text' })).toBeUndefined()
+  expect(seen.reads).toEqual([PROJECT_STATE])
+  expect(await $.turn.complete(completed('created'))).toEqual({ text: 'Respuesta intacta' })
+  expect((await band.find({ type: 'Text', text: /Acme/ }))?.text).toBe('Acme · 123456789012')
+  expect((await pane.find({ type: 'Text', text: '✓ 1.1 MFA' }))?.text).toBe('✓ 1.1 MFA')
+  expect(seen.panes).toEqual([{ id: 'drystone', title: 'Drystone', rows: 1 }])
+  expect(seen.reads).toEqual([PROJECT_STATE, PROJECT_STATE])
+  await band.unmount()
+  await pane.unmount()
+})
+
+for (const env of [
+  { ...projectEnv, DRYSTONE_PROJECT: '../other' },
+  { ...projectEnv, DRYSTONE_PROJECT: 'Uppercase' },
+  { ...projectEnv, DRYSTONE_PROJECT: '' },
+  { ...projectEnv, DRYSTONE_PROJECTS_DIR: 'relative/projects' },
+] as const) {
+  test(`invalid project environment ${JSON.stringify(env)} shows nothing, even with cwd state`, async ($, on) => {
+    const seen = world(on, JSON.stringify(STATE), {}, { path: `${ROOT}/mcp/ui_state.json`, env })
+    await $.session.start({ ...terminalStart, cwd: ROOT })
+    await $.turn.complete(completed('created'))
+    const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    expect(await band.find({ type: 'Text' })).toBeUndefined()
+    expect(await pane.find({ type: 'Text' })).toBeUndefined()
+    expect(seen.panes).toEqual([])
+    expect(seen.reads).toEqual([])
+    await band.unmount()
+    await pane.unmount()
+  })
+}
+
+test('without project environment the mod still reads the session cwd', async ($, on) => {
+  const seen = world(on, JSON.stringify(STATE), {}, { path: `${CWD}/mcp/ui_state.json`, env: {} })
+  await $.session.start(terminalStart)
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /Acme/ }))?.text).toBe('Acme · 123456789012')
+  expect(seen.reads).toEqual([`${CWD}/mcp/ui_state.json`])
+  expect(seen.panes).toHaveLength(1)
+  await band.unmount()
+})
+
+test('a symlinked project directory outside the projects root cannot activate presentation', async ($, on) => {
+  const seen = world(on, JSON.stringify(STATE), {}, {
+    path: PROJECT_STATE, env: projectEnv, projectLink: true,
+    stateRealPath: '/outside/audit/mcp/ui_state.json',
+  })
+  await $.session.start({ ...terminalStart, cwd: ROOT })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await band.find({ type: 'Text' })).toBeUndefined()
+  expect(await pane.find({ type: 'Text' })).toBeUndefined()
+  expect(seen.panes).toEqual([])
+  expect(seen.reads).toEqual([])
+  expect(seen.stats).toContain(`${ROOT}/new-audit`)
+  await band.unmount()
+  await pane.unmount()
+})
+
+test('a symlink below the project directory cannot redirect the state file outside', async ($, on) => {
+  const seen = world(on, JSON.stringify(STATE), {}, {
+    path: PROJECT_STATE, env: projectEnv, stateRealPath: '/outside/ui_state.json',
+  })
+  await $.session.start({ ...terminalStart, cwd: ROOT })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await band.find({ type: 'Text' })).toBeUndefined()
+  expect(seen.panes).toEqual([])
+  expect(seen.reads).toEqual([])
+  expect(seen.stats).toEqual([ROOT, `${ROOT}/new-audit`, PROJECT_STATE])
+  await band.unmount()
+})
+
+test('reopening a project with both env vars shows its band from the existing project directory', async ($, on) => {
+  const seen = world(on, JSON.stringify(STATE), {}, { path: PROJECT_STATE, env: projectEnv })
+  await $.session.start({ ...terminalStart, cwd: `${ROOT}/new-audit` })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /Acme/ }))?.text).toBe('Acme · 123456789012')
+  expect(seen.reads).toEqual([PROJECT_STATE])
+  expect(seen.panes).toHaveLength(1)
+  await band.unmount()
+})
+
+const navigationState = (language: 'en' | 'es' = 'en', active: string | null = 'phase-1') => ({
+  ...STATE,
+  project: { ...STATE.project, language },
+  phase: active ? { ...STATE.phase, id: active, title: `Title ${active}`, status: 'in_progress',
+    items: [{ id: `${active.replace('phase-', '')}.1`, title: `Item ${active.replace('phase-', '')}`,
+      state: 'pending', required: true }] } : null,
+  phases: Array.from({ length: 9 }, (_, i) => ({
+    id: `phase-${i + 1}`, number: i + 1, title: `Title ${i + 1}`,
+    status: i === 1 ? 'closed' : i === 0 ? 'in_progress' : 'not_started',
+    resolved: i === 1 ? 1 : 0, total: 1, later_evidence: i === 1,
+    items: [{ id: `${i + 1}.1`, title: `Item ${i + 1}`, state: 'pending', required: true }],
+  })),
+})
+
+for (const language of ['en', 'es'] as const) {
+  test(`phase browsing is read-only and localized (${language})`, async ($, on) => {
+    const state = navigationState(language)
+    const seen = world(on, JSON.stringify(state))
+    const writes: string[] = []
+    on('fs.write', (_, e) => { writes.push(e.path); return { deny: 'no writes' } })
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    const up = { key: 'phase-list' } as const
+    expect((await pane.find(up))?.props.label).toBe(language === 'es' ? '↑ Fases' : '↑ Phases')
+    await pane.press(up)
+    expect((await pane.find({ type: 'Button', key: 'view-phase-2' }))?.props.label).toContain('Title 2')
+    expect((await pane.find({ type: 'Button', key: 'view-phase-2' }))?.props.label).toContain(
+      language === 'es' ? 'con evidencia posterior' : 'with later evidence',
+    )
+    expect((await pane.find({ type: 'Button', key: 'view-phase-1' }))?.props.label).toContain(
+      language === 'es' ? 'Fase activa' : 'Active phase',
+    )
+    expect((await pane.find({ type: 'Button', key: 'view-phase-1' }))?.props.label).toContain('0/1')
+    expect((await pane.find({ type: 'Text', text: /Item 2/ }))?.text).toBeUndefined()
+    await pane.press({ key: 'view-phase-2' })
+    expect((await pane.find({ type: 'Text', text: /Item 2/ }))?.text).toContain('Item 2')
+    expect((await pane.find({ type: 'Text', text: /Item 1/ }))?.text).toBeUndefined()
+    await pane.press(up)
+    expect((await pane.find({ type: 'Button', key: 'view-phase-1' }))?.props.label).toContain('Title 1')
+    expect((await band.find({ type: 'Text', text: /Title phase-1/ }))?.text).toContain('Title phase-1')
+    expect(seen.submissions).toEqual([])
+    expect(writes).toEqual([])
+    await pane.unmount()
+    await band.unmount()
+    expect(seen.closed).toEqual([])
+  })
+}
+
+test('no active phase shows the list, and bad navigation data falls back to the old pane', async ($, on) => {
+  const state = navigationState('en', null)
+  const seen = world(on, JSON.stringify(state))
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await pane.find({ type: 'Button', key: 'view-phase-9' }))?.props.label).toContain('Title 9')
+  seen.setFile(JSON.stringify({ ...state, phases: [{ broken: true }] }))
+  await seen.clock.advance(3000)
+  expect(await pane.find({ type: 'Button', key: 'view-phase-9' })).toBeUndefined()
+  expect((await pane.find({ type: 'Text', text: 'No active phase' }))?.text).toBe('No active phase')
+  await pane.unmount()
+})
+
+
+test('active phase retains its treatment basis, live citations and last closure in the full pane', async ($, on) => {
+  const citation = '[[file:live/phase-one/run.json]]'
+  const base = navigationState('en')
+  const active = {
+    ...base.phase,
+    last_closure: { declared_limitations: ['Synthetic access limit'] },
+    items: [{ id: '1.1', title: 'Active item', state: 'addressed', required: true,
+      basis: 'evidence', live_citations: [citation] }],
+  }
+  world(on, JSON.stringify({ ...base, phase: active }))
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await pane.find({ type: 'Text', text: '✓ 1.1 Active item · evidence' }))?.text)
+    .toBe('✓ 1.1 Active item · evidence')
+  expect((await pane.find({ type: 'Text', text: 'Limitations from the last closure: Synthetic access limit' }))?.text)
+    .toBe('Limitations from the last closure: Synthetic access limit')
+  expect((await pane.find({ type: 'Text', text: `1.1 · ${citation}` }))?.text).toBe(`1.1 · ${citation}`)
+  await pane.unmount()
+})
+
+test('phase browsing stays on the viewed phase until active changes; compact stays active', async ($, on) => {
+  const state = navigationState()
+  const seen = world(on, JSON.stringify(state))
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  const compact = await $.ui.mount({ ...PANE, surface: 'terminal', props: { ...PANE.props, placement: 'inline' } })
+  expect((await compact.find({ type: 'Text', text: /1\.1/ }))?.text).toContain('1.1')
+  expect(await compact.find({ type: 'Button', key: 'phase-list' })).toBeUndefined()
+  await compact.unmount()
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pane.press({ key: 'phase-list' })
+  await pane.press({ key: 'view-phase-2' })
+  seen.setFile(JSON.stringify({ ...state, snapshot: null }))
+  await seen.clock.advance(3000)
+  expect((await pane.find({ type: 'Text', text: /Item 2/ }))?.text).toContain('Item 2')
+  seen.setFile(JSON.stringify({ ...state, phase: { ...state.phase, id: 'phase-3',
+    items: [{ id: '3.1', title: 'Item 3', state: 'pending', required: true }] } }))
+  await seen.clock.advance(3000)
+  expect((await pane.find({ type: 'Text', text: /Item 3/ }))?.text).toContain('Item 3')
+  expect((await pane.find({ type: 'Text', text: /Item 2/ }))?.text).toBeUndefined()
+  await pane.unmount()
+})
+
+
+for (const language of ['en', 'es'] as const) {
+  test(`loaded framework reference is visible per phase (${language})`, async ($, on) => {
+    const base = navigationState(language)
+    const state = { ...base, phases: base.phases.map(phase => phase.number === 3
+      ? { ...phase, framework_reference: { framework: 'Synthetic framework', version: 'v1' } }
+      : phase) }
+    world(on, JSON.stringify(state))
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await pane.press({ key: 'phase-list' })
+    await pane.press({ key: 'view-phase-3' })
+    const label = language === 'en' ? 'Framework reference' : 'Referencia normativa'
+    expect((await pane.find({ type: 'Text', text: /Synthetic framework/ }))?.text)
+      .toContain(`${label}: Synthetic framework · v1`)
+    await pane.press({ key: 'phase-list' })
+    await pane.press({ key: 'view-phase-2' })
+    expect(await pane.find({ type: 'Text', text: /Synthetic framework/ })).toBeUndefined()
+    await pane.unmount()
+  })
+  test(`automatic phase review shows progress and submits a separate turn (${language})`, async ($, on) => {
+    const base = navigationState(language)
+    const state = { ...base, phases: base.phases.map(phase => ({
+      ...phase, review_available: phase.number === 1 || phase.number === 3,
+      review_progress: { reviewed: phase.number === 3 ? 2 : 0, total: 4 },
+      pending_proposals: phase.number === 3 ? 1 : 0,
+    })) }
+    const seen = world(on, JSON.stringify(state))
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await pane.press({ key: 'phase-list' })
+    await pane.press({ key: 'view-phase-3' })
+    const label = language === 'en' ? 'Automatic phase review' : 'Revisión automática'
+    expect((await pane.find({ type: 'Button', key: 'automatic-phase-review' }))?.props.label).toBe(label)
+    expect((await pane.find({ type: 'Text', text: /2\/4/ }))?.text).toContain('2/4')
+    await pane.press({ key: 'automatic-phase-review' })
+    expect(seen.submissions).toEqual([language === 'en'
+      ? 'Automatically review phase 3: Title 3. Use Drystone automatic_phase_review.'
+      : 'Revisa automáticamente la fase 3: Title 3. Usa automatic_phase_review de Drystone.'])
+    await pane.unmount()
+  })
+  test(`viewing a blocked non-active phase explains the missing full snapshot (${language})`, async ($, on) => {
+    const base = navigationState(language)
+    const state = { ...base, phases: base.phases.map(phase => ({ ...phase,
+      status: phase.number === 3 ? 'in_progress' : phase.status,
+      review_available: phase.number === 1, prerequisite_met: phase.number === 1 })) }
+    world(on, JSON.stringify(state))
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await pane.press({ key: 'phase-list' })
+    await pane.press({ key: 'view-phase-3' })
+    const warning = language === 'en'
+      ? '⚠ needs a full snapshot' : '⚠ necesita un snapshot completo'
+    const warningText = await pane.find({ type: 'Text', text: warning })
+    expect(warningText?.text).toBe(warning)
+    expect(warningText?.props.color).toBe('red')
+    await pane.unmount()
+  })
+  test(`phase browsing explains a missing full snapshot without starting (${language})`, async ($, on) => {
+    const base = navigationState(language)
+    const state = { ...base, phases: base.phases.map(phase => ({
+      ...phase, prerequisite_met: phase.number === 1,
+    })) }
+    const seen = world(on, JSON.stringify(state))
+    const writes: string[] = []
+    on('fs.write', (_, e) => { writes.push(e.path); return { deny: 'unexpected write' } })
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    const warning = language === 'en'
+      ? '⚠ needs a full snapshot' : '⚠ necesita un snapshot completo'
+    await pane.press({ key: 'phase-list' })
+    const blockedPhase = await pane.find({ type: 'Button', key: 'view-phase-3' })
+    expect(blockedPhase?.props.label).toContain(language === 'en' ? 'blocked' : 'bloqueada')
+    expect(blockedPhase?.props.label).not.toContain('snapshot')
+    expect(blockedPhase?.children[1]).toMatchObject({
+      type: 'Text', props: { color: 'red' }, children: ['⚠'],
+    })
+    await pane.press({ key: 'view-phase-3' })
+    const viewWarning = await pane.find({ type: 'Text', text: warning })
+    expect(viewWarning?.text).toBe(warning)
+    expect(viewWarning?.props.color).toBe('red')
+    expect(await pane.find({ type: 'Button', key: 'phase-action' })).toBeUndefined()
+    expect(seen.submissions).toEqual([])
+    expect(writes).toEqual([])
+    await pane.unmount()
+  })
+  const listCases = [
+    { name: 'shows no line when no phase is blocked', blocked: [] as number[], line: null },
+    { name: 'shows a range for contiguous blocked phases', blocked: [3, 4, 5],
+      line: language === 'en' ? 'Phases 3 to 5 need a full snapshot'
+        : 'Las fases 3 a 5 necesitan un snapshot completo' },
+    { name: 'shows the number for a single blocked phase', blocked: [3],
+      line: language === 'en' ? 'Phase 3 needs a full snapshot'
+        : 'La fase 3 necesita un snapshot completo' },
+    { name: 'says marked phases for non-contiguous blocked phases', blocked: [3, 5],
+      line: language === 'en' ? 'Marked phases need a full snapshot'
+        : 'Las fases marcadas necesitan un snapshot completo' },
+  ]
+  for (const listCase of listCases) {
+    test(`phase list ${listCase.name} (${language})`, async ($, on) => {
+      const base = navigationState(language)
+      const state = { ...base, phases: base.phases.map(phase => ({
+        ...phase, prerequisite_met: !listCase.blocked.includes(phase.number),
+      })) }
+      world(on, JSON.stringify(state))
+      await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+      const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+      await pane.press({ key: 'phase-list' })
+      const snapshotText = /snapshot completo|full snapshot/
+      if (listCase.line === null) {
+        expect(await pane.find({ type: 'Text', text: snapshotText })).toBeUndefined()
+      } else {
+        const lineText = `⚠ ${listCase.line}`
+        const line = await pane.find({ type: 'Text', text: lineText })
+        expect(line?.text).toBe(lineText)
+        expect(line?.props.color).toBe('red')
+      }
+      for (const phase of state.phases) {
+        const row = await pane.find({ type: 'Button', key: `view-phase-${phase.number}` })
+        expect(row?.props.label).not.toContain('snapshot')
+        if (listCase.blocked.includes(phase.number)) {
+          expect(row?.props.label).toContain(language === 'en' ? 'blocked' : 'bloqueada')
+          expect(row?.children[1]).toMatchObject({
+            type: 'Text', props: { color: 'red' }, children: ['⚠'],
+          })
+        } else {
+          expect(row?.props.label).not.toContain(language === 'en' ? 'blocked' : 'bloqueada')
+        }
+      }
+      if (listCase.blocked.length === 1) {
+        const fullWarning = language === 'en'
+          ? '⚠ needs a full snapshot' : '⚠ necesita un snapshot completo'
+        await pane.press({ key: 'view-phase-3' })
+        const viewWarning = await pane.find({ type: 'Text', text: fullWarning })
+        expect(viewWarning?.text).toBe(fullWarning)
+        expect(viewWarning?.props.color).toBe('red')
+      }
+      await pane.unmount()
+    })
+  }
+  const labels = language === 'en'
+    ? { start: 'Start this phase', continue: 'Continue with this phase', reopen: 'Reopen this phase', back: 'Back to the active phase' }
+    : { start: 'Empezar esta fase', continue: 'Continuar con esta fase', reopen: 'Reabrir esta fase', back: 'Volver a la fase activa' }
+  const prompts = language === 'en'
+    ? ['Start phase 3: Title 3.', 'Continue with phase 4: Title 4.', 'Reopen phase 2: Title 2.']
+    : ['Empezar la fase 3: Title 3.', 'Continuar con la fase 4: Title 4.', 'Reabrir la fase 2: Title 2.']
+  test(`phase actions submit localized user messages without changing the audit (${language})`, async ($, on) => {
+    const base = navigationState(language)
+    const state = { ...base, phases: base.phases.map(phase => ({
+      ...phase, status: phase.number === 4 ? 'in_progress' as const : phase.status,
+    })) }
+    const seen = world(on, JSON.stringify(state))
+    const writes: string[] = []
+    on('fs.write', (_, e) => { writes.push(e.path); return { deny: 'unexpected write' } })
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    expect(await pane.find({ type: 'Button', key: 'phase-action' })).toBeUndefined()
+    for (const [number, label] of [[3, labels.start], [4, labels.continue], [2, labels.reopen]] as const) {
+      await pane.press({ key: 'phase-list' })
+      await pane.press({ key: `view-phase-${number}` })
+      expect((await pane.find({ type: 'Button', key: 'phase-action' }))?.props.label).toBe(label)
+      await pane.press({ key: 'phase-action' })
+      expect(seen.submissions).toHaveLength(number === 3 ? 1 : number === 4 ? 2 : 3)
+      expect(writes).toEqual([])
+    }
+    expect(seen.submissions).toEqual(prompts)
+    expect(seen.submissionRequests.map(({ text, origin }) => ({ text, origin }))).toEqual(
+      prompts.map(text => ({ text, origin: 'plugin' })),
+    )
+    await pane.press({ key: 'back-active-phase' })
+    expect(await pane.find({ type: 'Button', key: 'phase-action' })).toBeUndefined()
+    expect(await pane.find({ type: 'Button', key: 'back-active-phase' })).toBeUndefined()
+    await pane.unmount()
+  })
+
+  test(`viewing another phase shows localized notice and returns to active (${language})`, async ($, on) => {
+    const state = navigationState(language)
+    const seen = world(on, JSON.stringify(state))
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await pane.press({ key: 'phase-list' })
+    await pane.press({ key: 'view-phase-2' })
+    const notice = language === 'es' ? 'Consultando fase 2 · la activa es la 1' : 'Viewing phase 2 · active is phase 1'
+    expect((await pane.find({ type: 'Text', text: notice }))?.text).toBe(notice)
+    expect((await pane.find({ type: 'Button', key: 'back-active-phase' }))?.props.label).toBe(labels.back)
+    seen.setFile(JSON.stringify({ ...state, snapshot: null }))
+    await seen.clock.advance(3000)
+    expect((await pane.find({ type: 'Text', text: notice }))?.text).toBe(notice)
+    await pane.press({ key: 'back-active-phase' })
+    expect((await pane.find({ type: 'Text', text: /Item 1/ }))?.text).toContain('Item 1')
+    expect(await pane.find({ type: 'Text', text: notice })).toBeUndefined()
+    expect(seen.submissions).toEqual([])
+    await pane.unmount()
+  })
+}
+
+test('phase action queues like typed text while the agent is busy; active changes follow the state', async ($, on) => {
+  const state = navigationState('en', null)
+  const seen = world(on, JSON.stringify(state))
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pane.press({ key: 'view-phase-3' })
+  await $.turn.start({ text: 'Working', turnId: 'running' })
+  await pane.press({ key: 'phase-action' })
+  expect(seen.submissions).toEqual(['Start phase 3: Title 3.'])
+  expect(seen.submissionRequests.map(({ text, origin }) => ({ text, origin }))).toEqual([
+    { text: 'Start phase 3: Title 3.', origin: 'plugin' },
+  ])
+  // The mounted runner normalizes the event to wait:false, even when omitted.
+  // Check the actual submission payload at the engine boundary: wait:false would
+  // enter the running turn instead of scheduling a separate turn once idle.
+  const requests: unknown[] = []
+  const engine = { prompt: { submit: async (request: unknown) => { requests.push(request) } } } as unknown as EngineInterface
+  await submitPhaseRequest(engine, 'Start phase 3: Title 3.')
+  expect(requests).toEqual([{ text: 'Start phase 3: Title 3.' }])
+  expect((await pane.find({ type: 'Text', text: /Item 3/ }))?.text).toContain('Item 3')
+  seen.setFile(JSON.stringify({ ...state, phase: { ...navigationState('en').phase, status: 'in_progress' } }))
+  await seen.clock.advance(3000)
+  expect((await pane.find({ type: 'Text', text: /Item 1/ }))?.text).toContain('Item 1')
+  expect(await pane.find({ type: 'Button', key: 'phase-action' })).toBeUndefined()
+  await pane.unmount()
 })

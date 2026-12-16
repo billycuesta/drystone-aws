@@ -13,6 +13,7 @@ from drystone.cli.project_snapshot import _latest_full
 from drystone.core.evidence import CollectionStatus, SnapshotManifest
 from drystone.core.files import atomic_write_text
 from drystone.logbook.store import FindingState, LogbookView, read_logbook
+from drystone.mcp.framework import reference_for_phase
 from drystone.mcp.reading import (
     _live_citation_tokens,
     _point_live_citations,
@@ -22,14 +23,16 @@ from drystone.mcp.reading import (
 from drystone.mcp.scribe.archive import TURNS
 from drystone.mcp.scribe.refusals import STATE, unresolved_item_refusals
 from drystone.mcp.scribe.storage import open_store, read_rows
-from drystone.phases.loader import get_item_title, get_phase, get_phase_title
+from drystone.phases.loader import get_item_title, get_phase, get_phase_title, list_phases
 from drystone.phases.models import CatalogError
 from drystone.phases.progress import (
     PhaseStatus,
     PointState,
+    phase_prerequisite_met,
     phases_with_later_evidence,
     summarize_phase,
 )
+from drystone.phases.review import review_counts
 from drystone.privacy.gate import PrivacyLeakError
 from drystone.project.models import ProjectLanguage, ProjectModel, resolve_project_language
 from drystone.project.snapshots import current_snapshot
@@ -113,6 +116,77 @@ def _phase(
             )
         ],
     }
+
+
+def _phases(
+    project_dir: Path, project: ProjectModel, logbook: LogbookView, *, language: ProjectLanguage
+) -> list[dict]:
+    """Project the whole catalog without changing the active-phase contract."""
+    result = []
+    for info in list_phases():
+        if not info.available:
+            result.append(
+                {
+                    "id": info.id,
+                    "number": info.number,
+                    "title": info.title,
+                    "status": "not_started",
+                    "prerequisite_met": phase_prerequisite_met(project_dir, info.id, logbook),
+                    "review_available": False,
+                    "review_progress": {"reviewed": 0, "total": 0},
+                    "pending_proposals": 0,
+                    "resolved": 0,
+                    "total": 0,
+                    "later_evidence": False,
+                    "items": [],
+                }
+            )
+            continue
+        phase = get_phase(info.id)
+        summary = summarize_phase(info.id, logbook, project_dir)
+        reviewed, total, pending_proposals = review_counts(logbook, project_dir, info.id)
+        reference = reference_for_phase(project_dir, info.id)
+        result.append(
+            {
+                **(
+                    {
+                        "framework_reference": {
+                            "framework": _safe_text(reference[0]["framework"])[:_TEXT_LIMIT],
+                            "version": _safe_text(reference[0]["version"])[:_TEXT_LIMIT],
+                        }
+                    }
+                    if reference is not None
+                    else {}
+                ),
+                "review_available": phase_prerequisite_met(project_dir, info.id, logbook)
+                and summary.status is not PhaseStatus.closed,
+                "review_progress": {"reviewed": reviewed, "total": total},
+                "pending_proposals": pending_proposals,
+                "id": info.id,
+                "number": info.number,
+                "title": get_phase_title(info.id, language),
+                "status": summary.status.value,
+                "prerequisite_met": phase_prerequisite_met(project_dir, info.id, logbook),
+                "resolved": summary.resolved_required,
+                "total": summary.total_required,
+                "later_evidence": summary.later_evidence,
+                "items": [
+                    {
+                        "id": item.id,
+                        "title": get_item_title(item.id, language),
+                        "required": item.required,
+                        "state": _item_state(
+                            state.state,
+                            active=summary.status is not PhaseStatus.closed
+                            and info.id == project.active_phase
+                            and item.id == project.active_item,
+                        ),
+                    }
+                    for item, state in zip(phase.items, summary.items, strict=True)
+                ],
+            }
+        )
+    return result
 
 
 def _scribe_notices(project_dir: Path) -> tuple[dict, int, list[str], dict]:
@@ -221,6 +295,7 @@ def build_ui_state(project_dir: Path) -> dict:
             },
             "snapshot": _snapshot(project_dir, logbook),
             "phase": _phase(project_dir, project, logbook, language=language),
+            "phases": _phases(project_dir, project, logbook, language=language),
             "phases_with_later_evidence": list(phases_with_later_evidence(project_dir, logbook)),
             "proposed_findings": [_finding_row(state) for state in proposed[:_FINDING_LIMIT]],
             "accepted_findings": [_finding_row(state) for state in accepted[:_FINDING_LIMIT]],

@@ -183,13 +183,14 @@ def snapshot_impact(
 
 
 def _latest_full(logbook: LogbookView) -> SnapshotCollected | None:
-    return next(
+    return max(
         (
             entry
-            for entry in reversed(logbook.entries)
+            for entry in logbook.entries
             if isinstance(entry, SnapshotCollected) and entry.kind == "full"
         ),
-        None,
+        key=lambda entry: (entry.captured_at or entry.ts, entry.seq),
+        default=None,
     )
 
 

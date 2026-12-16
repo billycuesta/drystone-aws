@@ -13,6 +13,16 @@ export type Phase = {
   status?: 'not_started' | 'in_progress' | 'closed'
   lastClosure?: { declaredLimitations: string[] }
 }
+export type BrowsePhase = Phase & {
+  number: number
+  status: NonNullable<Phase['status']>
+  laterEvidence?: boolean
+  prerequisiteMet?: boolean
+  reviewAvailable?: boolean
+  reviewProgress?: { reviewed: number; total: number }
+  pendingProposals?: number
+  frameworkReference?: { framework: string; version: string }
+}
 export type Finding = {
   id: string; title: string; severity: string
   basis?: 'evidence' | 'auditor_declaration'
@@ -26,6 +36,7 @@ export type UiState = {
   project: Project
   snapshot: Snapshot | null
   phase: Phase | null
+  phases?: BrowsePhase[]
   findings: Finding[]
   discardedFindings?: Finding[]
   findingsToRevalidate?: Finding[]

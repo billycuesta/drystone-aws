@@ -474,7 +474,7 @@ def test_markdown_and_text_render_same_rows_notes_and_sources():
                 (Origin("snap-1", "inventory/ec2_instances", "eu-west-1"),),
                 "collected",
             ),
-            TableRow(("ap-south-1", "AKIAABCDEFGHIJKLMNOP"), (), "collected"),
+            TableRow(("ap-south-1", "AKIAABCDEFGHIJKLMNOP"), (), "collected"),  # gitleaks:allow
         ),
         ("2 regions collected, none found: x, y",),
     )
@@ -485,7 +485,7 @@ def test_markdown_and_text_render_same_rows_notes_and_sources():
     assert "a|b" in text and "[red]x[/]" in text and "· 2 regions collected" in text
     assert "Sources: snap-1/inventory/ec2_instances@eu-west-1, us-east-1" in text
     assert md.count("us-east-1") == text.count("us-east-1") == 2
-    assert "AKIAABCDEFGHIJKLMNOP" not in md and "AKIAABCDEFGHIJKLMNOP" not in text
+    assert "AKIAABCDEFGHIJKLMNOP" not in md and "AKIAABCDEFGHIJKLMNOP" not in text  # gitleaks:allow
 
 
 def test_region_resource_matrix_keeps_global_resource_counts_as_a_note():

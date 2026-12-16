@@ -23,9 +23,9 @@ from drystone.crash.gate import PrivacyLeakError, privacy_gate
 from drystone.crash.redact import Redactor, neutralize_untrusted, redact_for_sharing
 from drystone.crash.types import CrashContext
 
-AWS_KEY = "AKIAABCDEFGHIJKLMNOP"
-AWS_KEY2 = "ASIAABCDEFGHIJKLMNOP"
-SECRET_40 = "Abcdefghij1234567890ABCDEFGHIJklmnOpqrst"
+AWS_KEY = "AKIAABCDEFGHIJKLMNOP"  # gitleaks:allow
+AWS_KEY2 = "ASIAABCDEFGHIJKLMNOP"  # gitleaks:allow
+SECRET_40 = "Abcdefghij1234567890ABCDEFGHIJklmnOpqrst"  # gitleaks:allow
 STS_TOKEN = "A" * 320
 ACCOUNT = "123456789012"
 ACCOUNT2 = "210987654321"

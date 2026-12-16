@@ -1,10 +1,18 @@
 """Global IAM collector (F2-IAM-C1).
 
-Produces the evidence keys defined in ``audit/iam-catalog.md`` ("Catálogo de
-evidencia"). All calls are global (region ``"global"``) and errors follow the
-framework rules: never partial data, never silent ``[]`` for failures.
+Produces the global IAM evidence keys: ``iam/authorization_details``,
+``iam/credential_report``, ``iam/password_policy``, ``iam/account_summary``,
+``iam/organizations_features``, ``iam/managed_policy_documents``,
+``iam/identity_providers``, ``iam/access_key_last_used``, ``iam/mfa_devices`` and
+``iam/roles``. ``iam/mfa_devices`` is ``{"virtual": [...], "by_user": {...}}``; each
+virtual device keeps only ``SerialNumber``, ``EnableDate`` and ``User`` (reduced to
+``UserName``, ``UserId`` and ``Arn``). The virtual MFA seed, the QR code and the tags
+are never stored.
 
-Key decisions taken from the catalog and the botocore model
+All calls are global (region ``"global"``) and errors follow the framework rules: never
+partial data, never silent ``[]`` for failures.
+
+Key decisions taken from the botocore model
 (``.venv/lib/python3.13/site-packages/botocore/data/iam/2010-05-08/``):
 
 - ``GetAccountAuthorizationDetails`` is called with an explicit
@@ -180,6 +188,36 @@ def _user_names(auth_data: Mapping[str, Any]) -> list[str]:
     return names
 
 
+#: Fields kept from each virtual MFA device. Base32StringSeed and QRCodePNG are
+#: secrets and Tags may carry client data, so none of the three is ever stored.
+_VIRTUAL_DEVICE_FIELDS = ("SerialNumber", "EnableDate")
+
+#: Fields kept from the ``User`` (assignee) of a virtual MFA device.
+_VIRTUAL_USER_FIELDS = ("UserName", "UserId", "Arn")
+
+
+def _virtual_device_evidence(device: Any) -> dict[str, Any] | None:
+    """Reduce one ListVirtualMFADevices entry to the evidence shape.
+
+    A present ``User`` key is always kept, reduced or as ``None`` when malformed, so the
+    facts still see an assignment and flag it. A non-object entry becomes ``None`` for the
+    same reason.
+    """
+    if not isinstance(device, Mapping):
+        return None
+    reduced: dict[str, Any] = {
+        field: device[field] for field in _VIRTUAL_DEVICE_FIELDS if device.get(field) is not None
+    }
+    if "User" in device:
+        user = device["User"]
+        reduced["User"] = (
+            {field: user[field] for field in _VIRTUAL_USER_FIELDS if user.get(field) is not None}
+            if isinstance(user, Mapping)
+            else None
+        )
+    return reduced
+
+
 def _dependency_error(
     ctx: CollectionContext,
     *,
@@ -206,7 +244,7 @@ def _dependency_error(
 
 
 class IamCollector(Collector):
-    """Collect every global IAM evidence key from the catalog."""
+    """Collect every global IAM evidence key listed in the module docstring."""
 
     service = "iam"
     scope = "global"
@@ -579,7 +617,10 @@ class IamCollector(Collector):
             virtual: list[Any] = []
             vpaginator = client.get_paginator("list_virtual_mfa_devices")
             for page in vpaginator.paginate(AssignmentStatus="Any"):
-                virtual.extend(page.get("VirtualMFADevices") or [])
+                virtual.extend(
+                    _virtual_device_evidence(device)
+                    for device in page.get("VirtualMFADevices") or []
+                )
             by_user: dict[str, list[Any]] = {}
             for user in _user_names(authorization.data):
                 devices: list[Any] = []

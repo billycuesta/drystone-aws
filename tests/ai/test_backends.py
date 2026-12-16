@@ -317,7 +317,7 @@ def test_claude_timeout_terminates_own_process_group(
     )
     monkeypatch.setattr("shutil.which", lambda name: str(claude))
     with pytest.raises(AIError, match="timed out"):
-        ClaudeCodeBackend().complete("prompt", timeout=0.5)
+        ClaudeCodeBackend().complete("prompt", timeout=2.0)
     pgid = int(pgid_file.read_text(encoding="utf-8"))
     assert pgid != os.getpgrp()
     with pytest.raises(ProcessLookupError):

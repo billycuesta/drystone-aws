@@ -103,11 +103,17 @@ def test_subscriptions_are_counted_by_protocol_and_state_across_pages():
                 {"Protocol": "other", "State": "pending", "Count": 1},
                 {"Protocol": "sqs", "State": "confirmed", "Count": 1},
             ],
+            "Destinations": [
+                {"Protocol": "email", "State": "confirmed", "Destination": "alice@example.com"},
+                {"Protocol": "email", "State": "pending", "Destination": "bob@example.com"},
+                {"Protocol": "other", "State": "pending", "Destination": None},
+                {"Protocol": "sqs", "State": "confirmed", "Destination": None},
+            ],
         },
-        {"TopicArn": PAGER, "Subscriptions": []},
+        {"TopicArn": PAGER, "Subscriptions": [], "Destinations": []},
     ]
     saved = repr([entry.data for entry in entries])
-    for private in ("alice@example.com", "bob@example.com", "sqs.example", "10.0.0.7", "Endpoint"):
+    for private in ("sqs.example", "10.0.0.7", "Endpoint", f"{ALERTS}:1"):
         assert private not in saved
 
 

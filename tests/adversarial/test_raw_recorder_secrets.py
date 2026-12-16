@@ -14,7 +14,7 @@ from drystone.audit.raw import RawApiRecorder
 from tests.collect.test_raw_recorder import recorded_client
 
 NOW = datetime(2026, 10, 11, tzinfo=UTC)
-ACCESS_KEY = "AKIAABCDEFGHIJKLMNOP"
+ACCESS_KEY = "AKIAABCDEFGHIJKLMNOP"  # gitleaks:allow
 SECRET_KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 SESSION_TOKEN = "FwoGZXIvYXdzE" * 10
 

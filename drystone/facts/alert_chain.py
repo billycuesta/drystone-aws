@@ -1,9 +1,11 @@
 """Items 9.8, 9.9 and 9.12: alert chains per event family and notification reach.
 
 Reads only the saved metric filters, metric alarms and topic subscriptions of phase 9.
-Subscriptions are counts by state; endpoints, owners and foreign names are never
-kept. A chain has four links, each judged from its own evidence: the filter pattern
-names a family event (pattern), an enabled alarm exists on the filter's metric (alarm),
+Subscriptions are counts by state, each with the minimised destination the collector
+saved (email address, masked phone number, web host name or endpoint ARN). Owners,
+subscription ARNs and foreign names are never kept. A chain has four links, each judged from
+its own evidence: the filter pattern names a family event (pattern), an enabled alarm
+exists on the filter's metric (alarm),
 the alarm has a notification action (action), and that topic has a confirmed
 subscription (subscription). A family is covered only by a chain whose pattern, alarm
 and action hold. Any missing, failed or malformed source is a declared limit, never a
@@ -199,6 +201,8 @@ class Topic:
     pending: int
     links: int
     source: RegionalCaptureEvidence | None
+    # (protocol, state, destination) per subscription; destination None when not kept.
+    destinations: tuple[tuple[str, str, str | None], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -260,6 +264,31 @@ def _alarm_rows(data: Any) -> list[Mapping] | None:
     return data
 
 
+def _destination_index(data: Any, region: str, account_id: str, partition: str) -> dict:
+    """Saved destinations per own topic ARN; a malformed item is left out, counts stay."""
+    index: dict[str, tuple[tuple[str, str, str | None], ...]] = {}
+    if not _is_sequence(data):
+        return index
+    prefix = f"arn:{partition}:sns:{region}:{account_id}:"
+    for row in data:
+        if not isinstance(row, Mapping) or not isinstance(row.get("TopicArn"), str):
+            continue
+        if not row["TopicArn"].startswith(prefix) or not _is_sequence(row.get("Destinations")):
+            continue
+        items = []
+        for item in row["Destinations"]:
+            if not isinstance(item, Mapping) or not isinstance(item.get("Protocol"), str):
+                continue
+            if not isinstance(item.get("State"), str):
+                continue
+            destination = item.get("Destination")
+            if destination is not None and not isinstance(destination, str):
+                continue
+            items.append((item["Protocol"], item["State"], destination))
+        index[row["TopicArn"]] = tuple(items)
+    return index
+
+
 def _topic_index(data: Any, region: str, account_id: str, partition: str):
     """Counts per own topic ARN; None when the listing is not a list of mappings."""
     if not _is_sequence(data) or not all(isinstance(row, Mapping) for row in data):
@@ -293,6 +322,7 @@ def _region_chains(region, sources, account_id, partition, outside, matching, li
         data[key] = value
     filters, alarms = data[FILTERS], _alarm_rows(data[ALARMS])
     topics = _topic_index(data[TOPICS], region, account_id, partition)
+    destinations = _destination_index(data[TOPICS], region, account_id, partition)
     if not _is_sequence(filters) or alarms is None or topics is None:
         for key, value in ((FILTERS, filters), (ALARMS, alarms), (TOPICS, topics)):
             if value is None or (key == FILTERS and not _is_sequence(value)):
@@ -414,6 +444,7 @@ def _region_chains(region, sources, account_id, partition, outside, matching, li
                 pending=pending,
                 links=links,
                 source=sources.get((TOPICS, region)),
+                destinations=destinations.get(arn, ()),
             )
         )
     return chains, topic_rows

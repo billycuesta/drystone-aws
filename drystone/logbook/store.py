@@ -39,6 +39,7 @@ from .models import (
     LogEntry,
     Note,
     ProposedFinding,
+    ReviewQuestion,
     SensitivityValue,
     StoreKey,
 )
@@ -91,7 +92,7 @@ class FindingState:
 
 @dataclass(frozen=True)
 class ClientQuestionState:
-    request: ClientRequest
+    request: ClientRequest | ReviewQuestion
     answer: Note | None = None
 
     @property
@@ -162,7 +163,7 @@ class LogbookView:
             if row.retracted:
                 continue
             entry = row.entry
-            if isinstance(entry, ClientRequest):
+            if isinstance(entry, (ClientRequest, ReviewQuestion)):
                 questions[entry.id] = ClientQuestionState(entry)
             elif isinstance(entry, Note) and entry.client_request_id is not None:
                 state = questions.get(entry.client_request_id)

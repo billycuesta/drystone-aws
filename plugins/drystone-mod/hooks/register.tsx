@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import type {
-  Annotations, ClientQuestion, Displayed, Finding, Item, ItemState, Phase, ProjectLanguage, Snapshot, TreatmentBasis, UiState,
+  Annotations, BrowsePhase, ClientQuestion, Displayed, Finding, Item, ItemState, Phase, ProjectLanguage, Snapshot, TreatmentBasis, UiState,
 } from '../types'
 import { projectLanguage, strings, type ModStrings } from './i18n'
 
@@ -21,6 +21,7 @@ const marker: Record<ItemState, string> = {
 type MarkedPhase = Phase & { laterEvidence?: boolean; itemRefusals?: string[] }
 type StatusUiState = UiState & {
   phase: MarkedPhase | null
+  phases?: BrowsePhase[]
   phasesWithLaterEvidence?: string[]
 }
 type ModelFallback = { sessionId: string; original: string; fallback: string; category?: string }
@@ -162,6 +163,36 @@ function parsePhase(value: unknown): MarkedPhase | null | undefined {
   }
 }
 
+function parsePhases(value: unknown): BrowsePhase[] | undefined {
+  if (!Array.isArray(value) || value.length !== 9) return undefined
+  const phases: BrowsePhase[] = []
+  for (let index = 0; index < 9; index++) {
+    const data = record(value[index])
+    const phase = parsePhase(value[index])
+    const number = count(data?.number)
+    if (!data || !phase || number !== index + 1 || phase.id !== `phase-${number}` ||
+        !phase.status || typeof data.later_evidence !== 'boolean' ||
+        !Array.isArray(data.items) || data.items.length > 30 ||
+        phase.items.length !== data.items.length) return undefined
+    if (data.prerequisite_met !== undefined && typeof data.prerequisite_met !== 'boolean') return undefined
+    const progress = record(data.review_progress)
+    const reviewed = count(progress?.reviewed)
+    const reviewTotal = count(progress?.total)
+    const pendingProposals = count(data.pending_proposals)
+    const reference = record(data.framework_reference)
+    const framework = text(reference?.framework)
+    const version = text(reference?.version)
+    phases.push({ ...phase, number, status: phase.status, prerequisiteMet: data.prerequisite_met as boolean | undefined,
+      reviewAvailable: data.review_available === true,
+      ...(reviewed !== undefined && reviewTotal !== undefined && reviewed <= reviewTotal
+        ? { reviewProgress: { reviewed, total: reviewTotal } } : {}),
+      pendingProposals,
+      ...(framework && version ? { frameworkReference: { framework, version } } : {}),
+    })
+  }
+  return phases
+}
+
 function itemLine({ state, id, title }: Item): string {
   return `${marker[state]} ${id} ${title}`
 }
@@ -196,6 +227,24 @@ function findingSections(state: UiState, copy: ModStrings) {
 }
 
 const phaseNumber = (id: string) => id.replace(/^phase-/, '')
+
+// Blocked means not started while its prerequisite (a full snapshot) is unmet.
+const prerequisiteBlocked = (phase: BrowsePhase) =>
+  phase.status === 'not_started' && phase.prerequisiteMet === false
+
+// Expects the blocked phase numbers in ascending order and at least one of them.
+function prerequisiteLine(numbers: number[], copy: ModStrings): string {
+  const first = numbers[0]
+  const last = numbers[numbers.length - 1]
+  if (numbers.length === 1) return copy.phaseNeedsSnapshot(first)
+  return last - first + 1 === numbers.length
+    ? copy.phasesNeedSnapshot(first, last) : copy.markedPhasesNeedSnapshot
+}
+
+// Omitting wait schedules a new turn when idle; wait:false injects into a running turn.
+export function submitPhaseRequest($: EngineInterface, prompt: string) {
+  return $.prompt.submit({ text: prompt })
+}
 
 function statusLine(phase: MarkedPhase | null, copy: ModStrings): string {
   return [phase?.status && copy.phaseStatus[phase.status], phase?.laterEvidence && copy.laterEvidence]
@@ -246,9 +295,25 @@ function phaseLine(state: StatusUiState, copy: ModStrings, pending?: string): st
 
 async function readState($: EngineInterface, cwd?: string): Promise<ParsedUiState | undefined> {
   try {
-    const root = cwd ?? await $.session.cwd()
-    if (!root) return undefined
-    const raw = await $.fs.read(`${root.replace(/\/$/, '')}/${STATE_FILE}`, { length: MAX_STATE_BYTES })
+    const projectsDir = await $.env.get('DRYSTONE_PROJECTS_DIR').catch(() => undefined)
+    const slug = await $.env.get('DRYSTONE_PROJECT').catch(() => undefined)
+    let statePath: string
+    if (projectsDir !== undefined && slug !== undefined) {
+      if (!projectsDir.startsWith('/') || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 64) return undefined
+      const root = await $.fs.stat(projectsDir, { resolve: true })
+      if (root.kind !== 'dir' || !root.realPath) return undefined
+      const projectPath = `${root.realPath.replace(/\/$/, '')}/${slug}`
+      const project = await $.fs.stat(`${projectsDir.replace(/\/$/, '')}/${slug}`, { resolve: true })
+      if (project.kind !== 'dir' || project.isLink || project.realPath !== projectPath) return undefined
+      statePath = `${projectPath}/${STATE_FILE}`
+      const state = await $.fs.stat(`${projectsDir.replace(/\/$/, '')}/${slug}/${STATE_FILE}`, { resolve: true })
+      if (state.kind !== 'file' || state.realPath !== statePath) return undefined
+    } else {
+      const root = cwd ?? await $.session.cwd()
+      if (!root) return undefined
+      statePath = `${root.replace(/\/$/, '')}/${STATE_FILE}`
+    }
+    const raw = await $.fs.read(statePath, { length: MAX_STATE_BYTES })
     const state = record(JSON.parse(raw))
     if (state?.version !== 1) return undefined
     const project = record(state.project)
@@ -261,7 +326,7 @@ async function readState($: EngineInterface, cwd?: string): Promise<ParsedUiStat
       parseAcceptedFinding(row) ?? parseFinding(row))
     return {
       project: { name, accountId, language: projectLanguage(project?.language) },
-      phase, snapshot: parseSnapshot(state.snapshot),
+      phase, phases: parsePhases(state.phases), snapshot: parseSnapshot(state.snapshot),
       phasesWithLaterEvidence: rows(state.phases_with_later_evidence, 9, row => {
         const id = text(row)
         return id && /^phase-[1-9]\d*$/.test(id) ? id : undefined
@@ -393,6 +458,8 @@ type Runtime = {
   notice?: Annotations
   modelFallback?: ModelFallback
   noticeAtTurnStart?: { turnId: string; notice: Annotations }
+  lastActivePhase?: string | null
+  viewedPhase?: string | null
 }
 
 async function hostPane($: EngineInterface) {
@@ -460,6 +527,13 @@ async function refresh(
   try {
     const state = await readState($, initialCwd)
     if (runtime.ended) return
+    if (state) {
+      const active = state.phase?.id ?? null
+      if (runtime.lastActivePhase !== active) {
+        runtime.viewedPhase = active
+        runtime.lastActivePhase = active
+      }
+    }
     const language = state?.project.language ?? 'en'
     await syncCommands($, runtime, language)
     if (runtime.ended) return
@@ -670,17 +744,34 @@ export const register: Register = on => {
     const view = await readDisplayed($)
     if (!view || runtime.ended) return next(e)
     const { state, modelNotice } = view
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     const copy = strings(state.project.language)
     const { proposed, accepted, discarded, markedCount, revalidationLines } = findingSections(state, copy)
+    const phases = state.phases
+    const viewed = phases && runtime.viewedPhase
+      ? phases.find(phase => phase.id === runtime.viewedPhase) : undefined
+    const browsing = phases !== undefined
+    const listed = browsing && !viewed
+    const prerequisiteWarning = `⚠ ${copy.needsFullSnapshot}`
+    const blockedNumbers = listed
+      ? (phases ?? []).filter(prerequisiteBlocked).map(phase => phase.number).sort((a, b) => a - b)
+      : []
+    // The full active-phase block carries treatment basis, live citations and closure limits.
+    // The catalog entry is intentionally smaller and is only for browsing other phases.
+    const selected = browsing ? viewed
+      ? viewed.id === state.phase?.id ? state.phase : viewed
+      : null : state.phase
     const citationRows = [...new Set([
       ...(state.phase?.items ?? []), ...state.findings,
       ...(state.findingsToRevalidate ?? []), ...(state.discardedFindings ?? []),
     ].flatMap(({ id, liveCitations }) => (liveCitations ?? []).map(token => `${id} · ${token}`)))]
       .map(line => <Text key={line} wrap="wrap">{line}</Text>)
-    const status = statusLine(state.phase, copy)
+    const status = statusLine(selected, copy)
     const otherMarks = otherMarksLine(state, copy)
-    const limits = closureLine(state.phase, copy)
+    const limits = closureLine(selected, copy)
+    const reference = browsing && viewed?.frameworkReference
+      ? `${copy.frameworkReference}: ${viewed.frameworkReference.framework} · ${viewed.frameworkReference.version}`
+      : undefined
     const questions = state.openClientQuestionCount
       ? `${copy.openQuestions}: ${state.openClientQuestionCount}` : undefined
     if (e.props.placement === 'inline' || e.props.placement === 'widget') {
@@ -689,7 +780,7 @@ export const register: Register = on => {
         `${copy.proposedFindings}: ${proposed.length}`, accepted.length && `${copy.accepted}: ${accepted.length}`,
         markedCount && `${copy.toRevalidate}: ${markedCount}`, discarded.length && `${copy.discarded}: ${discarded.length}`,
       ].filter(Boolean).join(' · ') : ''
-      const summary = [status, otherMarks, limits, questions, counts, state.phase ? checklist || copy.noItems : copy.noPhase].filter(Boolean).join(' · ')
+      const summary = [statusLine(state.phase, copy), otherMarks, closureLine(state.phase, copy), reference, questions, counts, state.phase ? checklist || copy.noItems : copy.noPhase].filter(Boolean).join(' · ')
       return (
         <Box flexDirection="column">
           {modelNotice && <Text bold wrap="truncate-end">{modelNotice}</Text>}
@@ -704,8 +795,66 @@ export const register: Register = on => {
         {status && <Text>{status}</Text>}
         {otherMarks && <Text>{otherMarks}</Text>}
         {limits && <Text>{limits}</Text>}
+        {reference && <Text>{reference}</Text>}
         {questions && <Text>{questions}</Text>}
-        {state.phase ? state.phase.items.map(item => item.required ? (
+        {browsing && viewed && <Button key="phase-list" label={copy.upPhases} plain onPress={() => {
+          runtime.viewedPhase = null
+          $.ui.invalidate('ui.render')
+        }} />}
+        {browsing && viewed && state.phase && viewed.id !== state.phase.id && (
+          <>
+            <Text>{copy.viewingPhase(viewed.number, phaseNumber(state.phase.id))}</Text>
+            <Button key="back-active-phase" label={copy.backToActive} plain onPress={() => {
+              runtime.viewedPhase = state.phase?.id ?? null
+              $.ui.invalidate('ui.render')
+            }} />
+          </>
+        )}
+        {browsing && viewed && viewed.id !== state.phase?.id && (
+          viewed.status === 'not_started' && viewed.prerequisiteMet === false
+            ? <Text color="red">{prerequisiteWarning}</Text>
+            : <Button key="phase-action" label={copy.phaseAction[viewed.status]} plain onPress={() =>
+              submitPhaseRequest($, copy.phasePrompt[viewed.status](viewed.number, viewed.title))
+            } />
+        )}
+        {browsing && viewed && viewed.status !== 'closed' && (
+          viewed.reviewAvailable === true
+            ? <Button key="automatic-phase-review" label={copy.automaticReview} plain onPress={() =>
+              submitPhaseRequest($, copy.reviewPrompt(viewed.number, viewed.title))
+            } />
+            : viewed.prerequisiteMet === false && viewed.status !== 'not_started'
+              ? <Text color="red">{prerequisiteWarning}</Text> : null
+        )}
+        {browsing && viewed?.reviewProgress && <Text>{copy.reviewProgress(
+          viewed.reviewProgress.reviewed, viewed.reviewProgress.total, viewed.pendingProposals ?? 0,
+        )}</Text>}
+        {blockedNumbers.length > 0 && (
+          <Text color="red">{`⚠ ${prerequisiteLine(blockedNumbers, copy)}`}</Text>
+        )}
+        {listed && phases?.map(phase => {
+          const summary = [
+            copy.phase(String(phase.number)), phase.title, copy.phaseStatus[phase.status],
+            copy.requiredProgress(phase.resolved, phase.total),
+            ...(phase.laterEvidence ? [copy.laterEvidence] : []),
+            ...(phase.id === state.phase?.id ? [copy.activePhase] : []),
+          ].join(' · ')
+          const blocked = prerequisiteBlocked(phase)
+          return (
+            <Button
+              key={`view-${phase.id}`}
+              label={blocked ? `${summary} · ${copy.blockedPhase}` : summary}
+              plain
+              onPress={() => {
+                runtime.viewedPhase = phase.id
+                $.ui.invalidate('ui.render')
+              }}
+            >
+              {blocked && `${summary} · `}
+              {blocked && <Text color="red">⚠</Text>}
+            </Button>
+          )
+        })}
+        {selected ? selected.items.map(item => item.required ? (
           <Box key={`item-${item.id}`}><Text>{paneItemLine(item, copy)}</Text></Box>
         ) : (
           <Box key={`item-${item.id}`} flexDirection="row" flexWrap="wrap">
@@ -716,7 +865,7 @@ export const register: Register = on => {
               <Text wrap="clip">{copy.optionalSuffix}</Text>
             </Box>
           </Box>
-        )) : <Text>{copy.noPhase}</Text>}
+        )) : !listed && <Text>{copy.noPhase}</Text>}
         {state.phase && proposed.length > 0 && <Text>{copy.proposedFindings}</Text>}
         {state.phase && proposed.map(finding => <Text>{findingLine(finding, copy)}</Text>)}
         {revalidationLines.length > 0 && <Text>{copy.findingsToRevalidate}</Text>}

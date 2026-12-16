@@ -3,6 +3,257 @@
 from drystone.facts.labels import INVENTORY_LABELS
 
 _EN = {
+    "review.closed": "Reopen the phase before reviewing it.",
+    "review.procedure": (
+        "Automatic phase review for {phase}. Pending items: {items}\n"
+        "Use only captured evidence; never call AWS. Skip items addressed by the auditor. "
+        "Save each treatment immediately with review_item_propose and cite collected snapshot "
+        "evidence for evidence-based conclusions. For what AWS cannot show, leave an open "
+        "question as a limitation, not an invented answer. Every treatment is an assistant "
+        "proposal until the auditor confirms it. Never give a compliance verdict. Write in "
+        "the project language; cite framework controls by prefixed id only, and do not "
+        "treat a framework reference as client evidence. Do not claim a framework reference "
+        "exists unless one was loaded."
+    ),
+    "review.error": "Automatic phase review could not proceed: {reason}",
+    "review.confirmation.required": "requires auditor confirmation",
+    "review.item.stale": "Proposal changed; request the decision again",
+    "review.relation.stale": "Relation changed; request the decision again",
+    "review.reason.outside the review focus": "outside the review focus",
+    "review.reason.a proposed finding lacks cited collected evidence": (
+        "a proposed finding lacks cited collected evidence; accept it with finding_accept"
+    ),
+    "review.reason.no review run is open for this phase": "no review run is open for this phase",
+    "review.focus.annex": "Items outside the review focus: {ids}",
+    "review.focus": (
+        "Review focus (evidence types: {evidence}; resources: {resources}). Item and finding "
+        "proposals use this focus; a control with its own review focus limits only its "
+        "relations to that focus."
+    ),
+    "framework.reason.evidence_type": "unknown Drystone evidence type",
+    "framework.reason.renamed": (
+        'pre-rename field; load the reference again with "controls" instead of "requirements"'
+    ),
+    "framework.resource_warning": (
+        "Warning: resource ids not found in the current full snapshot: {ids}."
+    ),
+    "review.confirmation.declined": "Declined by the auditor: nothing was executed or applied.",
+    "review.reason.invalid": "invalid review request",
+    "review.reason.full snapshot required": "phase requires a readable full snapshot",
+    "review.reason.phase is not in progress": "phase is not in progress",
+    "review.reason.unknown phase item": "unknown phase item",
+    "review.reason.item already addressed by the auditor": "item already addressed by the auditor",
+    "review.reason.item already addressed": "item already addressed",
+    "review.reason.item already proposed or rejected": "item already proposed or rejected",
+    "review.reason.item already proposed, rejected or questioned": (
+        "item already proposed, rejected or questioned"
+    ),
+    "review.reason.item requires collected snapshot evidence": (
+        "item requires collected snapshot evidence"
+    ),
+    "review.reason.a limitation or not applicable proposal cannot claim evidence": (
+        "a limitation or not applicable proposal cannot claim evidence"
+    ),
+    "review.reason.proposal changed": "proposal changed",
+    "review.reason.finding proposal changed": "finding proposal changed",
+    "review.reason.relation changed": "relation changed",
+    "review.reason.review changed": "review changed",
+    "review.reason.finding requires collected snapshot evidence": (
+        "finding requires collected snapshot evidence"
+    ),
+    "review.reason.question and reason are required": "question and reason are required",
+    "review.reason.no matching framework reference for this review run": (
+        "no matching framework reference for this review run"
+    ),
+    "review.reason.pending proposal of an ended review run: the framework reference changed; "
+    "reject it now or accept it in a new review run": (
+        "pending proposal of an ended review run: the framework reference changed; reject it "
+        "now or accept it in a new review run"
+    ),
+    "review.reason.framework reference changed during review": (
+        "framework reference changed during review"
+    ),
+    "review.reason.run annex already recorded": "run annex already recorded",
+    "review.reason.annex already recorded for this run": "annex already recorded for this run",
+    "review.reason.annex must list each unreviewed framework control id exactly once": (
+        "annex must list each unreviewed framework control id exactly once"
+    ),
+    "review.reason.unknown framework control id in loaded reference": (
+        "unknown framework control id in loaded reference"
+    ),
+    "review.reason.explanation is required": "explanation is required",
+    "review.reason.framework control already proposed in this run": (
+        "framework control already proposed in this run"
+    ),
+    "review.reason.relation needs valid phase item or finding ids": (
+        "relation needs valid phase item or finding ids"
+    ),
+    "review.reason.finding must be proposed or accepted in this phase": (
+        "finding must be proposed or accepted in this phase"
+    ),
+    "review.reason.contradicted relation requires a proposed or accepted finding": (
+        "contradicted relation requires a proposed or accepted finding"
+    ),
+    "review.reason.supported relation requires cited collected AWS evidence": (
+        "supported relation requires cited collected AWS evidence"
+    ),
+    "review.saved": "Assistant proposal saved for {item}: {proposal}",
+    "review.missing": "Proposal is no longer pending; request the review again.",
+    "review.accept": "accept",
+    "review.reject": "reject",
+    "review.confirm": (
+        "Confirm {action} for assistant proposal {item}? Basis: {basis}. {detail}\n"
+        "Reference: {reference}"
+    ),
+    "review.accepted": "Auditor confirmed treatment of {item}.",
+    "review.rejected": "Auditor rejected proposal for {item}; item remains pending.",
+    "review.run.instructions": (
+        "Record AWS evidence gaps with review_item_question, not an item treatment. "
+        "Record cited observations with review_finding_propose; they remain proposed findings. "
+        "Finish with review_run_summary; offer auditor-confirmed review_run_accept_all or "
+        "review_run_reject_all, or individual decisions. Never decide for the auditor. "
+        "No framework reference may be loaded or replaced while this run is open: the run "
+        "closes when every proposal is decided or the auditor ends it with review_run_end. "
+        "After an ended focused run, if the reference changed, its pending proposals can be "
+        "rejected now or accepted in a new review run."
+    ),
+    "review.run.question_saved": "Open question saved for {item}: {question}",
+    "review.run.finding_saved": "Proposed finding saved: {finding}",
+    "review.run.summary": (
+        "Automatic phase review for {phase}\nPending: {pending}\nAccepted: {accepted}\n"
+        "Rejected: {rejected}\nAuditor-addressed items: {auditor}\nOpen questions: {questions}"
+    ),
+    "review.run.confirm": (
+        "Confirm {action} all pending proposals for {phase}?\n{proposals}\nReference: {reference}"
+    ),
+    "review.run.empty": "No pending proposals in this phase review.",
+    "review.run.stale": "Review changed; request the decision again.",
+    "review.run.decided": "Auditor confirmed the decision for {count} proposals.",
+    "review.run.rejection_reason": "Rejected by auditor in whole-run review",
+    "review.run.retry_confirm": (
+        "Permit a new assistant proposal for rejected item {item}? Reference: {reference}"
+    ),
+    "review.run.retry_saved": "The auditor authorized a new proposal for {item}.",
+    "review.relation.instructions": (
+        "Consult each framework control with framework_control; propose each related one with "
+        "review_relation_propose (supported, contradicted or not_determinable). "
+        "Cite phase item and finding ids, not framework text as evidence. "
+        "A contradiction needs a proposed or accepted finding. Record unrelated ids only "
+        "with review_annex_record once per run. Relations are proposals until auditor-confirmed. "
+        "Never issue a compliance verdict."
+    ),
+    "review.relation.reference": "Loaded framework reference: {framework}, {version}. IDs: {ids}",
+    "review.relation.saved": "Assistant relation proposed for {requirement}.",
+    "review.relation.annex_saved": "Framework controls not reviewed (ids only): {ids}",
+    "review.relation.missing": "Relation is no longer pending in this run.",
+    "review.relation.confirm": (
+        "Confirm {action} relation {requirement}? State: {state}; explanation: "
+        "{explanation}. Reference: {reference}"
+    ),
+    "review.relation.decided": "Auditor confirmed the relation decision for {requirement}.",
+    "review.relation.summary": (
+        "Relations pending: {pending}\nRelations accepted: {accepted}\n"
+        "Relations rejected: {rejected}\nFramework controls not reviewed (ids only): {annex}"
+    ),
+    "framework.dialog": (
+        "Framework reference for this phase (not client evidence). {existing}\n"
+        "Expected format and synthetic example:\n{schema}\n{focus_rule}\n"
+        "Choose replace with a local JSON path, reuse, or without to continue."
+    ),
+    "framework.focus_rule": (
+        "Focus rule: item and finding proposals use the top-level review_focus; a control "
+        "with its own review_focus limits only its relations to that focus."
+    ),
+    "framework.open_run_refused": (
+        "Framework reference not loaded or replaced: a review run is open for this phase. "
+        "Finish it (every proposal decided) or end it with review_run_end, then load the "
+        "reference and start a new automatic phase review."
+    ),
+    "review.run.end_confirm": (
+        "End the open review run for this phase? Undecided proposals stay pending and can "
+        "still be decided. Afterwards a framework reference may be loaded and a new "
+        "automatic phase review started."
+    ),
+    "review.run.ended": "Review run ended. Undecided proposals stay pending.",
+    "review.run.none_open": "No review run is open for this phase.",
+    "framework.existing": "A reference is already loaded; reuse or replace it.",
+    "framework.missing": "No reference is loaded.",
+    "framework.mismatch": (
+        "Framework reference {framework} version {version} differs from project framework "
+        "{expected}. Load anyway?"
+    ),
+    "framework.without": "Continuing without a framework reference.",
+    "framework.reused": "Existing framework reference reused.",
+    "framework.loaded": "Framework reference loaded.",
+    "framework.error": (
+        "Invalid framework reference at {path} (framework control id: {requirement_id}): {reason}."
+    ),
+    "framework.reason.object": "expected an object",
+    "framework.reason.unknown": "unknown field",
+    "framework.reason.required": "required field missing",
+    "framework.reason.nonempty": "expected a non-empty string",
+    "framework.reason.nonempty_list": "expected a non-empty list",
+    "framework.reason.duplicate": "duplicate id",
+    "framework.reason.string": "expected a string",
+    "framework.reason.list": "expected a list",
+    "framework.reason.missing": "no saved reference",
+    "framework.reason.replace": "saved reference is invalid; replace it with a valid JSON file",
+    "framework.write_failed": "Framework reference could not be saved; nothing was loaded.",
+    "framework.reason.unreadable": "unreadable file",
+    "framework.reason.empty": "empty file",
+    "framework.reason.oversized": "file exceeds 2 MB",
+    "framework.reason.invalid": "invalid JSON or unreadable file",
+    "framework.none": "No framework reference is loaded; do not answer from memory.",
+    "framework.no_match": "No matching framework control in the loaded reference.",
+    "framework.invalid_query": "Enter a non-empty query and a valid page and page size.",
+    "framework.label": (
+        "Framework reference (not client evidence): {framework}, version {version}, phase {phase}"
+    ),
+    "transfer.gpg_missing": "gpg is not installed",
+    "transfer.gpg_failed": "gpg encryption/decryption failed",
+    "transfer.not_passphrase_encrypted": "The file is not a passphrase-encrypted snapshot export",
+    "transfer.capture_time_invalid": "A snapshot's capture time is invalid or in the future",
+    "transfer.no_finished_full": "No finished full evidence snapshot",
+    "transfer.inventory_missing": "Linked inventory is missing",
+    "transfer.duplicate_records": "Duplicate snapshot records",
+    "transfer.unfinished": "Snapshot is unfinished or unsafe",
+    "transfer.integrity_failed": "Snapshot integrity failed",
+    "transfer.role_mismatch": "Snapshot role mismatch",
+    "transfer.identity_mismatch": "Snapshot identity mismatch",
+    "transfer.output_exists": "Output already exists: {path}",
+    "transfer.pack_failed": "Cannot pack snapshot",
+    "transfer.unsafe_file": "Unsafe snapshot file",
+    "transfer.unsafe_path": "Unsafe archive path",
+    "transfer.invalid_descriptor": "Invalid descriptor",
+    "transfer.invalid_archive": "Invalid archive format (plain tar required)",
+    "transfer.outside_layout": "File outside snapshot layout",
+    "transfer.unsafe_entry": "Unsafe archive entry",
+    "transfer.archive_limit": "Archive limit exceeded",
+    "transfer.duplicate_entry": "Duplicate archive entry",
+    "transfer.unsupported_descriptor": "Unsupported descriptor",
+    "transfer.account_partition_mismatch": "Account or partition mismatch",
+    "transfer.invalid_list": "Invalid snapshot list",
+    "transfer.folder_mismatch": "Snapshot folders mismatch",
+    "transfer.invalid_record": "Invalid snapshot record",
+    "transfer.invalid_name": "Invalid snapshot name",
+    "transfer.descriptor_mismatch": "Snapshot descriptor mismatch",
+    "transfer.invalid_role": "Invalid snapshot role",
+    "transfer.family_mismatch": "Snapshot family mismatch",
+    "transfer.regions_mismatch": "Regions mismatch",
+    "transfer.invalid_logbook": "Invalid logbook",
+    "transfer.unsafe_directory": "Unsafe snapshots directory",
+    "transfer.name_conflict": "Snapshot name conflict",
+    "transfer.export_success": "Snapshot export: {path}",
+    "transfer.import_success": "Imported: {imported}; already present: {skipped}",
+    "transfer.invalid_target": "Choose an existing project or --new, not both",
+    "transfer.invalid_project_name": "Invalid imported project name",
+    "transfer.project_exists": "Project {name} already exists",
+    "transfer.project_creation_failed": "Imported project could not be created",
+    "transfer.imported_project": (
+        "Imported project: capture on the computer with access and import the new snapshot here; "
+        "AWS capture, retry and live checks are unavailable."
+    ),
+    "transfer.imported_status": "Imported project (offline; capture on the computer with access).",
     "exposure.count.undetermined": "not determined",
     "compute.outside_inventory": (
         "Enabled-region inventory outside the confirmed scope ({regions} regions): "
@@ -127,10 +378,11 @@ _EN = {
     ),
     "alert.filters.topic": "Filters: exact region only. Filters change rows only.",
     "alert.limits.topic": (
-        "Limits: subscriptions are counted by state only; endpoints, owners and foreign "
-        "topic names are never read or shown. Topics of other accounts are not "
-        "inventoried. A confirmed subscription does not show that anyone reads the "
-        "messages. This item proposes no findings."
+        "Limits: subscriptions are counted by state. Each one shows its protocol and minimised "
+        "destination: the address, the last four digits of a phone number, the web host name or "
+        "the endpoint ARN. Owners, subscription ARNs, URL paths, queries and user information "
+        "are never shown. Topics of other accounts are not inventoried. A confirmed subscription "
+        "does not show that anyone reads the messages. This item proposes no findings."
     ),
     "alert.lead.notice": (
         "Leads only, not findings: security contact and response procedure are process "
@@ -163,6 +415,11 @@ _EN = {
         "Topic | {region} | {name} | {confirmed_label}={confirmed} | "
         "{pending_label}={pending} | alarm links: {links} | {flags}"
     ),
+    "alert.row.destination": (
+        "Destination | {region} | {name} | protocol {protocol} | {state} | {destination}"
+    ),
+    "alert.destination.none": "not kept",
+    "alert.destination.unknown": "unknown",
     "alert.row.outside": (
         "Alarm action | {region} | outside the inventory (another account, another region "
         "or not SNS): {count}"
@@ -3623,6 +3880,285 @@ _EN = {
 }
 
 _ES = {
+    "review.closed": "Reabra la fase antes de revisarla.",
+    "review.procedure": (
+        "Revisión automática de {phase}. Pending items: {items}\n"
+        "Use solo evidencia capturada; nunca llame a AWS. "
+        "Omita los puntos tratados por el auditor. "
+        "Guarde cada tratamiento inmediatamente mediante review_item_propose y cite evidencia "
+        "del snapshot para conclusiones basadas en evidencia. Para lo que AWS no puede mostrar, "
+        "deje una pregunta abierta como limitación, sin inventar respuestas. Cada tratamiento "
+        "es una propuesta del asistente hasta que lo confirme el auditor. No emita un veredicto "
+        "de cumplimiento. Escriba en el idioma del proyecto; cite controles normativos solo "
+        "por identificador con prefijo y nunca trate la referencia normativa como evidencia "
+        "del cliente. No afirme que existe una referencia normativa si no se ha cargado."
+    ),
+    "review.error": "No se pudo continuar la revisión automática: {reason}",
+    "review.confirmation.required": "requiere confirmación del auditor",
+    "review.item.stale": "La propuesta cambió; solicite la decisión de nuevo",
+    "review.relation.stale": "La relación cambió; solicite la decisión de nuevo",
+    "review.reason.outside the review focus": "fuera del enfoque de revisión",
+    "review.reason.a proposed finding lacks cited collected evidence": (
+        "un hallazgo propuesto no cita evidencia recogida; acéptelo con finding_accept"
+    ),
+    "review.reason.no review run is open for this phase": (
+        "no hay ejecución de revisión abierta para esta fase"
+    ),
+    "review.focus.annex": "Elementos fuera del enfoque de revisión: {ids}",
+    "review.focus": (
+        "Enfoque de revisión (tipos de evidencia: {evidence}; recursos: {resources}). Las "
+        "propuestas de elementos y de hallazgos usan este enfoque; un control con enfoque "
+        "propio limita solo sus relaciones a ese enfoque."
+    ),
+    "framework.reason.evidence_type": "tipo de evidencia de Drystone desconocido",
+    "framework.reason.renamed": (
+        'campo anterior; cargue la referencia de nuevo con "controls" en lugar de "requirements"'
+    ),
+    "framework.resource_warning": (
+        "Aviso: identificadores de recurso no encontrados en el snapshot completo actual: {ids}."
+    ),
+    "review.confirmation.declined": "Rechazado por el auditor: no se ejecutó ni aplicó nada.",
+    "review.reason.invalid": "solicitud de revisión inválida",
+    "review.reason.full snapshot required": "la fase requiere un snapshot completo legible",
+    "review.reason.phase is not in progress": "la fase no está en curso",
+    "review.reason.unknown phase item": "punto de fase desconocido",
+    "review.reason.item already addressed by the auditor": "punto ya tratado por el auditor",
+    "review.reason.item already addressed": "punto ya tratado",
+    "review.reason.item already proposed or rejected": "punto ya propuesto o rechazado",
+    "review.reason.item already proposed, rejected or questioned": (
+        "punto ya propuesto, rechazado o consultado"
+    ),
+    "review.reason.item requires collected snapshot evidence": (
+        "el punto requiere evidencia capturada del snapshot"
+    ),
+    "review.reason.a limitation or not applicable proposal cannot claim evidence": (
+        "una propuesta de limitación o no aplicable no puede alegar evidencia"
+    ),
+    "review.reason.proposal changed": "la propuesta cambió",
+    "review.reason.finding proposal changed": "la propuesta de hallazgo cambió",
+    "review.reason.relation changed": "la relación cambió",
+    "review.reason.review changed": "la revisión cambió",
+    "review.reason.finding requires collected snapshot evidence": (
+        "el hallazgo requiere evidencia capturada del snapshot"
+    ),
+    "review.reason.question and reason are required": "se requieren pregunta y motivo",
+    "review.reason.no matching framework reference for this review run": (
+        "no hay referencia normativa correspondiente a esta ejecución"
+    ),
+    "review.reason.pending proposal of an ended review run: the framework reference changed; "
+    "reject it now or accept it in a new review run": (
+        "propuesta pendiente de una ejecución terminada: la referencia normativa cambió; "
+        "recházela ahora o acéptela en una nueva ejecución de revisión"
+    ),
+    "review.reason.framework reference changed during review": (
+        "la referencia normativa cambió durante la revisión"
+    ),
+    "review.reason.run annex already recorded": "el anexo de esta ejecución ya está registrado",
+    "review.reason.annex already recorded for this run": (
+        "el anexo ya está registrado para esta ejecución (código: already_recorded)"
+    ),
+    "review.reason.annex must list each unreviewed framework control id exactly once": (
+        "el anexo debe listar cada identificador de control normativo no revisado una sola vez"
+    ),
+    "review.reason.unknown framework control id in loaded reference": (
+        "identificador de control normativo desconocido en la referencia cargada (código: unknown)"
+    ),
+    "review.reason.explanation is required": "se requiere una explicación",
+    "review.reason.framework control already proposed in this run": (
+        "el control normativo ya fue propuesto en esta ejecución"
+    ),
+    "review.reason.relation needs valid phase item or finding ids": (
+        "la relación requiere identificadores válidos de puntos o hallazgos de la fase"
+    ),
+    "review.reason.finding must be proposed or accepted in this phase": (
+        "el hallazgo debe estar propuesto o aceptado en esta fase"
+    ),
+    "review.reason.contradicted relation requires a proposed or accepted finding": (
+        "la relación contradicha requiere un hallazgo propuesto o aceptado "
+        "(código: finding_required)"
+    ),
+    "review.reason.supported relation requires cited collected AWS evidence": (
+        "la relación respaldada requiere evidencia de AWS capturada y citada"
+    ),
+    "review.saved": "Propuesta del asistente guardada para {item}: {proposal}",
+    "review.missing": "La propuesta ya no está pendiente; solicite la revisión de nuevo.",
+    "review.accept": "aceptar",
+    "review.reject": "rechazar",
+    "review.confirm": (
+        "¿Confirma {action} la propuesta del asistente para {item}? Base: {basis}. {detail}\n"
+        "Referencia: {reference}"
+    ),
+    "review.accepted": "El auditor confirmó el tratamiento de {item}.",
+    "review.rejected": "El auditor rechazó la propuesta para {item}; el punto sigue pendiente.",
+    "review.run.instructions": (
+        "Registre lo que la evidencia de AWS no puede determinar con review_item_question, "
+        "sin inventar un tratamiento. Registre las observaciones citadas con "
+        "review_finding_propose; siguen siendo hallazgos propuestos. Termine con "
+        "review_run_summary; ofrezca review_run_accept_all o review_run_reject_all con "
+        "confirmación del auditor, o decisiones individuales. Nunca decida por el auditor. "
+        "No se puede cargar ni sustituir una referencia normativa mientras esta ejecución esté "
+        "abierta: la ejecución se cierra cuando todas las propuestas están decididas o cuando "
+        "el auditor la termina con review_run_end. Tras una ejecución enfocada terminada, si la "
+        "referencia cambió, sus propuestas pendientes pueden rechazarse ahora o aceptarse en una "
+        "nueva ejecución de revisión."
+    ),
+    "review.run.question_saved": "Pregunta abierta guardada para {item}: {question}",
+    "review.run.finding_saved": "Hallazgo propuesto guardado: {finding}",
+    "review.run.summary": (
+        "Revisión automática de {phase}\nPendientes: {pending}\nAceptadas: {accepted}\n"
+        "Rechazadas: {rejected}\nPuntos tratados por el auditor: {auditor}\n"
+        "Preguntas abiertas: {questions}"
+    ),
+    "review.run.confirm": (
+        "¿Confirma {action} todas las propuestas pendientes de {phase}?\n{proposals}\n"
+        "Referencia: {reference}"
+    ),
+    "review.run.empty": "No hay propuestas pendientes en esta revisión de fase.",
+    "review.run.stale": "La revisión cambió; solicite la decisión de nuevo.",
+    "review.run.decided": "El auditor confirmó la decisión para {count} propuestas.",
+    "review.run.rejection_reason": "Rechazada por el auditor en la revisión integral",
+    "review.run.retry_confirm": (
+        "¿Permite una nueva propuesta del asistente para el punto rechazado {item}? "
+        "Referencia: {reference}"
+    ),
+    "review.run.retry_saved": "El auditor autorizó una nueva propuesta para {item}.",
+    "review.relation.instructions": (
+        "Consulte cada control normativo con framework_control; proponga cada control "
+        "normativo relacionado "
+        "con review_relation_propose (supported, contradicted o not_determinable). "
+        "Cite identificadores de puntos y hallazgos, no el texto normativo como evidencia. "
+        "Una contradicción requiere un hallazgo propuesto o aceptado. Registre solo los "
+        "identificadores no relacionados con review_annex_record una vez por ejecución. "
+        "Las relaciones son propuestas hasta que las confirme el auditor. "
+        "Nunca emita un veredicto de cumplimiento."
+    ),
+    "review.relation.reference": "Referencia normativa cargada: {framework}, {version}. IDs: {ids}",
+    "review.relation.saved": "Relación propuesta por el asistente para {requirement}.",
+    "review.relation.annex_saved": "Controles normativos no revisados (solo ids): {ids}",
+    "review.relation.missing": "La relación ya no está pendiente en esta ejecución.",
+    "review.relation.confirm": (
+        "¿Confirma {action} la relación {requirement}? Estado: {state}; explicación: "
+        "{explanation}. Referencia: {reference}"
+    ),
+    "review.relation.decided": "El auditor confirmó la decisión para {requirement}.",
+    "review.relation.summary": (
+        "Relaciones pendientes: {pending}\nRelaciones aceptadas: {accepted}\n"
+        "Relaciones rechazadas: {rejected}\nControles normativos no revisados (solo ids): {annex}"
+    ),
+    "framework.dialog": (
+        "Referencia normativa de esta fase (no evidencia del cliente). {existing}\n"
+        "Formato esperado y ejemplo sintético:\n{schema}\n{focus_rule}\n"
+        "Elija replace con la ruta de un JSON local, reuse o without para continuar."
+    ),
+    "framework.focus_rule": (
+        "Regla de enfoque: las propuestas de elementos y de hallazgos usan el review_focus de "
+        "nivel superior; un control con su propio review_focus limita solo sus relaciones a "
+        "ese enfoque."
+    ),
+    "framework.open_run_refused": (
+        "Referencia normativa no cargada ni sustituida: hay una ejecución de revisión abierta "
+        "para esta fase. Complétela (todas las propuestas decididas) o ciérrela con "
+        "review_run_end, y después cargue la referencia e inicie una nueva revisión automática "
+        "de fase."
+    ),
+    "review.run.end_confirm": (
+        "¿Terminar la ejecución de revisión abierta para esta fase? Las propuestas sin decidir "
+        "siguen pendientes y pueden decidirse. Después podrá cargarse una referencia normativa "
+        "e iniciarse una nueva revisión automática de fase."
+    ),
+    "review.run.ended": (
+        "Ejecución de revisión terminada. Las propuestas sin decidir siguen pendientes."
+    ),
+    "review.run.none_open": "No hay ejecución de revisión abierta para esta fase.",
+    "framework.existing": "Ya hay una referencia cargada; puede reutilizarla o sustituirla.",
+    "framework.missing": "No hay referencia cargada.",
+    "framework.mismatch": (
+        "La referencia normativa {framework} versión {version} difiere del marco del proyecto "
+        "{expected}. ¿Cargarla igualmente?"
+    ),
+    "framework.without": "Se continúa sin referencia normativa.",
+    "framework.reused": "Referencia normativa existente reutilizada.",
+    "framework.loaded": "Referencia normativa cargada.",
+    "framework.error": (
+        "Referencia normativa inválida en {path} "
+        "(id del control normativo: {requirement_id}): {reason}."
+    ),
+    "framework.reason.object": "se esperaba un objeto",
+    "framework.reason.unknown": "campo desconocido",
+    "framework.reason.required": "falta un campo obligatorio",
+    "framework.reason.nonempty": "se esperaba una cadena no vacía",
+    "framework.reason.nonempty_list": "se esperaba una lista no vacía",
+    "framework.reason.duplicate": "id duplicado",
+    "framework.reason.string": "se esperaba una cadena",
+    "framework.reason.list": "se esperaba una lista",
+    "framework.reason.missing": "no hay referencia guardada",
+    "framework.reason.replace": (
+        "la referencia guardada no es válida; sustitúyela por un JSON válido"
+    ),
+    "framework.write_failed": "No se pudo guardar la referencia normativa; no se cargó nada.",
+    "framework.reason.unreadable": "archivo ilegible",
+    "framework.reason.empty": "archivo vacío",
+    "framework.reason.oversized": "el archivo supera 2 MB",
+    "framework.reason.invalid": "JSON inválido o archivo ilegible",
+    "framework.none": "No hay referencia normativa cargada; no responda de memoria.",
+    "framework.no_match": "Ningún control normativo coincide en la referencia cargada.",
+    "framework.invalid_query": "Introduzca una consulta no vacía, una página y un tamaño válidos.",
+    "framework.label": (
+        "Referencia normativa (no evidencia del cliente): {framework}, versión {version}, "
+        "fase {phase}"
+    ),
+    "transfer.gpg_missing": "gpg no está instalado",
+    "transfer.gpg_failed": "Falló el cifrado/descifrado gpg",
+    "transfer.not_passphrase_encrypted": (
+        "El archivo no es una exportación de snapshot cifrada con contraseña"
+    ),
+    "transfer.capture_time_invalid": (
+        "La hora de captura de un snapshot no es válida o está en el futuro"
+    ),
+    "transfer.no_finished_full": "No hay snapshot de evidencia completo",
+    "transfer.inventory_missing": "Falta el inventario vinculado",
+    "transfer.duplicate_records": "Registros de snapshot duplicados",
+    "transfer.unfinished": "Snapshot incompleto o inseguro",
+    "transfer.integrity_failed": "Falló la integridad del snapshot",
+    "transfer.role_mismatch": "Rol del snapshot incorrecto",
+    "transfer.identity_mismatch": "Identidad del snapshot incorrecta",
+    "transfer.output_exists": "El archivo de salida ya existe: {path}",
+    "transfer.pack_failed": "No se puede empaquetar el snapshot",
+    "transfer.unsafe_file": "Archivo inseguro en el snapshot",
+    "transfer.unsafe_path": "Ruta insegura en el archivo",
+    "transfer.invalid_descriptor": "Descriptor inválido",
+    "transfer.invalid_archive": "Formato de archivo inválido (se requiere tar sin compresión)",
+    "transfer.outside_layout": "Archivo fuera del snapshot",
+    "transfer.unsafe_entry": "Entrada insegura en el archivo",
+    "transfer.archive_limit": "Límite del archivo excedido",
+    "transfer.duplicate_entry": "Entrada duplicada",
+    "transfer.unsupported_descriptor": "Descriptor no compatible",
+    "transfer.account_partition_mismatch": "Cuenta o partición incorrecta",
+    "transfer.invalid_list": "Lista de snapshots inválida",
+    "transfer.folder_mismatch": "Carpetas de snapshots incorrectas",
+    "transfer.invalid_record": "Registro de snapshot inválido",
+    "transfer.invalid_name": "Nombre de snapshot inválido",
+    "transfer.descriptor_mismatch": "Descriptor del snapshot incorrecto",
+    "transfer.invalid_role": "Rol del snapshot inválido",
+    "transfer.family_mismatch": "Familia de snapshots incorrecta",
+    "transfer.regions_mismatch": "Regiones incorrectas",
+    "transfer.invalid_logbook": "Bitácora inválida",
+    "transfer.unsafe_directory": "Carpeta de snapshots insegura",
+    "transfer.name_conflict": "Conflicto de nombre de snapshot",
+    "transfer.export_success": "Exportación de snapshot: {path}",
+    "transfer.import_success": "Importados: {imported}; ya presentes: {skipped}",
+    "transfer.invalid_target": "Elige un proyecto existente o --new, no ambos",
+    "transfer.invalid_project_name": "Nombre de proyecto importado inválido",
+    "transfer.project_exists": "El proyecto {name} ya existe",
+    "transfer.project_creation_failed": "No se pudo crear el proyecto importado",
+    "transfer.imported_project": (
+        "Proyecto importado: haz la captura en el equipo con acceso e importa aquí "
+        "el nuevo snapshot; la captura, los reintentos y las consultas en vivo a AWS "
+        "no están disponibles."
+    ),
+    "transfer.imported_status": (
+        "Proyecto importado (sin conexión; captura en el equipo con acceso)."
+    ),
     "exposure.count.undetermined": "no determinado",
     "compute.outside_inventory": (
         "El inventario fuera del alcance confirmado en las regiones habilitadas "
@@ -3757,8 +4293,10 @@ _ES = {
     ),
     "alert.filters.topic": "Filtros: solo región exacta. Los filtros solo cambian las filas.",
     "alert.limits.topic": (
-        "Límites: las suscripciones se cuentan solo por estado; los extremos, "
-        "propietarios y nombres de temas de otras cuentas nunca se leen ni se muestran. "
+        "Límites: las suscripciones se cuentan por estado. Cada una muestra su protocolo y "
+        "su destino minimizado: la dirección, los últimos cuatro dígitos de un teléfono, el "
+        "nombre de host web o el ARN del extremo. Propietarios, ARN de suscripción, rutas, "
+        "consultas y datos de usuario de las URL nunca se muestran. "
         "Los temas de otras cuentas no están inventariados. Una suscripción confirmada no "
         "demuestra que alguien lea los mensajes. Este punto no propone hallazgos."
     ),
@@ -3796,6 +4334,11 @@ _ES = {
         "Tema | {region} | {name} | {confirmed_label}={confirmed} | "
         "{pending_label}={pending} | alarmas vinculadas: {links} | {flags}"
     ),
+    "alert.row.destination": (
+        "Destino | {region} | {name} | protocolo {protocol} | {state} | {destination}"
+    ),
+    "alert.destination.none": "no conservado",
+    "alert.destination.unknown": "desconocido",
     "alert.row.outside": (
         "Acción de alarma | {region} | fuera del inventario (otra cuenta, otra región o "
         "no SNS): {count}"
@@ -8358,6 +8901,16 @@ _TRANSLATIONS = {"es": _ES}
 def engine_text(key: str, language: str = "en", /, **values: object) -> str:
     """Render a text template without translating any substituted values."""
     return _TRANSLATIONS.get(language, {}).get(key, _EN[key]).format(**values)
+
+
+def review_refusal(error: Exception, language: str) -> str:
+    """Use only engine-owned bilingual reasons; never expose raw exception text."""
+    key = f"review.reason.{error}"
+    if "requires a readable full snapshot" in str(error):
+        key = "review.reason.full snapshot required"
+    if key not in _EN or key not in _ES:
+        key = "review.reason.invalid"
+    return engine_text("review.error", language, reason=engine_text(key, language))
 
 
 def inventory_resource_type(key: str, language: str) -> str:

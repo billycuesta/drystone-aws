@@ -90,6 +90,10 @@ def register_region_confirmation(
                     _STALE if ctx.request_state else "No inventory is awaiting region confirmation."
                 )
             project = load_project(slug, base=root)
+            if project.imported:
+                return engine_text(
+                    "transfer.imported_project", resolve_project_language(project.language)
+                )
         except (OSError, ValueError):
             return _UNAVAILABLE
         if not isinstance(job.result, InventoryResult):
@@ -154,6 +158,10 @@ def register_region_confirmation(
         ) == _scope(decision.project)
 
     def save(decision: _Decision, response: _RegionReply) -> str:
+        if decision.project.imported:
+            return engine_text(
+                "transfer.imported_project", resolve_project_language(decision.project.language)
+            )
         proposal = decision.job.result
         if not isinstance(proposal, InventoryResult):
             return _UNAVAILABLE

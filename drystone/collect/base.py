@@ -3,7 +3,7 @@
 The only output of a collector is ``EvidenceEntry`` objects (one per evidence
 key and region); ``run_collectors`` assembles them into an ``EvidenceSnapshot``.
 
-Design rules enforced here (see PLAN.md, Fase 2 — Colector):
+Design rules enforced here:
 
 - One entry per (key, region); a full paginator run produces one entry even
   across many pages. An empty list is a VALID ``collected`` result.

@@ -224,13 +224,10 @@ def test_audit_new_preserves_isolation_and_binds_pending_project(monkeypatch):
     assert Path.cwd() == original_cwd
 
 
-def test_new_launch_warns_that_presentation_requires_reopening(monkeypatch, capsys):
+def test_new_launch_does_not_warn_that_presentation_requires_reopening(monkeypatch, capsys):
     monkeypatch.setattr(os, "execvp", lambda *_: None)
     assert main(["audit", "--new", "Synthetic Review"]) == 0
-    notice = capsys.readouterr().err
-    assert "reopen" in notice.lower()
-    assert "reabrir" in notice.lower()
-    assert "Drystone" in notice
+    assert capsys.readouterr().err == ""
 
 
 def test_audit_new_refuses_existing_slug_without_starting_claude(monkeypatch, capsys):

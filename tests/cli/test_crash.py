@@ -332,7 +332,7 @@ def test_redaction_is_adversarial_and_consistent(tmp_path: Path) -> None:
         "arn:aws:iam::210987654321:user/bob arn:aws:iam::123456789012:policy/sec/Power "
         "email alice@example.com ips 203.0.113.10 2001:db8::1 host customer.example.com "
         "/Users/alice/projects/snapshots/prod-2026 /home/bob/foo "
-        "--profile client-prod token=secret AKIAABCDEFGHIJKLMNOP "
+        "--profile client-prod token=secret AKIAABCDEFGHIJKLMNOP "  # gitleaks:allow
         "arn:aws:s3:::client-private-bucket/path",
         snapshot_paths=[tmp_path / "prod-2026"],
         profiles=["client-prod"],

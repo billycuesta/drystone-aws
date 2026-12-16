@@ -1032,8 +1032,8 @@ def test_read_citation_text_returns_artefact(tmp_path):
 def test_read_citation_text_masks_credentials(tmp_path):
     path = tmp_path / "live/r1/run.json"
     path.parent.mkdir(parents=True)
-    path.write_text("AKIAABCDEFGHIJKLMNOP")
-    assert "AKIAABCDEFGHIJKLMNOP" not in read_citation_text(
+    path.write_text("AKIAABCDEFGHIJKLMNOP")  # gitleaks:allow
+    assert "AKIAABCDEFGHIJKLMNOP" not in read_citation_text(  # gitleaks:allow
         tmp_path, ArtefactCitation(path="live/r1/run.json")
     )
 

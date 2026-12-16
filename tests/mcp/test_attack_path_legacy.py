@@ -25,8 +25,10 @@ def test_legacy_manual_judgement_is_visible_but_unverified(tmp_path, language):
     row = saved.model_dump(mode="json")
     row.pop("validation_version")  # Pre-restriction records had no validation marker.
     row.update(
-        text="Legacy alice@example.org 192.0.2.3 AKIAABCDEFGHIJKLMNOP",
-        reason="Auditor confirmed alice@example.org 192.0.2.3 AKIAABCDEFGHIJKLMNOP",
+        text="Legacy alice@example.org 192.0.2.3 AKIAABCDEFGHIJKLMNOP",  # gitleaks:allow
+        reason=(
+            "Auditor confirmed alice@example.org 192.0.2.3 AKIAABCDEFGHIJKLMNOP"  # gitleaks:allow
+        ),
         path_id=old_id,
         state="confirmed",
         evidence_fingerprint="a" * 64,
@@ -49,7 +51,7 @@ def test_legacy_manual_judgement_is_visible_but_unverified(tmp_path, language):
     assert ("legacy" if language == "en" else "heredado") in detail.lower()
     for item in ("8.8", "8.9", "9.10"):
         output = "\n".join(tool("phase_facts", item_id=item, page=p) for p in range(1, 8))
-        for secret in ("alice@example.org", "192.0.2.3", "AKIAABCDEFGHIJKLMNOP"):
+        for secret in ("alice@example.org", "192.0.2.3", "AKIAABCDEFGHIJKLMNOP"):  # gitleaks:allow
             assert secret not in output
     assert old_id not in tool("phase_facts", item_id="8.9")
     assert old_id not in tool("phase_facts", item_id="9.10")

@@ -14,7 +14,7 @@ from drystone.mcp.server import build_server
 from drystone.phases.loader import get_item_title, get_phase
 from drystone.project.store import create_project
 from tests.mcp.test_log_sources import EAST, FLOW, SECOND, gap, review_in
-from tests.mcp.test_reading import call_server_tool, make_project
+from tests.mcp.test_reading import call_server_tool, make_project, save_full_snapshot
 
 OUTPUT_LIMIT = 4096
 MANY_REGIONS = tuple(f"us-closure-{number}" for number in range(17))
@@ -62,6 +62,7 @@ def test_phase_nine_start_declares_item_9_10_pending_in_both_languages(tmp_path,
     assert directory.exists()
     server = build_server(project.slug, base=tmp_path)
     call_server_tool(server, "phase_start", phase_id=1)
+    save_full_snapshot(directory, project, ())
     output = call_server_tool(server, "phase_start", phase_id=9)
     assert engine_text("phase9.overview", language) in output
     assert "9.10" in output

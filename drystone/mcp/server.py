@@ -1,5 +1,6 @@
 """Read-only MCP tools scoped to a single saved audit project."""
 
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
@@ -9,6 +10,8 @@ from mcp.types import CallToolResult, TextContent
 
 from drystone.ai.safety import CredentialLeakError
 from drystone.cli.project_snapshot import snapshot_summary
+from drystone.cli.projects import project_text
+from drystone.core.errors import UserError
 from drystone.logbook.store import LogbookView, read_logbook
 from drystone.mcp.audit_identity import NO_RECORDED_IDENTITY, resolve_audit_identity
 from drystone.mcp.auto_items import try_address_identity
@@ -17,10 +20,12 @@ from drystone.mcp.closure import register_phase_reopen
 from drystone.mcp.confirm import CONFIRMATION_TTL, explain_confirmation_expiry
 from drystone.mcp.creation import CREATION_TOOLS, register_creation_tools
 from drystone.mcp.findings import register_confirmation_tools, register_finding_edit
+from drystone.mcp.framework import register_framework_tools
 from drystone.mcp.i18n import engine_text
 from drystone.mcp.live import register_live_tool
 from drystone.mcp.logbook_tool import register_logbook_tool
 from drystone.mcp.network_path import register_network_path
+from drystone.mcp.phase_review import register_phase_review
 from drystone.mcp.reading import (
     _last_closure_line,
     _phase_status_label,
@@ -28,8 +33,10 @@ from drystone.mcp.reading import (
     _wrapped,
     register_reading_tools,
 )
+from drystone.mcp.relations import register_relation_tools
 from drystone.mcp.report_tools import register_report_tools
 from drystone.mcp.ui_state import refresh_after_tool_call, refresh_ui_state
+from drystone.mcp.whole_run import register_whole_run
 from drystone.phases.loader import get_phase, get_phase_title, list_phases
 from drystone.phases.models import Phase
 from drystone.phases.progress import (
@@ -40,10 +47,66 @@ from drystone.phases.progress import (
 )
 from drystone.privacy.gate import PrivacyLeakError, model_gate
 from drystone.project.models import resolve_project_language, slugify
+from drystone.project.session import ProjectInUseError, session_lock
 from drystone.project.snapshots import current_snapshot
-from drystone.project.store import ProjectError, load_project, project_dir, projects_dir
+from drystone.project.store import (
+    ProjectError,
+    ProjectPathError,
+    load_project,
+    project_dir,
+    projects_dir,
+)
 
 _STATUS_FIELD_LIMIT = 1024
+
+
+def serve_project(
+    slug: str, base: Path | None = None, *, pending: bool = False, name: str | None = None
+) -> None:
+    """Serve the project over stdio with a lock held until the session ends."""
+    root = projects_dir(base).absolute()
+    with ExitStack() as stack:
+        locked = False
+
+        def lock_project(*, allow_missing: bool = False) -> None:
+            nonlocal locked
+            if locked:
+                return
+            try:
+                directory = project_dir(slug, base=root)
+            except ProjectPathError as exc:
+                if allow_missing and exc.reason == "missing":
+                    return
+                raise
+            try:
+                stack.enter_context(session_lock(directory))
+            except OSError as exc:
+                language = resolve_project_language()
+                with suppress(ProjectError, OSError):
+                    language = resolve_project_language(load_project(slug, base=root).language)
+                key = "in_use" if isinstance(exc, ProjectInUseError) else "unavailable"
+                raise UserError(project_text(key, language)) from exc
+            locked = True
+
+        async def lock_pending_project(
+            ctx: ServerRequestContext, call_next: CallNext
+        ) -> HandlerResult:
+            if ctx.method != "tools/call":
+                return await call_next(ctx)
+            lock_project(allow_missing=True)
+            result = await call_next(ctx)
+            # A pending session has no directory initially. Bind to the newly created
+            # project before refreshing its UI state or returning the creation result.
+            lock_project(allow_missing=True)
+            return result
+
+        if not pending:
+            lock_project()
+        server = build_server(slug, base=root, pending=pending, name=name)
+        if pending:
+            lock_project(allow_missing=True)
+            server.middleware.append(lock_pending_project)
+        server.run(transport="stdio")
 
 
 def _safe_field(text: str, *, account_id: str | None = None, fallback: str = "[redacted]") -> str:
@@ -150,6 +213,10 @@ def build_server(
             identity_line,
             f"Active phase: {project.active_phase or 'none'}",
         ]
+        if project.imported:
+            lines.append(
+                engine_text("transfer.imported_status", resolve_project_language(project.language))
+            )
         if summary is None:
             pending = "phase unavailable" if project.active_phase else "none"
         else:
@@ -173,11 +240,15 @@ def build_server(
         return f"{body}\n{identity.token}" if identity is not None else body
 
     register_confirmation_tools(server, slug, root, safe_field=_safe_field)
+    framework_workflow = register_framework_tools(server, slug, root)
     register_finding_edit(server, slug, root, safe_field=_safe_field)
     register_reading_tools(server, slug, root)
     register_network_path(server, slug, root)
     register_report_tools(server, slug, root)
     register_phase_reopen(server, slug, root)
+    register_phase_review(server, slug, root, framework_workflow)
+    register_whole_run(server, slug, root)
+    register_relation_tools(server, slug, root)
     register_logbook_tool(server, slug, root)
     register_capture_tools(server, slug, root)
     register_live_tool(server, slug, root)

@@ -261,6 +261,7 @@ from drystone.phases.progress import (
     PhaseStatus,
     PhaseSummary,
     ProgressError,
+    require_phase_prerequisite,
     start_phase,
     summarize_phase,
 )
@@ -10245,7 +10246,36 @@ def _alert_family_rows(review, region, family, text):
                             *_present(src, alert_chain.TOPICS),
                         )
                     )
+                    for topic in review.topics:
+                        if topic.region != current_region or topic.arn not in item_chain.topic_arns:
+                            continue
+                        for dest_body in _destination_bodies(topic, text):
+                            rows.append(
+                                _discovery_cited(dest_body, *_present(src, alert_chain.TOPICS))
+                            )
     return rows
+
+
+def _destination_bodies(topic, text):
+    """One body per saved subscription destination of a topic, in saved order."""
+    bodies = []
+    for protocol, state, destination in topic.destinations:
+        label = (
+            text(f"count.{state}")
+            if state in ("confirmed", "pending")
+            else text("destination.unknown")
+        )
+        bodies.append(
+            text(
+                "row.destination",
+                region=topic.region,
+                name=topic.name,
+                protocol=protocol,
+                state=label,
+                destination=destination if destination is not None else text("destination.none"),
+            )
+        )
+    return bodies
 
 
 def _alert_topic_rows(review, region, text):
@@ -10272,6 +10302,10 @@ def _alert_topic_rows(review, region, text):
             flags=", ".join(flags),
         )
         rows.append(_discovery_cited(body, topic.source) if topic.source else _FactRow(body))
+        for dest_body in _destination_bodies(topic, text):
+            rows.append(
+                _discovery_cited(dest_body, topic.source) if topic.source else _FactRow(dest_body)
+            )
     for current, count in review.outside.items():
         if region not in (None, current):
             continue
@@ -12754,7 +12788,8 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             project = load_project(slug, base=root)
             directory = project_dir(slug, base=root)
             phase = get_phase(_resolve_phase_id(phase_id, project))
-            status = phase_lifecycle_status(phase.id, read_logbook(directory))
+            view = read_logbook(directory)
+            status = phase_lifecycle_status(phase.id, view)
             if status is PhaseStatus.closed:
                 raise ProgressError(
                     f"phase {phase.id} is already started or closed. Use phase_reopen to reopen it."
@@ -12762,6 +12797,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             updated = project.model_copy(update={"active_phase": phase.id, "active_item": None})
             credential_notice = None
             if status is PhaseStatus.in_progress:
+                require_phase_prerequisite(directory, phase.id, view)
                 if phase.id in ("phase-2", "phase-3"):
                     propose_predefined_findings(directory, project.language, phase_id=phase.id)
                 elif phase.id == "phase-6":

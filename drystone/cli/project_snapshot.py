@@ -15,6 +15,7 @@ from drystone.core.runlog import current_runlog
 from drystone.facts.labels import INVENTORY_LABELS
 from drystone.logbook.models import SnapshotCollected
 from drystone.logbook.store import append, read_logbook
+from drystone.mcp.i18n import engine_text
 from drystone.phases.loader import get_phase, list_phases
 from drystone.phases.models import Phase
 from drystone.phases.progress import PhaseStatus, phase_status, start_phase
@@ -25,7 +26,7 @@ from drystone.project.coverage import (
     propose_client_request,
     summarize_coverage,
 )
-from drystone.project.models import ProjectModel
+from drystone.project.models import ProjectModel, resolve_project_language
 from drystone.project.revalidation import apply_new_snapshot, snapshot_impact
 from drystone.project.snapshots import current_snapshot, retry_snapshot, take_snapshot
 from drystone.project.store import project_dir, save_regions
@@ -84,6 +85,10 @@ class ProjectAccountMismatch(ValueError):
 
 def verify_project_account(session_factory, project: ProjectModel):
     """Resolve the AWS identity and verify it belongs to the saved project."""
+    if project.imported:
+        raise ValueError(
+            engine_text("transfer.imported_project", resolve_project_language(project.language))
+        )
     session = session_factory(project.profile)
     identity = actions.resolve_identity(session)
     if identity.account_id != project.account_id:

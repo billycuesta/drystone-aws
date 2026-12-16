@@ -1,7 +1,7 @@
 """Access Analyzer collector (regional, one entry per region).
 
 ``accessanalyzer/analyzers``: an empty collected list is a REAL state ("the
-region has no analyzer"), never an error (audit/iam-catalog.md).
+region has no analyzer"), never an error.
 """
 
 from collections.abc import Iterable

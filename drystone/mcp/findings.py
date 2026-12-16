@@ -30,7 +30,9 @@ from drystone.mcp.confirm import (
     non_acceptance_message,
     protect_confirmation,
 )
-from drystone.mcp.i18n import engine_text
+from drystone.mcp.framework import reference_for_phase
+from drystone.mcp.i18n import engine_text, review_refusal
+from drystone.mcp.review_focus import focus_for_run, within_focus
 from drystone.phases.models import CatalogError
 from drystone.phases.progress import ProgressError, record_finding
 from drystone.project.models import ProjectLanguage, resolve_project_language
@@ -114,6 +116,24 @@ def list_proposed(
         for state in logbook.findings().values()
         if state.undecided and (phase_id is None or state.proposal.phase_id == phase_id)
     )
+
+
+def _focus_refusal(directory: Path, acceptance: _Acceptance) -> str | None:
+    """Automatic-review findings are re-checked against the run's focus before recording."""
+    proposal = acceptance.proposal
+    if proposal.source_turn_id != "automatic_phase_review" or acceptance.basis != "evidence":
+        return None
+    try:
+        focus = focus_for_run(
+            read_logbook(directory),
+            proposal.phase_id,
+            reference_for_phase(directory, proposal.phase_id),
+        )
+        if within_focus(directory, focus, tuple(acceptance.citations)):
+            return None
+        raise ValueError("outside the review focus")
+    except ValueError as exc:
+        return review_refusal(exc, acceptance.language)
 
 
 def _record_accepted(directory: Path, acceptance: _Acceptance) -> str:
@@ -249,6 +269,8 @@ def register_confirmation_tools(
             result = acceptance
         elif approval is None:
             result = non_acceptance_message(reply)
+        elif (refusal := _focus_refusal(project_dir(slug, base=root), acceptance)) is not None:
+            result = refusal
         else:
             try:
                 result = _record_accepted(project_dir(slug, base=root), acceptance)

@@ -95,7 +95,7 @@ def test_output_to_file_is_parsed_but_is_not_a_value_reference(options):
         f"--oauth2-bearer {RANDOM} https://example.invalid/t",
         f"-s --oauth2-bearer {RANDOM} https://example.invalid/t",
         "-sX PUT https://admin:Sup3rS3cretPw@example.invalid/t",
-        f'-sSX PUT -H "X-Api-Key: 5f4dcc3b5aa765d61d8327deb882cf99" {U}',
+        f'-sSX PUT -H "X-Api-Key: 5f4dcc3b5aa765d61d8327deb882cf99" {U}',  # gitleaks:allow
         f'-sX PUT -H "X-aws-ec2-metadata-token: {RANDOM}" {U}',
     ],
 )

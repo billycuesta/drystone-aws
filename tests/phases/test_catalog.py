@@ -5,6 +5,7 @@ from zipfile import ZipFile
 import pytest
 from pydantic import ValidationError
 
+from drystone.mcp.review_focus import evidence_types
 from drystone.phases import loader
 from drystone.phases.loader import (
     catalog_directory,
@@ -317,6 +318,18 @@ def test_catalog_loads_from_non_filesystem_traversable(tmp_path, monkeypatch):
 
 def test_every_packaged_catalog_file_validates():
     validate_catalog_directory(catalog_directory())
+
+
+def test_every_catalog_evidence_key_is_produced_by_a_collector():
+    known = evidence_types()
+    missing = [
+        (section.id, ref.key)
+        for phase in validate_catalog_directory(catalog_directory())
+        for section in (phase, *phase.items)
+        for ref in section.evidence
+        if ref.key not in known
+    ]
+    assert missing == []
 
 
 def test_catalog_directory_contains_no_python_files():

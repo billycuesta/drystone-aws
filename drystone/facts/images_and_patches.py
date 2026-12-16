@@ -10,8 +10,8 @@ from drystone.facts.tables import Origin
 
 FACT = "drystone.facts.images_and_patches:images_and_patches"
 REPOSITORIES = "ecr/repositories"
-# Optional AWS InstancePatchStates payload. The current collector does not read it;
-# neither Inspector account enablement nor SSM parameter metadata reports patches.
+# Optional AWS InstancePatchStates payload, produced by SsmPatchStatesCollector. Inspector
+# account enablement and SSM parameter metadata do not report patches.
 PATCH_STATES = "ssm/instance_patch_states"
 PATCH_COUNTS = (
     ("InstalledCount", "installed"),

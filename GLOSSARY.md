@@ -26,6 +26,36 @@ An audit annotation added to the logbook without separate approval, distinguishi
 _Spanish UI_: Anotación automática
 _Avoid_: Proposal awaiting approval for an annotation already recorded.
 
+**Evidence snapshot**:
+A finished capture of the collectors for a project: an inventory capture and the full capture linked to it, with their integrity hashes. Gaps are recorded, not hidden.
+_Spanish UI_: Snapshot de evidencia
+_Avoid_: Scan (reserved for vulnerability scanning), instantánea (AWS's own snapshots).
+
+**Snapshot export**:
+An encrypted file that carries an evidence snapshot unchanged to another computer, where it is imported only if its integrity verifies.
+_Spanish UI_: Exportación de snapshot
+_Avoid_: Backup, project export.
+
+**Active phase**:
+The phase the conversation is working on. It changes only through the conversation, and the change is recorded.
+_Spanish UI_: Fase activa
+_Avoid_: Open phase (confused with reopening a closed phase).
+
+**Viewed phase**:
+The phase the presentation mod's pane is showing. It is usually the active phase; browsing other phases in the pane changes only what is shown, never the active phase or the logbook.
+_Spanish UI_: Fase consultada
+_Avoid_: Open phase, selected phase.
+
+**Phase prerequisite**:
+The evidence that must exist before a phase can start. Phase 1 has none, since it guides the capture; every other phase needs a readable full snapshot, which already implies confirmed regions. It is not an order between phases: the order is free, and open mandatory items in earlier phases only produce a notice.
+_Spanish UI_: Requisito de fase
+_Avoid_: Phase order, blocked phase, phase dependency.
+
+**Presentation mod**:
+The part of an audit session that shows the project's band and pane beside the conversation, read-only, from the project's saved state. It shows nothing until the project exists, and appears in the same session once the project is created.
+_Spanish UI_: Mod de presentación
+_Avoid_: Plugin (the audit tools), sidebar.
+
 **Annotation pending save**:
 An annotation present in the conversation but not yet added to the logbook.
 _Spanish UI_: Anotación pendiente de guardar
@@ -175,6 +205,43 @@ _Avoid_: Export, phase report.
 One unit of an on-demand report from a closed set (title, paragraph, data table, findings list, notice, evidence list, limits). The auditor's request decides which blocks appear and in what order; the style is fixed.
 _Spanish UI_: Bloque de informe
 _Avoid_: Section, widget.
+
+### Regulatory frameworks
+
+**Framework reference**:
+An excerpt of a regulatory framework's controls that the auditor provides for one phase of a project, optionally with a review focus, so the assistant can consult it and relate the phase to it. It is reference material, never evidence about the client.
+_Spanish UI_: Referencia normativa
+_Avoid_: Evidence, control catalog.
+
+**Framework requirement**:
+A principal grouping of a framework, such as PCI DSS Requirement 1, under which its framework controls sit.
+_Spanish UI_: Requisito normativo
+_Avoid_: Framework control, item.
+
+**Framework control**:
+A numbered, testable statement within a framework requirement, such as PCI DSS 1.3.1, with its testing procedures and guidance. It is what an automatic phase review relates the phase to. It is not a checklist item: an item is a question Drystone asks in a phase; a control is what the framework demands.
+_Spanish UI_: Control normativo
+_Avoid_: Control on its own (it means something else in AWS), requirement, item.
+
+**Adapted control**:
+The auditor's own wording of a framework control for one kind of environment, such as AWS, that keeps the control's number and framework requirement and says what to check and how, without reproducing the framework's text. A framework reference holds either framework controls or adapted controls.
+_Spanish UI_: Control adaptado
+_Avoid_: Paraphrase, translated control, interpretation.
+
+**Review focus**:
+The evidence types, and optionally the specific resources, to which the auditor limits an automatic phase review, for all framework controls or for one. It bounds how deep the assistant goes; it does not change the audit's scope.
+_Spanish UI_: Foco de la revisión
+_Avoid_: Scope, scope decision.
+
+**Automatic phase review**:
+A run in which the assistant works through every pending item of one phase on its own, using only the captured evidence, and relates what it reviewed to framework controls. Everything it produces is an assistant proposal; it never concludes compliance.
+_Spanish UI_: Revisión automática
+_Avoid_: Automatic audit, auto-compliance.
+
+**Assistant proposal**:
+An item treatment, a finding, or a relation to a framework control that the assistant made during an automatic phase review, pending the auditor's review. It does not count as an addressed item or an accepted finding until the auditor accepts it.
+_Spanish UI_: Propuesta del asistente
+_Avoid_: Addressed item, accepted finding, draft.
 
 ### Identities
 
@@ -367,3 +434,20 @@ _Avoid_: Hop, edge.
 The smallest fix that breaks a confirmed attack path, and, across paths, the fix that breaks the most of them. It is a lead; the auditor sets the order.
 _Spanish UI_: Corte mínimo
 _Avoid_: Remediation plan, quick win.
+
+### Field testing
+
+**Field test**:
+A scripted run in which an agent plays an independent auditor against a real project and records what Drystone does well or badly, without fixing anything. It is run in a separate environment from the one where fixes are made.
+_Spanish UI_: Prueba de campo
+_Avoid_: Audit, scan, QA run.
+
+**Field observation**:
+A sanitized note of something a field test found: an error, a wrong or misleading answer, a missing limit, a privacy leak, slowness, a collection problem, a wording issue or an improvement. It never contains real client values and is not an audit finding.
+_Spanish UI_: Observación de campo
+_Avoid_: Finding, hallazgo, bug report.
+
+**Verification run**:
+A field test run whose script is derived from the field observations of an earlier run: it repeats the original questions to judge each observation resolved, partial, persisting or regressed, and may add new observations.
+_Spanish UI_: Ejecución de verificación
+_Avoid_: Retest, regression run, second round.

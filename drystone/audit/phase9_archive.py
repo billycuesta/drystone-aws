@@ -1,10 +1,12 @@
 """Closed raw archive projections for the phase 9 reads (ticket 13).
 
 Each phase 9 response is archived as the fields its evidence keeps, with foreign
-identifiers reduced to classes: no subscriber endpoint, foreign account id, foreign
-bucket, topic or log group name, IP address, mail address, finding title or resource
-id is written under raw/. A failed read keeps the AWS error code only. A page that
-cannot be projected is archived as partial, with no response.
+identifiers reduced to classes: no foreign account id, foreign bucket, topic or log
+group name, IP address, finding title or resource id is written under raw/. A subscriber
+endpoint is written only as its minimised destination (see `subscription_destination`),
+the same value the evidence keeps; the raw endpoint, owner and subscription ARN never
+are. A failed read keeps the AWS error code only. A page that cannot be projected is
+archived as partial, with no response.
 
 Ownership uses the account id of the run. Without it, no name is classed as own and
 no InAccount flag is written, so nothing is claimed that the run could not check.
@@ -13,6 +15,7 @@ no InAccount flag is written, so nothing is claimed that the run could not check
 import re
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 from drystone.audit.data_access_archive import aws_error_code
 
@@ -77,6 +80,16 @@ _POLICY_TYPES = (
 )
 _POLICY_STATUS = ("ENABLED", "PENDING_ENABLE", "PENDING_DISABLE")
 _SEVERITY_KEY = re.compile(r"[0-9]{1,2}(?:\.[0-9]{1,2})?")
+_EMAIL_ADDRESS = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+")
+_PHONE = re.compile(r"\+?[0-9][0-9 ()./-]{4,30}")
+_PHONE_DIGITS = (5, 15)
+_HOST = re.compile(
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*"
+)
+_ENDPOINT_ARN = re.compile(
+    r"arn:[a-z0-9-]{1,20}:(lambda|sqs|firehose):[a-z0-9-]{0,20}:[0-9]{0,12}:[A-Za-z0-9_./:-]{1,256}"
+)
+_ENDPOINT_MAX = 2048
 
 
 class Malformed(ValueError):
@@ -171,6 +184,51 @@ def _topics(page: Any, account: Any, archive: "Phase9Archive") -> dict[str, Any]
     return {"Topics": [{"TopicArn": _text(row.get("TopicArn"))} for row in _rows(page, "Topics")]}
 
 
+def subscription_destination(protocol: str, endpoint: Any) -> str | None:
+    """Minimised destination of one subscription, chosen by its closed protocol.
+
+    email and email-json keep the address; sms keeps only `***` and the last four digits;
+    http and https keep only the host name; lambda, sqs and firehose keep the endpoint ARN.
+    Any other protocol, a non-string endpoint or a value that does not parse keeps None.
+    """
+    if not isinstance(endpoint, str) or len(endpoint) > _ENDPOINT_MAX:
+        return None
+    if protocol in ("email", "email-json"):
+        return endpoint if _EMAIL_ADDRESS.fullmatch(endpoint) else None
+    if protocol == "sms":
+        return _masked_phone(endpoint)
+    if protocol in ("http", "https"):
+        return _web_host(endpoint, protocol)
+    if protocol in ("lambda", "sqs", "firehose"):
+        match = _ENDPOINT_ARN.fullmatch(endpoint)
+        return endpoint if match and match.group(1) == protocol else None
+    return None
+
+
+def _masked_phone(value: str) -> str | None:
+    if _PHONE.fullmatch(value) is None:
+        return None
+    digits = re.sub(r"[^0-9]", "", value)
+    if not _PHONE_DIGITS[0] <= len(digits) <= _PHONE_DIGITS[1]:
+        return None
+    return f"***{digits[-4:]}"
+
+
+def _web_host(value: str, protocol: str) -> str | None:
+    """Host name only; an IP literal, a port, a path, a query and user information are dropped."""
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018 - raises ValueError on a malformed port
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme != protocol or not host or len(host) > 253:
+        return None
+    if _HOST.fullmatch(host) is None or not any(c.isalpha() for c in host.rsplit(".", 1)[-1]):
+        return None
+    return host
+
+
 def _subscriptions(page: Any, account: Any, archive: "Phase9Archive") -> dict[str, Any]:
     out = []
     for row in _rows(page, "Subscriptions"):
@@ -181,8 +239,13 @@ def _subscriptions(page: Any, account: Any, archive: "Phase9Archive") -> dict[st
             state = "confirmed"
         else:
             state = "unknown"
+        protocol = _closed(row.get("Protocol"), tuple(_PROTOCOLS), "other")
         out.append(
-            {"Protocol": _closed(row.get("Protocol"), tuple(_PROTOCOLS), "other"), "State": state}
+            {
+                "Protocol": protocol,
+                "State": state,
+                "Destination": subscription_destination(protocol, row.get("Endpoint")),
+            }
         )
     return {"Subscriptions": out}
 

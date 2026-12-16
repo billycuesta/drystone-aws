@@ -370,13 +370,14 @@ def list_snapshots(project_directory: Path) -> tuple[SnapshotInfo, ...]:
 
 
 def _current_full_entry(view: LogbookView) -> SnapshotCollected | None:
-    return next(
+    return max(
         (
             entry
-            for entry in reversed(view.entries)
+            for entry in view.entries
             if isinstance(entry, SnapshotCollected) and entry.kind == "full"
         ),
-        None,
+        key=lambda entry: (entry.captured_at or entry.ts, entry.seq),
+        default=None,
     )
 
 

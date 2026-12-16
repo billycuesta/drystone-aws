@@ -183,7 +183,7 @@ def test_secret_and_parameter_names_are_references(field, value):
     [
         "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
         "wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY12",
-        "ghp_Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1BbZ3aF",
+        "ghp_Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1BbZ3aF",  # gitleaks:allow
         "5f4dcc3b5aa765d61d8327deb882cf99",
         RANDOM,
         "Sup3rS3cretPw",

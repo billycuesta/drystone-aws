@@ -29,12 +29,16 @@ uv tool install --editable .
 
 For development: `uv sync --extra dev`.
 
-## Usage
+## Project commands
 
 ```bash
-drystone audit <project>        # open a saved project
-drystone audit --new <name>     # create one from the session
+drystone audit --new <name>      # create a project from the session
+drystone audit <project>         # open a saved project by slug
+drystone project list            # show saved projects, newest opened first
+drystone project delete <name>   # permanently delete a project by slug
 ```
+
+Deletion shows the snapshot and logbook entry counts and requires typing the exact project slug. Close any running audit sessions first. To keep evidence snapshots, export them with `drystone snapshot export <project>` before deleting.
 
 Without arguments, `drystone` prints its help. The `verify`, `logs` and `ai` subcommands are also available. Projects are stored in `$XDG_DATA_HOME/drystone/projects`, or `~/.local/share/drystone/projects` when it is not set, with private permissions.
 

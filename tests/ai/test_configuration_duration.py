@@ -22,7 +22,10 @@ def test_canonical_imds_line_and_boot_script_have_no_marker(text):
 
 @pytest.mark.parametrize(
     "secret",
-    ["export DB_PASSWORD=Sup3rS3cretPw", "export API_TOKEN=Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb"],
+    [
+        "export DB_PASSWORD=Sup3rS3cretPw",  # gitleaks:allow
+        "export API_TOKEN=Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb",  # gitleaks:allow
+    ],
 )
 def test_trailing_real_secret_is_still_detected(secret):
     assert configuration_credentials(BOOT + secret + "\n", "", script=True)
@@ -53,15 +56,15 @@ def test_duration_headers_with_credential_words_are_clean(header):
         "Authorization: Bearer Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb",
         "Authorization: 12345678",
         "X-Api-Key: 12345678",
-        "X-Api-Key: 5f4dcc3b5aa765d61d8327deb882cf99",
-        "X-Api-Key: Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1BbZ3aF9dK2",
-        "X-Auth-Token: Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb",
+        "X-Api-Key: 5f4dcc3b5aa765d61d8327deb882cf99",  # gitleaks:allow
+        "X-Api-Key: Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1BbZ3aF9dK2",  # gitleaks:allow
+        "X-Auth-Token: Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb",  # gitleaks:allow
         "X-Auth-Token: 123456",
-        "X-aws-ec2-metadata-token: Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb",
+        "X-aws-ec2-metadata-token: Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb",  # gitleaks:allow
         "X-aws-ec2-metadata-token: 12345678",
         "X-aws-ec2-metadata-token-ttl-seconds: 12345678",
-        "X-aws-ec2-metadata-token-ttl-seconds: Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb",
-        "X-Token-Ttl: abc123def456",
+        "X-aws-ec2-metadata-token-ttl-seconds: Q8vY7C6wA9kPm5JdT2sFx4ZrNe3Hu1Bb",  # gitleaks:allow
+        "X-Token-Ttl: abc123def456",  # gitleaks:allow
     ],
 )
 @pytest.mark.parametrize(
