@@ -66,15 +66,17 @@ def test_managed_phase_pages_cites_and_proposes(tmp_path, language, summary, lim
         assert all(
             check_citation(directory, c).status.value == "collected" for c in proposal.citations
         )
-    managed = call_server_tool(server, "phase_facts", item_id="2.8", region=REGION)
+    managed = call_server_tool(server, "phase_facts", item_id="2.8", region=REGION, detail=True)
     assert all(
         term in managed
         for term in (summary, "ledger", "5432", "open-kube", "0.0.0.0/0", f"/{RDS}@{REGION}")
     )
     assert "private-kube" not in managed
-    first = call_server_tool(server, "phase_facts", item_id="2.9", region=REGION)
+    first = call_server_tool(server, "phase_facts", item_id="2.9", region=REGION, detail=True)
     assert all(term in first for term in (summary, "example-active", f"/{FINDINGS}@{REGION}"))
-    second = call_server_tool(server, "phase_facts", item_id="2.9", region=REGION, page=2)
+    second = call_server_tool(
+        server, "phase_facts", item_id="2.9", region=REGION, page=2, detail=True
+    )
     assert "example-more-" in second and "example-active" not in second
     west_page = call_server_tool(server, "phase_facts", item_id="2.9", region=west)
     assert limitation in west_page and "example-active" not in west_page
@@ -124,7 +126,7 @@ def test_ambiguous_rds_inference_names_other_candidates_in_finding(tmp_path):
     directory, server = start(tmp_path, "en", {REGION: ambiguous_sources()}, (REGION,))
     (state,) = database_proposals(directory)
     assert state.undecided
-    output = call_server_tool(server, "phase_facts", item_id="2.8")
+    output = call_server_tool(server, "phase_facts", item_id="2.8", detail=True)
     for rendered in (output, state.proposal.description):
         assert rendered.count("Ambiguous inferred attribution") == 2
         assert "Other candidates: private-sibling, sibling" in rendered

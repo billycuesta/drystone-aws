@@ -55,10 +55,10 @@ def test_unsafe_report_scope_is_rejected_without_sidecar(tmp_path, language):
 def test_own_account_report_filters_are_accepted_but_sidecar_is_masked(tmp_path, language):
     project = make_project(language=language)
     directory = create_project(project, base=tmp_path)
-    save_full_snapshot(directory, project, [])
+    save_full_snapshot(directory, project, [entry(AUTH, "global", {"RoleDetailList": []})])
     own = project.account_id
     filters = {"identity": own, "role": f"{own[:4]}-{own[4:8]}-{own[8:]}"}
-    result = create(tmp_path, project.slug, title="Review", items=["1.1"], filters=filters)
+    result = create(tmp_path, project.slug, title="Review", items=["5.1"], filters=filters)
     assert ("report not created" if language == "en" else "no se creó") not in result
     (sidecar_path,) = reports(tmp_path, project.slug).glob("*.json")
     raw = sidecar_path.read_text(encoding="utf-8")

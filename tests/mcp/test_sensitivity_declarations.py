@@ -17,6 +17,7 @@ from tests.mcp.test_data_store_inventory import (
     review,
     saved,
 )
+from tests.mcp.test_reading import unalias
 from tests.mcp.test_scribe_extract import _archive, _backend
 from tests.mcp.test_workload_inventory import data_rows, pages
 
@@ -181,7 +182,7 @@ def test_7_1_reports_only_current_typed_answers_by_exact_store(tmp_path, languag
     assert ("respuesta estructurada" if es else "structured answer") in script
     assert ("sin resolver" if es else "unresolved") in script
     assert data_rows(first, label)
-    rows = data_rows("\n".join(details), label)
+    rows = data_rows(unalias("\n".join(details)), label)
     assert len(rows) == 5
     assert all(f"[[evidence:{inv}/inventory/" in row for row in rows)
     declared = "Sensibilidad declarada" if es else "Declared sensitivity"

@@ -18,7 +18,7 @@ def test_inventory_items_page_every_type_and_filter_exactly(tmp_path, language, 
     _, _, tool, _ = review(tmp_path, language, entries, mode="legacy")
 
     def read(**kwargs):
-        return tool("phase_facts", item_id=item, **kwargs)
+        return tool("phase_facts", item_id=item, detail=True, **kwargs)
 
     first = read()
     assert "Page 1 of" in first or "Página 1 de" in first

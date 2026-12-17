@@ -105,7 +105,7 @@ def test_large_shared_policy_fits_in_a_few_pages(tmp_path, language):
     assert max(five_pages, nine_pages) <= 12
     assert 0 <= nine_pages - five_pages <= 2
     for count, call in ((5, smaller), (9, larger)):
-        fact, pages = _item_fact(call)
+        fact, pages = _item_fact(call, detail=True)
         payload = json.dumps(fact)
         assert all(pattern not in payload for pattern in UNRELATED)
         assert len(fact["assignments"]) == count + 1
@@ -175,10 +175,11 @@ def test_shared_statement_appears_exactly_once(tmp_path):
     assert copies == (1, 1)
 
 
-def _filtered_fact(call, **filters):
+def _filtered_fact(call, detail=None, **filters):
+    detail = bool(filters) if detail is None else detail
     parts = [
         part
-        for body, _ in _pages(call, "phase_facts", item_id=ITEM, **filters)
+        for body, _ in _pages(call, "phase_facts", item_id=ITEM, detail=detail, **filters)
         for part in re.split(r"\nFact data_access_permissions \(part \d+\):\n", body)[1:]
     ]
     return _join_fact(parts)
@@ -187,7 +188,7 @@ def _filtered_fact(call, **filters):
 @pytest.mark.parametrize("language", ["en", "es"])
 def test_filters_include_only_the_referenced_statements_and_routes(tmp_path, language):
     call = _large_review(tmp_path, language, 5)
-    fact, _ = _item_fact(call)
+    fact = _filtered_fact(call, detail=True)
     (policy,) = fact["matching_statements"]
     decrypt, other = policy["statements"]
     assert decrypt["statement"] == 1 and other["statement"] == 2
@@ -262,7 +263,7 @@ def test_policy_identity_keeps_inline_owners_and_managed_references_separate(tmp
         auth,
         [{"Arn": POLICY, "Document": {"Statement": [_allow("*")]}}],
     )
-    fact, pages = _item_fact(call)
+    fact, pages = _item_fact(call, detail=True)
     assert (
         "Totals: identities=2 | policies=5 | signals=6 | row gaps=2 | coverage gaps=0"
         in pages[0][0]

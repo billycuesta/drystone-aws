@@ -185,7 +185,7 @@ def review(tmp_path, language, entries, *, item="9.5"):
 
     tool("phase_start", phase_id=1)
     tool("phase_start", phase_id=9)
-    return directory, lambda **kwargs: tool("phase_facts", item_id=item, **kwargs)
+    return directory, lambda **kwargs: tool("phase_facts", detail=True, item_id=item, **kwargs)
 
 
 def text_of(read, **kwargs):
@@ -351,7 +351,7 @@ def review_in(tmp_path, language, entries, region_names, *, item):
 
     tool("phase_start", phase_id=1)
     tool("phase_start", phase_id=9)
-    return lambda **kwargs: tool("phase_facts", item_id=item, **kwargs)
+    return lambda **kwargs: tool("phase_facts", detail=True, item_id=item, **kwargs)
 
 
 @pytest.mark.parametrize("language", ["en", "es"])

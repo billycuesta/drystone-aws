@@ -5,7 +5,14 @@ import pytest
 from drystone.logbook.store import append
 from drystone.project.store import create_project
 from tests.mcp.test_logbook_tool import _JUDGEMENT, _SECRET, _body, _note
-from tests.mcp.test_reading import call_tool, entry, save_full_snapshot, untrusted_payload
+from tests.mcp.test_reading import (
+    call_tool,
+    clean_read,
+    entry,
+    save_full_snapshot,
+    unalias,
+    untrusted_payload,
+)
 from tests.mcp.test_scribe_extract import _live_source
 from tests.project.test_project_store import make_project
 
@@ -17,8 +24,8 @@ def audit(tmp_path, request):
 
 
 def _full_page(directory, seq, *, page=1, **arguments):
-    result = call_tool(
-        directory.parent, directory.name, "logbook_read", seq=seq, page=page, **arguments
+    result = clean_read(
+        call_tool(directory.parent, directory.name, "logbook_read", seq=seq, page=page, **arguments)
     )
     assert len(result) <= 4096
     heading, _, block = result.partition("\n")
@@ -107,7 +114,7 @@ def test_structured_sources_remain_citable_and_untrusted_text_stays_safe(audit):
         },
     )
 
-    listing = _body(directory)
+    listing = unalias(_body(directory))
     total, body = _full_entry(directory, discrepancy.seq)
 
     assert total > 1

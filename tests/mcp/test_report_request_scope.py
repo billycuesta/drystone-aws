@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from drystone.mcp.i18n import engine_text
 from drystone.mcp.server import build_server
 from drystone.project.store import create_project, project_dir
 from tests.facts.test_tables import entry
@@ -13,6 +14,7 @@ from tests.mcp.test_reading import (
     identity_user,
     save_full_snapshot,
 )
+from tests.mcp.test_report_tools import executive
 from tests.project.test_project_store import make_project
 from tests.report.test_report_data import saved_project
 
@@ -40,6 +42,7 @@ def test_admin_user_report_excludes_roles_and_non_admin_users(tmp_path, language
         "report_create",
         title="Administrative users",
         items=["5.1"],
+        free_blocks=[executive(tmp_path, project.slug)],
         filters={"identity_kind": "user", "administrative_only": True},
     )
     (html_file,) = (project_dir(project.slug, base=tmp_path) / "reports").glob("*.html")
@@ -63,7 +66,7 @@ def test_usual_single_phase_summary_blocks_create_file_first_try(tmp_path, langu
         title="Phase summary",
         phase="phase-5",
         free_blocks=[
-            {"block": {"type": "paragraph", "text": "General conclusion."}},
+            executive(tmp_path, slug, "General conclusion.", arguments={"phase": "phase-5"}),
             {"block": {"type": "limits", "items": ["Only saved facts were reviewed."]}},
             {"block": {"type": "notice", "level": "info", "text": "Draft."}},
         ],
@@ -71,5 +74,6 @@ def test_usual_single_phase_summary_blocks_create_file_first_try(tmp_path, langu
     (html_file,) = (project_dir(slug, base=tmp_path) / "reports").glob("*.html")
     html = html_file.read_text()
     assert html_file.name in out
-    assert "General conclusion." in html
+    # Phase 5 has no highlights in this project: the summary says so instead of taking points.
+    assert engine_text("report.summary.no_highlights", language) in html
     assert "Only saved facts were reviewed." in html

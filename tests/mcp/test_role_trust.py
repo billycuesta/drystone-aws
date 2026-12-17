@@ -58,7 +58,7 @@ def trust_project(base, *, auth=None, complement=False):
 def read_trust(base, slug, origin=None):
     expected = {f"[[evidence:{origin}/{AUTH}@global]]"} if origin else set()
     parts = []
-    for body, footer in credential_pages(base, slug, "phase_facts", item_id="5.5"):
+    for body, footer in credential_pages(base, slug, "phase_facts", item_id="5.5", detail=True):
         assert body.startswith("Item 5.5 | Evidence status and facts\n"), body
         if match := re.search(r"Fact role_trust \(part \d+\):\n", body):
             parts.append(body[match.end() :])
@@ -154,7 +154,7 @@ def test_saved_trust_keeps_independently_cited_statements_and_gaps(tmp_path):
         [{"kind": "wildcard", "value": "*"}],
     )
     assert "defused untrusted marker" in wildcard["sid"]
-    assert wildcard["condition"]["StringEquals"]["aws:PrincipalOrgID"] == "o-example1234"
+    assert wildcard["condition"]["StringEquals"]["aws:PrincipalOrgID"] == "id de organización"
     assert wildcard["condition"]["StringEquals"]["sts:ExternalId"] == "[REDACTED]"
     assert (
         wildcard["condition"]["ExampleUnknownOperator"]
@@ -165,10 +165,12 @@ def test_saved_trust_keeps_independently_cited_statements_and_gaps(tmp_path):
     assert "Statement[1]" in " ".join(fact["gaps"][AUTH])
     assert "missing" in " ".join(fact["gaps"][AUTH])
 
-    direct = list(credential_pages(tmp_path, slug, "read_evidence", fact=FACT))
+    direct = list(credential_pages(tmp_path, slug, "read_evidence", fact=FACT, detail=True))
     assert all(footer == {f"[[evidence:{origin}/{AUTH}@global]]"} for _, footer in direct)
-    assert json.loads("".join(body for body, _ in direct)) == fact
-    summary, *footer = evidence_footer(call_tool(tmp_path, slug, "phase_facts"))
+    via_read = json.loads("".join(body for body, _ in direct))
+    via_read.pop("name_disclosure", None)
+    assert via_read == fact
+    summary, *footer = evidence_footer(call_tool(tmp_path, slug, "phase_facts", detail=True))
     assert f"[[evidence:{origin}/{AUTH}@global]]" in footer
     assert json.loads(untrusted_payload(summary))["role_trust"] == fact
     check = check_citation(directory, SnapshotCitation(snapshot=origin, key=AUTH, region="global"))

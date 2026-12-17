@@ -20,7 +20,7 @@ from tests.facts.test_tables import entry
 from tests.mcp.test_capture_regions import awaiting as awaiting
 from tests.mcp.test_capture_regions import capture_project as capture_project
 from tests.mcp.test_capture_regions import fake_inventory as fake_inventory
-from tests.mcp.test_confirm import call_text
+from tests.mcp.test_confirm import authorize, call_text
 from tests.mcp.test_predefined_findings import pci_policy
 from tests.mcp.test_reading import (
     AUTH,
@@ -29,7 +29,9 @@ from tests.mcp.test_reading import (
     evidence_footer,
     identity_role,
     save_full_snapshot,
+    unalias,
     untrusted_payload,
+    without_long_read_notice,
 )
 from tests.mcp.test_scribe_extract import _archive, _backend
 from tests.project.test_project_store import make_project
@@ -70,7 +72,7 @@ def _review(item, conclusion, *citations):
 
 
 def _read(server, key, region="global"):
-    return call_server_tool(server, "read_evidence", key=key, region=region)
+    return call_server_tool(server, "read_evidence", key=key, region=region, detail=True)
 
 
 def test_inventory_replay_records_later_turns_and_closes_with_coverage(tmp_path, language):
@@ -92,7 +94,7 @@ def test_inventory_replay_records_later_turns_and_closes_with_coverage(tmp_path,
     (identity,) = (row.entry for row in read_logbook(directory).by_type("item_reviewed"))
     assert identity.item_id == "1.1" and arn in identity.conclusion
     for tool, args in (("phase_facts", {"item_id": "1.1"}), ("project_status", {})):
-        output = call_server_tool(server, tool, **args)
+        output = unalias(call_server_tool(server, tool, **args))
         assert arn in output and "STS" in output and "before snapshot collection" in output
         assert output.splitlines()[-1] == _token(_source(original, "snapshot/manifest"))
     candidate = (
@@ -170,10 +172,10 @@ def test_inventory_replay_records_later_turns_and_closes_with_coverage(tmp_path,
 
     fresh = _source(current, INSTANCES, region)
     read = _read(server, INSTANCES, region)
-    assert read.splitlines()[-1] == _token(fresh)
+    assert unalias(read).splitlines()[-1] == _token(fresh)
     _archive(directory, turn="read-replacement", result=read)
     gap_sources = (_source(current, denied), _source(current, disabled, region))
-    coverage = call_server_tool(server, "phase_facts", item_id="1.7")
+    coverage = unalias(call_server_tool(server, "phase_facts", item_id="1.7"))
     assert all(term in coverage for term in ("access_denied", "service_disabled")), coverage
     assert all(_token(source) in coverage.splitlines() for source in gap_sources)
     _archive(
@@ -297,7 +299,11 @@ def test_bucket_location_matches_mcp_evidence_and_decoded_raw(
     output = _read(server, key)
     payload, *footer = evidence_footer(output)
     assert footer == [_token(_source(snapshot, key))]
-    (bucket,) = json.loads(untrusted_payload(payload.split("\n", 1)[1]))["data"]
+    # The names notice comes first only when the entry returns names; this bucket has none.
+    block = payload.split("\n", 1)[1]
+    if not block.startswith("<drystone-untrusted"):
+        block = block.split("\n", 1)[1]
+    (bucket,) = json.loads(untrusted_payload(block))["data"]
     assert (bucket["region"], bucket["location"]["status"]) == (region, "readable")
     archived = directory / "snapshots" / snapshot
     index = json.loads((archived / "raw/index.json").read_text())
@@ -354,9 +360,9 @@ def test_large_permission_fact_answers_from_page_one_and_filters(tmp_path, langu
     assert "Phase started." in call_server_tool(server, "phase_start", phase_id=5)
 
     def fact(**arguments):
-        text = call_server_tool(server, "phase_facts", item_id="5.9", **arguments)
+        text = call_server_tool(server, "phase_facts", item_id="5.9", detail=True, **arguments)
         assert len(text) <= 4096
-        payload, *footer = evidence_footer(text)
+        payload, *footer = evidence_footer(without_long_read_notice(text))
         assert footer == [_token(source)]
         header, block = payload.split("\n", 1)
         return header, untrusted_payload(block)
@@ -410,7 +416,7 @@ def test_confirmed_region_decision_is_recorded_once_across_tool_and_scribe(await
     server, _, _, directory = awaiting
 
     async def confirm(ctx, params):
-        return ElicitResult(action="accept", content={"regions": "us-east-1, us-west-2"})
+        return authorize(params.message, regions="us-east-1, us-west-2")
 
     response = call_text(server, "snapshot_regions_confirm", callback=confirm)
     assert response == "Confirmed region scope was recorded and saved."

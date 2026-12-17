@@ -26,7 +26,7 @@ from tests.mcp.test_backups_and_recovery import (
     saved,
     stores,
 )
-from tests.mcp.test_reading import NOW, call_server_tool, make_project, save_full_snapshot
+from tests.mcp.test_reading import NOW, call_server_tool, make_project, save_full_snapshot, unalias
 from tests.mcp.test_scribe_extract import _archive, _backend
 from tests.mcp.test_sensitivity_declarations import identity
 from tests.mcp.test_workload_inventory import data_rows, pages
@@ -53,12 +53,12 @@ def start(tmp_path, language, rows, inventoried=None):
     server = build_server(project.slug, base=tmp_path)
 
     def tool(name, **kwargs):
-        return call_server_tool(server, name, **kwargs)
+        return unalias(call_server_tool(server, name, **kwargs))
 
     tool("phase_start", phase_id=7)
 
     def read(**kwargs):
-        return tool("phase_facts", item_id="7.10", **kwargs)
+        return tool("phase_facts", detail=True, item_id="7.10", **kwargs)
 
     return directory, snapshot, stock, tool, read
 

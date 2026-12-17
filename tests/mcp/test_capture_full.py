@@ -3,7 +3,6 @@ import os
 from io import StringIO
 
 import pytest
-from mcp.types import ElicitResult
 
 from drystone.audit.integrity import verify_snapshot
 from drystone.cli import project_snapshot
@@ -21,7 +20,7 @@ from tests.cli.snapshot_support import FakeSession
 from tests.mcp.test_capture_inventory import SECRET, call_capture, capture_server
 from tests.mcp.test_capture_inventory import capture_project as capture_project
 from tests.mcp.test_capture_inventory import fake_inventory as fake_inventory
-from tests.mcp.test_confirm import call_text
+from tests.mcp.test_confirm import authorize, call_text
 from tests.mcp.test_predefined_findings import (
     AUTH,
     INACTIVITY,
@@ -72,7 +71,7 @@ def confirmed(capture_project, fake_inventory):
     assert "Inventory job started" in call_capture(server, "snapshot_inventory")
 
     async def accept(ctx, params):
-        return ElicitResult(action="accept", content={"regions": "us-west-2"})
+        return authorize(params.message, regions="us-west-2")
 
     assert call_text(server, "snapshot_regions_confirm", callback=accept) == (
         "Confirmed region scope was recorded and saved."

@@ -4,7 +4,6 @@ from datetime import timedelta
 from itertools import count
 
 import pytest
-from mcp.types import ElicitResult
 
 from drystone.ai.backends import AIError
 from drystone.ai.config import AIConfig, save_config
@@ -21,8 +20,8 @@ from drystone.project.revalidation import apply_new_snapshot
 from drystone.project.store import create_project, save_language
 from tests.facts.test_tables import entry
 from tests.mcp import test_reading
-from tests.mcp.test_confirm import call_text
-from tests.mcp.test_reading import call_tool, save_full_snapshot
+from tests.mcp.test_confirm import authorize, call_text
+from tests.mcp.test_reading import call_tool, save_full_snapshot, unalias
 from tests.project.test_project_store import make_project
 
 _TURN = "8e250558-c3e4-4a45-8fb1-ab1805cd1a45"
@@ -439,7 +438,7 @@ def test_accepts_unread_current_evidence_but_rejects_invented_citations(audit):
     assert (note.entry.text, note.entry.basis) == ("Not read in this session", "verified")
     assert [citation.model_dump() for citation in note.entry.citations] == [source]
     ((prompt, system, _),) = backend.calls
-    assert _trusted_context(prompt)["allowed_snapshot_citations"] == [
+    assert [unalias(x) for x in _trusted_context(prompt)["allowed_snapshot_citations"]] == [
         f"[[evidence:{name}/{key}@{region}]]"
     ]
     assert project.account_id in prompt
@@ -551,8 +550,11 @@ def test_live_result_supports_a_fact_item_treatment_proposal_and_revalidation(au
 
     prompt = backend.calls[0][0]
     trusted, _, turn = prompt.partition("\n\n<drystone-untrusted ")
-    assert json.loads(trusted.split("\n", 1)[1])["live_read_citations"] == {token: "success"}
-    assert token in turn and "Synthetic result" not in prompt and spoofed not in prompt
+    assert {
+        unalias(k): v
+        for k, v in json.loads(trusted.split("\n", 1)[1])["live_read_citations"].items()
+    } == {token: "success"}
+    assert token in unalias(turn) and "Synthetic result" not in prompt and spoofed not in prompt
     view = read_logbook(audit)
     fact, treatment, proposal, revalidated = view.entries[-4:]
     assert (fact.basis, treatment.basis, proposal.type, revalidated.type) == (
@@ -651,7 +653,7 @@ def test_stop_hook_revalidates_only_on_current_basis(audit, accepted, basis, mon
     if accepted:
 
         async def accept(ctx, params):
-            return ElicitResult(action="accept", content={})
+            return authorize(params.message)
 
         server = build_server(audit.name, base=audit.parent)
         assert call_text(server, "finding_accept", {"finding_id": finding_id}, callback=accept) == (
@@ -699,7 +701,7 @@ def test_stop_hook_revalidates_only_on_current_basis(audit, accepted, basis, mon
         basis,
     )
     assert (revalidated.statement or [c.model_dump() for c in revalidated.citations]) == (
-        valid.get("statement") or [current]
+        valid.get("statement") or [{**current, "snapshot": unalias(current["snapshot"])}]
     )
     assert not after.findings()[finding_id].needs_revalidation
     collect(["changed again"])
@@ -1136,7 +1138,7 @@ def test_scribed_change_marks_linked_proposed_and_accepted_findings(audit, chang
     server = build_server(audit.name, base=audit.parent)
 
     async def yes(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     assert call_text(server, "finding_accept", {"finding_id": accepted}, callback=yes) == (
         f"{accepted} accepted"

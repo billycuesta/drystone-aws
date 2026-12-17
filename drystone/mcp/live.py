@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.resolve import Elicit, ElicitationResult, Resolve
-from pydantic import BaseModel, ConfigDict, Field, create_model
+from pydantic import BaseModel, ConfigDict, Field
 
 from drystone.ai.safety import CredentialLeakError
 from drystone.cli import actions
@@ -28,8 +28,11 @@ from drystone.mcp.confirm import (
     accepted_reply,
     ask_confirmation,
     confirmation_reference,
+    decision_form,
+    explicitly_authorized,
     non_acceptance_message,
     protect_confirmation,
+    unauthorized_message,
 )
 from drystone.mcp.i18n import engine_text
 from drystone.mcp.reading import _safe_text
@@ -40,7 +43,7 @@ from drystone.project.store import ProjectError, load_project, project_dir
 
 
 class _ApproveRead(BaseModel):
-    """The accept action is the decision, with no model-supplied free text."""
+    """Base of the approval dialog: no model-supplied free text, and the decision is explicit."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -128,6 +131,10 @@ def _run_read(root: Path, slug: str, read: _Read) -> str:
     return f"{view}\n{citation}"
 
 
+def _live_reference(prepared: _Read) -> str:
+    return confirmation_reference(prepared.generation, *_scope(prepared.project))
+
+
 def register_live_tool(server: MCPServer, slug: str, root: Path) -> None:
     protect_confirmation(server, "aws_run")
     generation = uuid4().hex
@@ -169,7 +176,7 @@ def register_live_tool(server: MCPServer, slug: str, root: Path) -> None:
             return None
         language = resolve_project_language(prepared.project.language)
         warning = engine_text("live.warning", language) if prepared.reads_customer_data else ""
-        reference = confirmation_reference(prepared.generation, *_scope(prepared.project))
+        reference = _live_reference(prepared)
         message = engine_text(
             "live.question",
             language,
@@ -177,9 +184,11 @@ def register_live_tool(server: MCPServer, slug: str, root: Path) -> None:
             reference=reference,
             command=prepared.preview,
         )
-        form = create_model(
+        form = decision_form(
             "ApproveLiveRead",
-            __base__=_ApproveRead,
+            _ApproveRead,
+            language,
+            expected_reference=reference,
             client_data_warning=(
                 str | None,
                 Field(
@@ -210,6 +219,6 @@ def register_live_tool(server: MCPServer, slug: str, root: Path) -> None:
         # Consume the decision before awaiting any work. An echoed modern requestState
         # can be replayed, but its question no longer matches after this decision.
         generation = uuid4().hex
-        if approval is None:
-            return non_acceptance_message(reply)
+        if not explicitly_authorized(approval, _live_reference(prepared)):
+            return non_acceptance_message(reply) if approval is None else unauthorized_message()
         return await asyncio.to_thread(_run_read, root, slug, prepared)

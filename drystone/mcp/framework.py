@@ -33,6 +33,8 @@ from drystone.project.snapshots import current_snapshot
 from drystone.project.store import load_project, project_dir
 
 MAX_BYTES = 2 * 1024 * 1024
+# Prepared value when the reference dialog was not shown: no choice was made, so never "without".
+NOT_OFFERED = "not_offered"
 
 
 def _focus_schema() -> dict:
@@ -244,6 +246,13 @@ def _matches_project(data: dict, framework: str) -> bool:
     return framework in {data["framework"], f"{data['framework']} {data['version']}"}
 
 
+def not_offered(selection: object) -> bool:
+    """The dialog was not shown: the SDK wraps a resolver that returned None as an accepted None."""
+    return (
+        getattr(selection, "action", None) == "accept" and getattr(selection, "data", None) is None
+    )
+
+
 class _Match(BaseModel):
     decision: Literal["accept", "decline"] = Field(default="decline", title="Decision")
 
@@ -293,10 +302,15 @@ def reference_for_phase(directory: Path, phase_id: str) -> tuple[dict, str] | No
 
 def register_framework_tools(server: MCPServer, slug: str, root: Path) -> tuple:
 
-    protect_confirmation(server, "framework_load")
-
     def language() -> str:
         return resolve_project_language(load_project(slug, base=root).language)
+
+    protect_confirmation(
+        server,
+        "framework_load",
+        unavailable=lambda: engine_text("framework.confirmation_unavailable", language()),
+        chained=True,
+    )
 
     def location(phase_id: str | StrictInt) -> Path:
         project = load_project(slug, base=root)
@@ -330,6 +344,8 @@ def register_framework_tools(server: MCPServer, slug: str, root: Path) -> tuple:
         phase_id: str | StrictInt,
         selection: Annotated[ElicitationResult[_Selection], Resolve(choose)],
     ):
+        if not_offered(selection):
+            return NOT_OFFERED
         reply = accepted_reply(selection)
         if reply is None or reply.decision == "without":
             return None
@@ -393,6 +409,8 @@ def register_framework_tools(server: MCPServer, slug: str, root: Path) -> tuple:
         lang = language()
         if run_open(phase_id):
             return engine_text("framework.open_run_refused", lang)
+        if prepared == NOT_OFFERED:
+            return engine_text("framework.not_offered", lang)
         if prepared is None:
             return engine_text("framework.without", lang)
         if isinstance(prepared, ReferenceError):

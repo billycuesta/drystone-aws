@@ -355,7 +355,7 @@ def _prepare(
             backend, prompt, f'{system}\nReply only with the JSON object {{"annotations": [...]}}.'
         )
 
-    from drystone.privacy.account_aliases import resolve_account_aliases
+    from drystone.privacy.account_aliases import has_account_alias, resolve_account_aliases
 
     def resolve_citations(raw: object) -> object:
         if not isinstance(raw, dict) or not isinstance(raw.get("citations"), list):
@@ -365,7 +365,7 @@ def _prepare(
             if (
                 isinstance(citation, str)
                 and citation.startswith("[[evidence:")
-                and ("external-account-" in citation or "management-account" in citation)
+                and has_account_alias(citation)
             ):
                 citation = resolve_account_aliases(citation, project)
             elif isinstance(citation, dict) and isinstance(citation.get("snapshot"), str):
@@ -374,7 +374,7 @@ def _prepare(
                         **citation,
                         "snapshot": resolve_account_aliases(citation["snapshot"], project),
                     }
-                    if "external-account-" in citation["snapshot"]
+                    if has_account_alias(citation["snapshot"])
                     else citation
                 )
             citations.append(citation)

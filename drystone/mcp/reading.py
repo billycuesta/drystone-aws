@@ -1,11 +1,12 @@
 """Project-scoped phase and evidence tools for the audit MCP server."""
 
 import asyncio
+import functools
 import json
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import replace
@@ -13,7 +14,7 @@ from difflib import get_close_matches
 from hashlib import sha256
 from itertools import chain, pairwise
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, TypeVar
 
 from mcp.server.context import CallNext, HandlerResult, ServerMiddleware, ServerRequestContext
 from mcp.server.mcpserver import MCPServer
@@ -41,7 +42,7 @@ from drystone.collect.aws.inspector_coverage import COVERAGE_KEY as SCAN_COVERAG
 from drystone.collect.aws.inspector_coverage import STATUS_KEY as INSPECTOR_STATUS_KEY
 from drystone.collect.aws.inspector_findings import FINDINGS_KEY as VULNERABILITIES_KEY
 from drystone.collect.aws.inventory import REGIONAL_TYPES as KMS_ACTIVITY_INVENTORY
-from drystone.core.evidence import SnapshotManifest
+from drystone.core.evidence import EvidenceEntry, SnapshotManifest
 from drystone.facts import alert_chain, detection, log_sources
 from drystone.facts import key_inventory as kms_inventory
 from drystone.facts import key_policies as kms_policy
@@ -230,6 +231,7 @@ from drystone.logbook.store import LogbookView, append, append_proposals, read_l
 from drystone.mcp.audit_identity import (
     NO_RECORDED_IDENTITY,
     AuditIdentityCitation,
+    collecting_identity,
     resolve_audit_identity,
 )
 from drystone.mcp.auto_items import (
@@ -296,6 +298,8 @@ ITEM_BASIS_LABEL: dict[ItemBasis, str] = {
 _PHASE_PAYLOAD_LIMIT = 16_000
 _EVIDENCE_PAGE_PAYLOAD = 3500
 _EVIDENCE_PAGE_LIMIT = 4096
+# Room kept free for the long-read line that a multi-page read appends (at most ~130 characters).
+_LONG_READ_RESERVE = 160
 _EVIDENCE_SOURCE = "evidence"
 _INDEX_SOURCE = "evidence index"
 _FACT_SOURCE = "phase facts"
@@ -413,9 +417,41 @@ def _fact_json(fact: dict, *, pretty: bool = False) -> tuple[str, frozenset[str]
     return _restore_citations(text, marker, tokens), frozenset(tokens)
 
 
-_ACCOUNT_PRIVACY: ContextVar[tuple[Path, str, str] | None] = ContextVar(
+_ACCOUNT_PRIVACY: ContextVar[tuple[Path, str, str, frozenset[str]] | None] = ContextVar(
     "account_privacy", default=None
 )
+
+
+def _sns_destinations(directory: Path) -> frozenset[str]:
+    """Saved SNS email destinations; their addresses are shown only in detail requests."""
+    try:
+        view = current_snapshot(directory)
+    except (OSError, ValueError):
+        return frozenset()
+    emails: set[str] = set()
+    for (key, _region), (entry, _snapshot) in (view or {}).items():
+        if key != alert_chain.TOPICS or not isinstance(entry.data, (list, tuple)):
+            continue
+        for row in entry.data:
+            destinations = row.get("Destinations") if isinstance(row, Mapping) else None
+            for destination in destinations if isinstance(destinations, (list, tuple)) else ():
+                if not isinstance(destination, Mapping):
+                    continue
+                address = destination.get("Destination")
+                if destination.get("Protocol") in ("email", "email-json") and isinstance(
+                    address, str
+                ):
+                    emails.add(address)
+    return frozenset(emails)
+
+
+def _detail_requested(params: Mapping[str, object]) -> bool:
+    arguments = params.get("arguments")
+    return (
+        params.get("name") in ("phase_facts", "read_evidence")
+        and isinstance(arguments, Mapping)
+        and arguments.get("detail") is True
+    )
 
 
 def _mask_account_text(text: str) -> str:
@@ -663,6 +699,304 @@ def _fact_label(name: str) -> str:
     if name == WORKLOAD_ROLES_FACT:
         return "workload_roles"
     return "credentials" if name == CREDENTIALS_FACT else name
+
+
+# Phases whose saved facts withhold identity and resource names unless detail is requested.
+# Phases 1 to 5 (their own tickets) and phases 6 to 9 (workloads, stores, trails, topics, network).
+_NAME_WITHHELD_PHASES = frozenset(
+    {
+        "phase-1",
+        "phase-2",
+        "phase-3",
+        "phase-4",
+        "phase-5",
+        "phase-6",
+        "phase-7",
+        "phase-8",
+        "phase-9",
+    }
+)
+_NAME_FIELDS = frozenset(
+    {
+        "name",
+        "Name",
+        "UserName",
+        "RoleName",
+        "GroupName",
+        "user",
+        "user_name",
+        "role_name",
+        "group_name",
+        "LoadBalancerName",
+        "DNSName",
+        "FunctionName",
+        "function_name",
+        "BucketName",
+        "Bucket",
+        "bucket",
+        "bucket_name",
+        "TableName",
+        "table_name",
+        "TopicName",
+        "topic_name",
+        "TrailName",
+        "trail_name",
+        "DBInstanceIdentifier",
+        "DBClusterIdentifier",
+        "ClusterName",
+        "cluster_name",
+        "LogGroupName",
+        "RepositoryName",
+        "repository_name",
+        "DomainName",
+        "domain_name",
+        "ServiceName",
+        "FirewallName",
+    }
+)
+_NAME_MAP_FIELDS = frozenset(
+    {"users", "roles", "groups", "by_user", "buckets", "tables", "trails", "topics", "functions"}
+)
+# Tag pairs such as {"Key": "Name", "Value": "..."} carry a resource name as their value.
+_NAME_TAG_TEXT = re.compile(
+    r'\\?"Key\\?"\s*:\s*\\?"Name\\?"\s*,\s*\\?"Value\\?"\s*:\s*\\?"([^"\\]+)'
+)
+_NAME_TEXT_FIELD = re.compile(
+    r'\\?"(?:' + "|".join(sorted(map(re.escape, _NAME_FIELDS))) + r')\\?"\s*:\s*\\?"'
+    r'([^"\\]+)'
+)
+_NAME_LIST_FIELDS = frozenset(
+    {"console_users", "console_users_without_mfa", "console_users_unknown_mfa"}
+)
+# Customer-account ARNs name identities and resources; AWS-managed policy ARNs have no account.
+_CUSTOMER_ARN = re.compile(r"arn:[\w-]+:[\w-]+:[\w-]*:[0-9]{12}:[^\s,;\"'\\]*")
+# AWS-managed policy ARNs name public policies (ReadOnlyAccess), so they are never withheld.
+# A policy name uses only name characters, so the match stops before a following ARN.
+# It must end at a name boundary and never on "arn" before ":", where a customer ARN may follow.
+_AWS_POLICY_ARN = re.compile(
+    r"arn:[\w-]+:iam::aws:policy/(?:[\w+=.@-]+/)*[\w+=.@-]+(?![\w+=.@/-])(?!(?<=arn):)"
+)
+_WITHHELD_ARN = re.compile(f"(?P<public>{_AWS_POLICY_ARN.pattern})|{_CUSTOMER_ARN.pattern}")
+# Resource identifiers such as vpc-0a1b2c3d are not names, so they stay visible.
+_RESOURCE_ID = re.compile(
+    r"(?:vpc|subnet|sg|eni|igw|eigw|rtb|nat|acl|pcx|tgw|vpce|vgw|cgw|dopt|pl|vol|snap|ami|i|eipalloc)"
+    r"-(?:[0-9a-f]{8}|[0-9a-f]{17})"
+)
+_NAME_BOUNDARY = r"(?<![\w.+=,@-]){}(?![\w+=,@-]|\.\w)"
+
+
+def _name_detail_notice(phase: Phase, language: str, *, detail: bool) -> str | None:
+    """Say whether a phase fact includes names; None for phases without a name rule."""
+    if phase.id not in _NAME_WITHHELD_PHASES:
+        return None
+    return engine_text("facts.names.requested" if detail else "facts.names.withheld", language)
+
+
+def _withholds_names(phase: Phase, *, detail: bool) -> bool:
+    return phase.id in _NAME_WITHHELD_PHASES and not detail
+
+
+# Resource types whose ARN may end in a version, revision or alias (function:name:2, family:3).
+_VERSIONED_RESOURCES = frozenset({"function", "task-definition", "job-definition"})
+
+
+def _collect_fact_names(value: object, names: set[str]) -> None:
+    if isinstance(value, Mapping):
+        if value.get("Key") == "Name" and isinstance(value.get("Value"), str):
+            names.add(value["Value"])
+        for key, child in value.items():
+            if key in _NAME_MAP_FIELDS and isinstance(child, Mapping):
+                names.update(entry for entry in child if isinstance(entry, str))
+            if key in _NAME_LIST_FIELDS and isinstance(child, (list, tuple)):
+                names.update(entry for entry in child if isinstance(entry, str))
+            if key in _NAME_FIELDS and isinstance(child, str):
+                names.add(child)
+            _collect_fact_names(child, names)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            _collect_fact_names(child, names)
+    elif isinstance(value, str):
+        for arn in _CUSTOMER_ARN.finditer(value):
+            # Each token after the resource type is a name, including session names. A resource
+            # without a type (an SNS topic, a bucket) is its own name, except the account root.
+            names.update(
+                token
+                for token in _arn_name_tokens(arn[0].split(":", 5)[5])
+                if not _RESOURCE_ID.fullmatch(token)
+            )
+
+
+def _arn_name_tokens(resource: str) -> list[str]:
+    """Name tokens of an ARN resource part; a trailing version is not a name."""
+    tokens = [token for token in re.split(r"[/:]", resource) if token]
+    if len(tokens) > 2 and tokens[0] in _VERSIONED_RESOURCES and tokens[-1].isdigit():
+        tokens = tokens[:-1]
+    return tokens[1:] if len(tokens) > 1 else [t for t in tokens if t != "root"]
+
+
+def _replace_names(text: str, placeholders: Mapping[str, str], pattern) -> str:
+    return pattern.sub(lambda match: placeholders[match.group(0)], text) if pattern else text
+
+
+def _withhold_fact_text(text: str, placeholders: Mapping[str, str], pattern) -> str:
+    parts: list[str] = []
+    end = 0
+    for arn in _WITHHELD_ARN.finditer(text):
+        parts.append(_replace_names(text[end : arn.start()], placeholders, pattern))
+        # AWS-managed policy names are public; a customer ARN is removed with its name.
+        parts.append(arn[0] if arn.group("public") else "[ARN withheld]")
+        end = arn.end()
+    parts.append(_replace_names(text[end:], placeholders, pattern))
+    return "".join(parts)
+
+
+def _withhold_fact_value(value: object, placeholders: Mapping[str, str], pattern) -> object:
+    if isinstance(value, Mapping):
+        return {
+            (_withhold_fact_text(key, placeholders, pattern) if isinstance(key, str) else key): (
+                _withhold_fact_value(child, placeholders, pattern)
+            )
+            for key, child in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_withhold_fact_value(child, placeholders, pattern) for child in value]
+    if isinstance(value, str):
+        return _withhold_fact_text(value, placeholders, pattern)
+    return value
+
+
+_Withheld = TypeVar("_Withheld")
+
+
+def _name_placeholders(
+    names: Collection[str], start: int = 0
+) -> tuple[dict[str, str], re.Pattern | None]:
+    placeholders = {name: f"[name {index}]" for index, name in enumerate(sorted(names), start + 1)}
+    if not placeholders:
+        return placeholders, None
+    pattern = re.compile(
+        "|".join(
+            _NAME_BOUNDARY.format(re.escape(name))
+            for name in sorted(placeholders, key=len, reverse=True)
+        )
+    )
+    return placeholders, pattern
+
+
+def _withhold_names(fact: _Withheld, extra: Collection[str] = ()) -> _Withheld:
+    """Replace identity and resource names in a saved fact with stable [name N] placeholders.
+
+    Names come from the fact itself and from `extra`, the names in saved identity evidence
+    (see _saved_identity_names), so a name the key registry misses is still withheld wherever
+    the same name appears. ARNs of customer accounts are removed entirely.
+    """
+    names: set[str] = set(extra)
+    _collect_fact_names(fact, names)
+    names.discard("")
+    placeholders, pattern = _name_placeholders(names)
+    return _withhold_fact_value(fact, placeholders, pattern)  # type: ignore[return-value]
+
+
+_PROTECTED_TEXT = re.compile(r"\[\[(?:evidence|file):[^\]\n]+\]\]|\[name \d+\]|\[ARN withheld\]")
+
+
+def _withhold_text_block(text: str, names: Collection[str] = (), *, start: int = 0) -> str:
+    """Withhold names and customer ARNs in plain text such as raw evidence or error messages.
+
+    Citations and placeholders already in the text are kept. Placeholder numbers start after
+    `start`, so text that already has placeholders does not reuse one for another name.
+    """
+    placeholders, pattern = _name_placeholders({name for name in names if name}, start)
+    parts: list[str] = []
+    end = 0
+    for match in _PROTECTED_TEXT.finditer(text):
+        parts.append(_withhold_fact_text(text[end : match.start()], placeholders, pattern))
+        parts.append(match[0])
+        end = match.end()
+    parts.append(_withhold_fact_text(text[end:], placeholders, pattern))
+    return "".join(parts)
+
+
+def _withhold_summary_inputs(
+    fact: dict, entries: Mapping[str, EvidenceEntry], extra: Collection[str]
+) -> tuple[dict, dict[str, EvidenceEntry], dict[str, str]]:
+    """Withhold a fact and the entries its summary reads with one set of placeholders.
+
+    The summary takes identity keys from the saved entries and from the fact rows. Scrubbing
+    them with different placeholders would list one identity twice, once per form.
+    """
+    # The same name set as _withhold_names: the fact's names and the saved identity names.
+    # Entry data is not scanned, so AWS-managed policy names stay visible.
+    names: set[str] = set(extra)
+    _collect_fact_names(fact, names)
+    names.discard("")
+    placeholders, pattern = _name_placeholders(names)
+    withheld = {
+        key: entry.model_copy(
+            update={"data": _withhold_fact_value(entry.data, placeholders, pattern)}
+        )
+        for key, entry in entries.items()
+    }
+    return _withhold_fact_value(fact, placeholders, pattern), withheld, placeholders  # type: ignore[return-value]
+
+
+def _phase_evidence_keys(phase_id: str) -> frozenset[str]:
+    return frozenset(
+        reference.key for item in get_phase(phase_id).items for reference in item.evidence
+    )
+
+
+def _saved_phase_names(view, phase_id: str) -> frozenset[str]:
+    """Every name in the saved evidence of one name-withholding phase in the current view."""
+    if view is None:
+        return frozenset()
+    keys = _phase_evidence_keys(phase_id)
+    names: set[str] = set()
+    for (key, _region), (entry, _snapshot) in view.items():
+        if key in keys:
+            _collect_fact_names(entry.data, names)
+    return frozenset(names - {""})
+
+
+def _text_names(text: str) -> set[str]:
+    """Names visible in raw text (a read of one artefact or key), for the same withholding."""
+    names = {match.group(1) for match in _NAME_TEXT_FIELD.finditer(text)}
+    names.update(match.group(1) for match in _NAME_TAG_TEXT.finditer(text))
+    _collect_fact_names(text, names)
+    return names
+
+
+def _key_name_phase(key: str) -> Phase | None:
+    """The name-withholding phase that holds this key's evidence; phase 4 identities come first."""
+    for phase_id in sorted(_NAME_WITHHELD_PHASES, key=lambda name: (name != "phase-4", name)):
+        if key in _phase_evidence_keys(phase_id):
+            return get_phase(phase_id)
+    return None
+
+
+def _active_name_phase(project: ProjectModel) -> Phase | None:
+    if project.active_phase not in _NAME_WITHHELD_PHASES:
+        return None
+    return get_phase(project.active_phase)
+
+
+def _identity_filter_refusal(
+    slug: str, root: Path, *, detail: bool, item_id: str | None = None
+) -> str | None:
+    """Filtering by identity name is a detail request; phase 4 has no such filter at all."""
+    try:
+        project = load_project(slug, base=root)
+    except ProjectError:
+        return None
+    item_phase = _phase_facts_name_phase(project, item_id)
+    if item_phase is None and project.active_phase not in _NAME_WITHHELD_PHASES:
+        return None
+    language = resolve_project_language(project.language)
+    if detail:
+        if "phase-4" not in (item_phase, project.active_phase):
+            return None
+        return engine_text("facts.names.identity_unsupported", language)
+    return engine_text("facts.names.identity_filter", language)
 
 
 def _trail_sources(directory: Path, project: ProjectModel) -> TrailDestinationSources:
@@ -986,6 +1320,8 @@ def _item_facts_output(
     filters: dict[str, str | None] | None = None,
     data_access: dict | None = None,
     ecs_control: tuple[str, list[_FactRow], str] | None = None,
+    withhold: bool = False,
+    name_notice: str | None = None,
 ) -> str:
     account_id = project.account_id
     statuses = (
@@ -999,6 +1335,9 @@ def _item_facts_output(
         rows.append(_FactRow(NO_RECORDED_IDENTITY))
     elif not names:
         rows.append(_FactRow("No derived facts declared for this item."))
+    if name_notice is not None:
+        rows.append(_FactRow(name_notice))
+    withheld_names = _saved_phase_names(view, phase.id) if withhold else frozenset()
     for name in sorted(names):
         try:
             fact = run_fact(
@@ -1016,16 +1355,29 @@ def _item_facts_output(
             error = None
         except (ValueError, TypeError, KeyError, IndexError) as exc:
             fact, error = {}, f"Unavailable: {exc}"
+        summary_entries = {
+            key: entry for (key, region), (entry, _) in view.items() if region == "global"
+        }
+        summary_filters = filters
+        if withhold:
+            fact, summary_entries, placeholders = _withhold_summary_inputs(
+                fact, summary_entries, withheld_names
+            )
+            # A filter names an identity as the reader typed it; the summary keys are withheld.
+            summary_filters = {
+                key: placeholders.get(value, value) if isinstance(value, str) else value
+                for key, value in (filters or {}).items()
+            }
+            if error is not None:
+                error = _withhold_text_block(error, withheld_names)
         if item.id in PRIMARY_ROWS and error is None:
             if item.id in FAMILIES:
                 _add_statement_index_note(fact, project, item.id)
-            summary = PermissionSummary(
-                item.id,
-                fact,
-                {key: entry for (key, region), (entry, _) in view.items() if region == "global"},
-            )
+            summary = PermissionSummary(item.id, fact, summary_entries)
             if filters is not None:
-                return _filtered_permission_facts(item, name, summary, view, page, project, filters)
+                return _filtered_permission_facts(
+                    item, name, summary, view, page, project, summary_filters
+                )
             if item.id == "5.3":
                 language = resolve_project_language(project.language)
                 policies = [
@@ -1033,6 +1385,7 @@ def _item_facts_output(
                     for policy in fact["policies"]
                 ]
                 fact = {**_broad_item_notes(policies, project), **fact, "policies": policies}
+            _capture_fact(name, fact)
             details = _pack_item_facts(
                 item, chain(statuses, _derived_fact_rows(name, fact, view, account_id, None))
             )
@@ -1054,6 +1407,8 @@ def _item_facts_output(
             return _render_item_page(item, prefix + details, page, account_id)
         if filters is not None:
             return _wrapped(_FACT_SOURCE, "Permissions facts unavailable; filters not applied.")
+        if error is None:
+            _capture_fact(name, fact)
         rows.extend(_derived_fact_rows(name, fact, view, account_id, error))
     return _paginated_item_facts(item, rows, page, account_id)
 
@@ -3886,7 +4241,7 @@ def _trail_pages(directory, item, project, page, *, region, resources, exclusion
     counts = Counter(
         {
             "count": len(visible),
-            "multi": sum(t.scope == "multi" for t in visible),
+            "multi": sum(t.multi_region is True for t in visible),
             "logging": sum(t.state == "logging" for t in visible),
             "stopped": sum(t.state == "stopped" for t in visible),
             "organization": sum(t.scope == "organization" for t in visible),
@@ -8117,6 +8472,16 @@ def _propose_key_policy_findings(directory, project):
             )
 
 
+_IAM_IDENTITY_ARN = re.compile(r"arn:[a-z0-9-]+:iam::[0-9]{12}:(user|role)/(?:[^/\s]+/)*([^/\s]+)")
+
+
+def _grouped_identity_form(identity: str) -> str:
+    """Key an identity as kind/name in every item: 5.9 and 5.10 already do, 7.5 returns ARNs."""
+    if match := _IAM_IDENTITY_ARN.fullmatch(identity):
+        return f"{match[1]}/{match[2]}"
+    return identity
+
+
 def _store_access_routes_pages(
     directory,
     item,
@@ -10564,7 +10929,7 @@ def _pack_item_facts(
 ) -> list[list[_FactRow]]:
     heading = heading or _item_fact_heading(item)
     # Compact rows are measured after sanitizing. Leave room for the wrapper and page label.
-    limit = _EVIDENCE_PAGE_LIMIT - 192 if compact else _EVIDENCE_PAGE_PAYLOAD
+    limit = _EVIDENCE_PAGE_LIMIT - 192 - _LONG_READ_RESERVE if compact else _EVIDENCE_PAGE_PAYLOAD
     pages: list[list[_FactRow]] = []
     current: list[_FactRow] = []
     cited = set()
@@ -10600,10 +10965,31 @@ def _paginated_item_facts(item: Item, rows: Iterable[_FactRow], page: int, accou
     return _render_item_page(item, _pack_item_facts(item, rows), page, account_id)
 
 
+# The items phase_facts accepts permission filters on, and per filter the items that accept it.
+# The report check reads these same sets, so a request is refused exactly when phase_facts would.
+FILTER_ITEMS = frozenset(PRIMARY_ROWS)
+FILTER_ITEMS_BY_NAME: dict[str, frozenset[str]] = {
+    "identity": FILTER_ITEMS,
+    "identity_kind": FILTER_ITEMS,
+    "policy": FILTER_ITEMS,
+    "family": frozenset(FAMILIES),
+    "administrative_only": frozenset({"5.1"}),
+}
+
 # Only set during a report's first page read. The context is propagated to sync MCP tools
 # by the in-memory transport, and reset after the call; conversational reads never cache.
 _REPORT_PAGE_CAPTURE: ContextVar[dict | None] = ContextVar("report_page_capture", default=None)
 _COMPUTE_SCOPE_ROW: ContextVar[_FactRow | None] = ContextVar("compute_scope_row", default=None)
+
+
+def _capture_fact(name: str, fact: object) -> None:
+    """Report reads keep the structured fact that an item page row was built from.
+
+    Only a report's first page read has a capture; conversational reads store nothing.
+    """
+    capture = _REPORT_PAGE_CAPTURE.get()
+    if capture is not None:
+        capture.setdefault("facts", {})[name] = fact
 
 
 def _compute_inventory_scope_row(directory, project):
@@ -12590,6 +12976,7 @@ def _evidence_page(
     emitted: frozenset[str] = frozenset(),
     source: str = _EVIDENCE_SOURCE,
     lines: bool = False,
+    lead: str | None = None,
 ) -> str:
     safe = _safe_text(text, emitted=emitted)
     # Defuse the entire payload before splitting so a marker cannot straddle pages.
@@ -12598,20 +12985,34 @@ def _evidence_page(
     if not uncapped:
         body = _bounded(body, READ_EVIDENCE_CHAR_LIMIT, emitted=emitted)
     overhead = len(_wrapped(source, "")) + len(f"Page {len(body)} of {len(body)}\n")
-    size = min(_EVIDENCE_PAGE_PAYLOAD, _EVIDENCE_PAGE_LIMIT - overhead - len(footer))
+    # A lead line sits between the page header and the evidence block; it takes room too.
+    lead_line = f"{lead}\n" if lead else ""
+
+    def paginate(reserve: int) -> tuple[int, list[str], int]:
+        size = min(
+            _EVIDENCE_PAGE_PAYLOAD,
+            _EVIDENCE_PAGE_LIMIT - overhead - len(footer) - len(lead_line) - reserve,
+        )
+        if size <= 0:
+            return size, [], 0
+        chunks = (
+            list(_citation_chunks(body, size, emitted, lines=lines)) if emitted or lines else []
+        )
+        total = len(chunks) if chunks else max(1, (len(body) + size - 1) // size)
+        return size, chunks, total
+
+    size, chunks, total = paginate(0)
+    if total > 1:
+        # Only a multi-page read gets the long-read line, so only then is its room reserved.
+        size, chunks, total = paginate(_LONG_READ_RESERVE)
     if size <= 0:
         return _wrapped(source, "Evidence citations exceeded the output limit.")
-    chunks = list(_citation_chunks(body, size, emitted, lines=lines)) if emitted or lines else []
-    if chunks:
-        total = len(chunks)
-    else:
-        total = max(1, (len(body) + size - 1) // size)
     if not 1 <= page <= total:
         return _wrapped(source, f"Page out of range; choose 1 to {total}.")
     start = (page - 1) * size
     chunk = chunks[page - 1] if chunks else body[start : start + size]
     block = _wrapped(source, chunk, emitted=_inline_on_page(chunk, emitted) if emitted else emitted)
-    result = f"Page {page} of {total}\n{block}{footer}"
+    result = f"Page {page} of {total}\n{lead_line}{block}{footer}"
     if len(result) > _EVIDENCE_PAGE_LIMIT:
         return _wrapped(source, "Evidence page exceeded the output limit.")
     return result
@@ -12728,9 +13129,29 @@ def _with_closure_phase_aliases(slug: str, root: Path) -> ServerMiddleware:
     return middleware
 
 
-def _with_account_privacy(slug: str, root: Path) -> ServerMiddleware:
+def _item_phase_id(item_id: str) -> str | None:
+    for phase_id in sorted(_NAME_WITHHELD_PHASES):
+        if any(item.id == item_id for item in get_phase(phase_id).items):
+            return phase_id
+    return None
+
+
+def _phase_facts_name_phase(project: ProjectModel, item_id: str | None) -> str | None:
+    """The name-withholding phase a phase fact request reads: the item's, else the active one."""
+    phase_id = _item_phase_id(item_id) if item_id else project.active_phase
+    return phase_id if phase_id in _NAME_WITHHELD_PHASES else None
+
+
+def _release_text(
+    directory: Path, project: ProjectModel, text: str, allowed_emails: frozenset[str]
+) -> str:
+    """Last step for tool text: account ids and email addresses are masked."""
     from drystone.privacy.account_aliases import mask_tool_accounts
 
+    return mask_tool_accounts(text, directory, project.account_id, project.language, allowed_emails)
+
+
+def _with_account_privacy(slug: str, root: Path) -> ServerMiddleware:
     async def middleware(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
         if ctx.method != "tools/call":
             return await call_next(ctx)
@@ -12739,7 +13160,10 @@ def _with_account_privacy(slug: str, root: Path) -> ServerMiddleware:
             directory = project_dir(slug, base=root)
         except ProjectError:
             return await call_next(ctx)
-        token = _ACCOUNT_PRIVACY.set((directory, project.account_id, project.language))
+        params = ctx.params or {}
+        emails = await asyncio.to_thread(_sns_destinations, directory)
+        allowed = emails if _detail_requested(params) else frozenset()
+        token = _ACCOUNT_PRIVACY.set((directory, project.account_id, project.language, allowed))
         try:
             result = await call_next(ctx)
         finally:
@@ -12748,25 +13172,162 @@ def _with_account_privacy(slug: str, root: Path) -> ServerMiddleware:
             for block in result.content:
                 if isinstance(block, TextContent):
                     block.text = await asyncio.to_thread(
-                        mask_tool_accounts,
-                        block.text,
-                        directory,
-                        project.account_id,
-                        project.language,
+                        _release_text, directory, project, block.text, allowed
                     )
         elif isinstance(result, dict):
             for block in result.get("content", []):
                 if block.get("type") == "text":
                     block["text"] = await asyncio.to_thread(
-                        mask_tool_accounts,
-                        block["text"],
-                        directory,
-                        project.account_id,
-                        project.language,
+                        _release_text, directory, project, block["text"], allowed
                     )
         return result
 
     return middleware
+
+
+# Only well-formed citations pass unchanged; anything else in double brackets is scrubbed.
+_CITATION_TOKEN = re.compile(
+    r"\[\[(?:evidence|file|fact):[A-Za-z0-9_./@-]+(?:(?:, |; )[A-Za-z0-9_./@-]+)*\]\]"
+)
+
+
+def _current_names(directory: Path) -> frozenset[str]:
+    """Every name in the current snapshot: a phase fact can show a name from any evidence key.
+
+    A damaged or misplaced entry must not fail the read that is being scrubbed. The fact readers
+    already leave unverified entries out of their output, so the fallback takes names from every
+    entry that parses, in every snapshot. That is a superset, and withholding more is safe.
+    """
+    try:
+        view = current_snapshot(directory)
+    except (OSError, ValueError):
+        return _parsable_entry_names(directory)
+    if view is None:
+        return frozenset()
+    names: set[str] = set()
+    for (_key, _region), (entry, _snapshot) in view.items():
+        _collect_fact_names(entry.data, names)
+    return frozenset(names - {""})
+
+
+def _parsable_entry_names(directory: Path) -> frozenset[str]:
+    names: set[str] = set()
+    for path in sorted((directory / "snapshots").glob("*/evidence/**/*.json")):
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            data = entry.get("data") if isinstance(entry, dict) else None
+        except (OSError, ValueError):
+            continue
+        _collect_fact_names(data, names)
+    return frozenset(names - {""})
+
+
+def _withhold_rendered_names(text: str, names: Collection[str], keep: Collection[str] = ()) -> str:
+    """Withhold names and customer ARNs left in rendered phase text, keeping citations intact.
+
+    Each ARN in `keep` is shown exactly as written; it is the caller's own identity, not a name.
+    """
+    _, pattern = _name_placeholders({name for name in names if name})
+    kept = list(dict.fromkeys(arn for arn in keep if arn))
+
+    def scrub(segment: str) -> str:
+        for index, arn in enumerate(kept):
+            segment = segment.replace(arn, f"\x00{index}\x00")
+        segment = _CUSTOMER_ARN.sub("[ARN withheld]", segment)
+        if pattern:
+            segment = pattern.sub("[name withheld]", segment)
+        for index, arn in enumerate(kept):
+            segment = segment.replace(f"\x00{index}\x00", arn)
+        return segment
+
+    parts: list[str] = []
+    position = 0
+    for token in _CITATION_TOKEN.finditer(text):
+        parts.append(scrub(text[position : token.start()]))
+        parts.append(token.group(0))
+        position = token.end()
+    parts.append(scrub(text[position:]))
+    return "".join(parts)
+
+
+_NAME_TOOLS = frozenset({"phase_facts", "read_evidence"})
+
+
+def _audit_identity_arns(directory: Path, project: ProjectModel) -> tuple[str, ...]:
+    """The recorded and collecting identities of item 1.1: the auditor's own ARNs, shown as is."""
+    recorded = resolve_audit_identity(directory, project)
+    collecting = collecting_identity(directory, project)
+    return tuple(identity.arn for identity in (recorded, collecting) if identity)
+
+
+def _with_name_withholding(slug: str, root: Path) -> ServerMiddleware:
+    """Catch names that a phase fact renders outside the fact-level rules, unless detail is set."""
+
+    async def middleware(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
+        result = await call_next(ctx)
+        params = ctx.params or {}
+        if ctx.method != "tools/call" or params.get("name") not in _NAME_TOOLS:
+            return result
+        arguments = params.get("arguments") or {}
+        if arguments.get("detail") is True:
+            return result
+        try:
+            project = await asyncio.to_thread(load_project, slug, base=root)
+        except ProjectError:
+            return result
+        if arguments.get("item_id"):
+            phase_id = f"phase-{str(arguments['item_id']).split('.')[0]}"
+        elif arguments.get("topic"):
+            phase_id = "phase-1"
+        else:
+            phase_id = project.active_phase
+        raw_key = params.get("name") == "read_evidence" and arguments.get("key") is not None
+        if phase_id not in _NAME_WITHHELD_PHASES and not raw_key:
+            return result
+        directory = project_dir(slug, base=root)
+        names = await asyncio.to_thread(_current_names, directory)
+        keep: tuple[str, ...] = ()
+        if arguments.get("item_id") == "1.1" and phase_id == "phase-1":
+            keep = await asyncio.to_thread(_audit_identity_arns, directory, project)
+        if isinstance(result, CallToolResult):
+            for block in result.content:
+                if isinstance(block, TextContent):
+                    block.text = _withhold_rendered_names(block.text, names, keep)
+        elif isinstance(result, dict):
+            for block in result.get("content", []):
+                if block.get("type") == "text":
+                    block["text"] = _withhold_rendered_names(block["text"], names, keep)
+        return result
+
+    return middleware
+
+
+_PAGE_ONE_HEADER = re.compile(r"(?:Page 1 of|Página 1 de) (\d+)\n")
+
+
+def _project_language(slug: str, root: Path) -> str:
+    try:
+        return resolve_project_language(load_project(slug, base=root).language)
+    except ProjectError:
+        return resolve_project_language()
+
+
+def _long_read_notice(slug: str, root: Path) -> Callable[[Callable[..., str]], Callable[..., str]]:
+    """Open page 1 of a multi-page read with one notice line naming the page count."""
+
+    def decorate(read: Callable[..., str]) -> Callable[..., str]:
+        @functools.wraps(read)
+        def announce(*args: object, **kwargs: object) -> str:
+            output = read(*args, **kwargs)
+            match = _PAGE_ONE_HEADER.match(output)
+            if match is None or int(match[1]) < 2:
+                return output
+            notice = engine_text("read.long", _project_language(slug, root), pages=match[1])
+            return f"{output}\n{notice}"
+
+        return announce
+
+    return decorate
 
 
 def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
@@ -12774,6 +13335,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
     server.middleware.insert(0, _with_refusal_notice(root / slug))
     server.middleware.append(_with_closure_phase_aliases(slug, root))
     server.middleware.append(_with_account_privacy(slug, root))
+    server.middleware.append(_with_name_withholding(slug, root))
 
     @server.tool(structured_output=False)
     def phase_start(phase_id: str | StrictInt) -> str:
@@ -12895,11 +13457,13 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             return _phase_output("Phase data withheld by the privacy gate.")
 
     @server.tool(structured_output=False)
-    def grouped_identities(item_ids: list[str], page: int = 1) -> str:
+    def grouped_identities(item_ids: list[str], page: int = 1, detail: bool = False) -> str:
         """Group saved identity-bearing items by identity; page 1 shows all coverage limits.
 
         Supported items: 5.9, 5.10, 7.5. Item 1.6 is not applicable: it
-        records security services by region, not identities.
+        records security services by region, not identities. Every identity is shown as
+        kind/name. Names are withheld by default; pass detail=true only when the auditor
+        asks for names, and the response then says that detail was requested.
         """
         source = _FACT_SOURCE
         try:
@@ -12954,8 +13518,10 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     },
                 )
                 origins = tuple(_fact_origins(view, {name: fact}))
-                for identity in summary.by_identity:
-                    grouped[identity][key] = origins
+                # Only identities with a signal are grouped; reviewed identities with none are not.
+                for identity, indices in summary.by_identity.items():
+                    if summary.totals(indices).signals:
+                        grouped[_grouped_identity_form(identity)][key] = origins
                 limits.append(
                     f"{key}: {summary.scope}; {summary.coverage}; "
                     f"coverage gaps={len(summary.coverage_gaps)}; "
@@ -12976,23 +13542,33 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     grouped=True,
                 )
                 for identity, origins in routes.items():
-                    grouped[identity]["7.5"] = tuple(origins)
+                    grouped[_grouped_identity_form(identity)]["7.5"] = tuple(origins)
                 limits.extend(route_limits)
             title = "Identidades por punto" if es else "Identities by item"
             item = next(row for row in get_phase("phase-5").items if row.id == "5.10")
             header = f"{title} | " + ", ".join(item_ids)
             count = len(grouped)
+            # Default mode: every name in the rows and limits becomes [name N], as in phase 4.
+            names = {identity.partition("/")[2] for identity in grouped} - {""}
+
+            def shown(text: str) -> str:
+                return text if detail else _withhold_text_block(text, names)
+
+            notice = engine_text(
+                "facts.names.requested" if detail else "facts.names.withheld", language
+            )
             summary_row = _FactRow(
                 (f"Identidades distintas: {count}. " if es else f"Distinct identities: {count}. ")
                 + ("Límites: " if es else "Limits: ")
-                + "; ".join(limits)
+                + shown("; ".join(limits))
+                + f" {notice}"
             )
             rows = []
             for identity, items in sorted(grouped.items()):
                 origins = {origin for values in items.values() for origin in values}
                 rows.append(
                     _FactRow(
-                        f"{_bounded(_safe_text(identity), 280)} | "
+                        f"{_bounded(_safe_text(shown(identity)), 280)} | "
                         + ", ".join(k for k in item_ids if k in items),
                         _citation_footer(sorted(origins, key=str)[:12]),
                     )
@@ -13006,6 +13582,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             return _wrapped(source, f"Grouped identities unavailable: {type(exc).__name__}.")
 
     @server.tool(structured_output=False)
+    @_long_read_notice(slug, root)
     def phase_facts(
         item_id: str | None = None,
         topic: str | None = None,
@@ -13024,8 +13601,13 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         severity: str | None = None,
         exposure: str | None = None,
         route: str | None = None,
+        detail: bool = False,
     ) -> str:
         """Read item tables, item evidence and facts, phase facts, or a snapshot topic.
+
+        Facts of phases 1 to 5 withhold identity, role and resource names by default and return
+        classes, counts, regions and citations only. Pass detail=true only when the auditor asks
+        for names; the response then says that detail was requested. Other phases ignore detail.
 
         For 5.1–5.4, 5.9 and 5.10, start at page 1 for the summary and detail page index.
         Filter saved IAM rows by exact identity name, kind/name or ARN, or policy name
@@ -13118,6 +13700,10 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         Topics: regions, resources, network, security_services, coverage.
         """
         source = _FACT_SOURCE
+        if identity is not None:
+            refusal = _identity_filter_refusal(slug, root, detail=detail, item_id=item_id)
+            if refusal is not None:
+                return _wrapped(source, refusal)
         if (
             item_id in ("8.1", "8.2", "8.3", "8.4", "8.5", "8.6", "8.7", "8.8", "8.9")
             and topic is None
@@ -13807,7 +14393,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         ):
             if family is not None and item_id not in FAMILIES:
                 return _wrapped(source, "Family filters are only supported on items 5.9 and 5.10.")
-            if item_id not in PRIMARY_ROWS or topic is not None:
+            if item_id not in FILTER_ITEMS or topic is not None:
                 return _wrapped(
                     source, "Filters are only supported on items 5.1–5.4, 5.9 and 5.10."
                 )
@@ -14047,15 +14633,38 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     )
             identity_item = phase.id == "phase-1" and item_id == "1.1"
             if item is not None and identity_item:
-                if recorded := resolve_audit_identity(directory, project):
+                rows: list[_FactRow] = []
+                recorded = resolve_audit_identity(directory, project)
+                if recorded:
                     # This logbook fact can cite an older snapshot or a saved STS read.
                     # Do not attach unrelated evidence from the current snapshot.
                     arn = _bounded(_safe_text(recorded.arn), 1024)
-                    row = _FactRow(
-                        f"Audit identity: {arn} — {recorded.verification} ({recorded.source}).",
-                        f"\n{recorded.token}",
+                    rows.append(
+                        _FactRow(
+                            f"Audit identity: {arn} — {recorded.verification} ({recorded.source}).",
+                            f"\n{recorded.token}",
+                        )
                     )
-                    return _paginated_item_facts(item, (row,), page, project.account_id)
+                # The collecting caller is always cited from the sealed manifest of the latest
+                # full snapshot, even when item 1.1 was never treated or treated differently.
+                if collecting := collecting_identity(directory, project):
+                    arn = _bounded(_safe_text(collecting.arn), 1024)
+                    if not recorded:
+                        rows.append(_FactRow(NO_RECORDED_IDENTITY))
+                        relation = "Not yet recorded as the audit identity."
+                    elif collecting.arn == recorded.arn:
+                        relation = "Same as the recorded audit identity."
+                    else:
+                        relation = "Differs from the recorded audit identity."
+                    rows.append(
+                        _FactRow(
+                            f"Collecting identity (sealed manifest): {arn}, account "
+                            f"{collecting.account_id}. {relation}",
+                            f"\n{collecting.token}",
+                        )
+                    )
+                if rows:
+                    return _paginated_item_facts(item, tuple(rows), page, project.account_id)
             if item is not None and any(WORKLOAD_ROLES_FACT in ref.facts for ref in item.evidence):
                 # This fact uses exact inventory linkage and separately verified global sources.
                 return _paginated_item_facts(
@@ -14156,6 +14765,10 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     ecs_control=_ecs_control_role_rows(directory, project)
                     if item_id == "5.9" and filters is None
                     else None,
+                    withhold=_withholds_names(phase, detail=detail),
+                    name_notice=_name_detail_notice(
+                        phase, resolve_project_language(project.language), detail=detail
+                    ),
                 )
             if page != 1 and (item_id not in ("1.3", "1.4", "1.9") or not tables):
                 return _wrapped(source, "Page out of range; choose page 1.")
@@ -14272,7 +14885,17 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             available = {
                 name: value for name, value in facts.items() if value.get("available") is not False
             }
-            text, emitted = _fact_json({_fact_label(name): value for name, value in facts.items()})
+            withhold = _withholds_names(phase, detail=detail)
+            if withhold:
+                # One placeholder per name across all facts, so the answer keeps identities aligned.
+                facts = _withhold_names(facts, _saved_phase_names(view, phase.id))
+            payload = {_fact_label(name): value for name, value in facts.items()}
+            notice = _name_detail_notice(
+                phase, resolve_project_language(project.language), detail=detail
+            )
+            if notice is not None:
+                payload["name_disclosure"] = notice
+            text, emitted = _fact_json(payload)
             return _phase_output(
                 text,
                 source=source,
@@ -14314,14 +14937,21 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             return _wrapped(_INDEX_SOURCE, "Evidence index unavailable; coverage is unknown.")
 
     @server.tool(structured_output=False)
+    @_long_read_notice(slug, root)
     def read_evidence(
         key: str | None = None,
         region: str | None = None,
         path: str | None = None,
         fact: str | None = None,
         page: int = 1,
+        detail: bool = False,
     ) -> str:
-        """Read one key and region, artefact path, or catalog fact in bounded pages."""
+        """Read one key and region, artefact path, or catalog fact in bounded pages.
+
+        Phase 4 identity evidence (keys, artefacts) and facts of phases 1 to 5 withhold names
+        unless detail=true is passed, as in phase_facts; the response then says that detail was
+        requested.
+        """
         if page < 1:
             if fact == sharing.FACT:
                 return _wrapped(
@@ -14341,6 +14971,10 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         try:
             project = load_project(slug, base=root)
             directory = project_dir(slug, base=root)
+            if path is not None:
+                from drystone.privacy.account_aliases import resolve_citation_input
+
+                path = resolve_citation_input(path, directory)
             if key == MANIFEST_KEY and region == "global" and path is None and fact is None:
                 snapshot_view = current_snapshot(directory)
                 summary = (
@@ -14385,6 +15019,7 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                 view = current_snapshot(directory) if path is None else SnapshotView({})
             origins: Iterable[Origin] = ()
             emitted = frozenset()
+            lead: str | None = None
             if fact is not None:
                 # Derived facts are limited to those declared in the active phase.
                 if project.active_phase is None:
@@ -14477,6 +15112,14 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     _add_statement_index_note(result, project, "5.9")
                 elif fact == DATA_ACCESS_PERMISSIONS_FACT:
                     _add_statement_index_note(result, project, "5.10")
+                phase = get_phase(project.active_phase)
+                notice = _name_detail_notice(
+                    phase, resolve_project_language(project.language), detail=detail
+                )
+                if _withholds_names(phase, detail=detail):
+                    result = _withhold_names(result, _saved_phase_names(view, phase.id))
+                if notice is not None:
+                    result = {**result, "name_disclosure": notice}
                 text, emitted = _fact_json(result)
                 origins = _fact_origins(view, {fact: result})
             else:
@@ -14493,6 +15136,28 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     view if view is not None else SnapshotView({}),
                     EvidenceRequest(key=key, region=region, path=path),
                 )
+                # Name-phase keys are withheld in any phase; paths follow the active phase.
+                name_phase = _key_name_phase(key) if key is not None else None
+                if name_phase is None and path is not None:
+                    name_phase = _active_name_phase(project)
+                if name_phase is not None:
+                    # Path reads carry an empty view; take the phase names from the snapshot.
+                    snapshot = current_snapshot(directory)
+                    names = (
+                        _text_names(text)
+                        | _text_names(text.replace('\\"', '"'))
+                        | _saved_phase_names(snapshot, name_phase.id)
+                    )
+                    # The notice is a line before the evidence block, never inside it, and it is
+                    # shown only when names were withheld, or returned in detail mode.
+                    language = resolve_project_language(project.language)
+                    if _withholds_names(name_phase, detail=detail):
+                        scrubbed = _withhold_text_block(text, names)
+                        if scrubbed != text:
+                            text = scrubbed
+                            lead = _name_detail_notice(name_phase, language, detail=False)
+                    elif any(name in text for name in names if name):
+                        lead = _name_detail_notice(name_phase, language, detail=True)
                 if view is not None and key is not None and region is not None:
                     origins = (Origin(view[key, region][1], key, region),)
             return _evidence_page(
@@ -14507,9 +15172,10 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
                     DATA_ACCESS_PERMISSIONS_FACT,
                 ),
                 emitted=emitted,
+                lead=lead,
             )
         except EvidenceReadError as exc:
-            return _wrapped(_EVIDENCE_SOURCE, str(exc))
+            return _wrapped(_EVIDENCE_SOURCE, _withhold_text_block(str(exc)))
         except (CredentialLeakError, PrivacyLeakError):
             return _wrapped(_EVIDENCE_SOURCE, "Evidence withheld by the privacy gate.")
         except (FactError, CatalogError):

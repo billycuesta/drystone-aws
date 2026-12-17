@@ -11,6 +11,7 @@ from drystone.mcp.server import build_server
 from drystone.project.store import project_dir
 from drystone.report import data as report_data
 from tests.mcp.test_reading import call_server_tool
+from tests.mcp.test_report_tools import with_summary
 from tests.report.test_report_data import saved_project
 from tests.report.test_report_row_cap import fake_reading
 
@@ -30,6 +31,7 @@ def capped(monkeypatch, tmp_path, language):
 
 
 def create(root, slug, **arguments):
+    arguments = with_summary(root, slug, arguments)
     return call_server_tool(build_server(slug, base=root), "report_create", **arguments)
 
 

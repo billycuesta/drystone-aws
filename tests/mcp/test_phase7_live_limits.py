@@ -9,7 +9,14 @@ from drystone.phases.loader import get_phase
 from drystone.project.store import create_project
 from tests.mcp.test_data_store_inventory import EAST, WEST, buckets, regional, regions
 from tests.mcp.test_managed_secrets import SECRETS, saved_read, secret
-from tests.mcp.test_reading import NOW, call_server_tool, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    NOW,
+    call_server_tool,
+    make_project,
+    save_full_snapshot,
+    unalias,
+    without_long_read_notice,
+)
 
 
 def first_pages(tmp_path, language, full, enabled):
@@ -26,7 +33,11 @@ def first_pages(tmp_path, language, full, enabled):
     server = build_server(project.slug, base=tmp_path)
     call_server_tool(server, "phase_start", phase_id="phase-1")
     return {
-        item.id: call_server_tool(server, "phase_facts", item_id=item.id, page=1)
+        item.id: without_long_read_notice(
+            unalias(
+                call_server_tool(server, "phase_facts", item_id=item.id, page=1), "000000000000"
+            )
+        )
         for item in get_phase("phase-7").items
     }, inventory
 

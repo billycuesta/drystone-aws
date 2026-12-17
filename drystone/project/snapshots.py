@@ -252,8 +252,12 @@ def retry_snapshot(
     collectors: Iterable[Collector] | None = None,
     signing_key: str | None = None,
     progress: ProgressCallback | None = None,
+    pairs: frozenset[tuple[str, str]] | None = None,
 ) -> SnapshotResult:
-    """Retry every non-collected key/region in a full snapshot and its complements."""
+    """Retry non-collected key/regions in a full snapshot and its complements.
+
+    When `pairs` is given, only those (key, region) pairs are retried.
+    """
     project = Path(project_directory)
     original_path = project / "snapshots" / original_name
     full = load_snapshot(original_path)
@@ -274,6 +278,8 @@ def retry_snapshot(
     failed_pairs = {
         key_pair for key_pair, (entry, _) in current.items() if entry.status.value != "collected"
     }
+    if pairs is not None:
+        failed_pairs = {pair for pair in failed_pairs if pair in pairs}
     if not failed_pairs:
         raise ValueError("no failed evidence to retry")
     regions = tuple(dict.fromkeys(region for _, region in failed_pairs if region != "global"))

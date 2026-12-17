@@ -20,6 +20,7 @@ from tests.mcp.test_data_store_inventory import (
     saved,
 )
 from tests.mcp.test_reading import AUTH, entry
+from tests.mcp.test_report_tools import with_summary
 from tests.mcp.test_workload_code_changes import editor, statement
 from tests.report.test_report_data import saved_project
 from tests.report.test_report_row_cap import fake_reading
@@ -45,7 +46,8 @@ def test_large_report_fails_fast_with_advice_and_no_file(monkeypatch, tmp_path, 
 
     async def run():
         async with Client(InMemoryTransport(build_server(slug, base=tmp_path))) as client:
-            return await client.call_tool("report_create", {"title": "Large", "items": ["7.5"]})
+            request = with_summary(tmp_path, slug, {"title": "Large", "items": ["7.5"]})
+            return await client.call_tool("report_create", request)
 
     result = asyncio.run(run())
     assert phrase in str(result).lower()
@@ -81,11 +83,12 @@ def test_real_saved_item_facts_are_computed_once_for_all_report_pages(monkeypatc
         calls.append(1)
         return original(*args, **kwargs)
 
+    request = with_summary(tmp_path, slug, {"title": "Real item", "items": ["7.5"]})
     monkeypatch.setattr(reading, "_workload_code_change_review", counted)
 
     async def run():
         async with Client(InMemoryTransport(build_server(slug, base=tmp_path))) as client:
-            return await client.call_tool("report_create", {"title": "Real item", "items": ["7.5"]})
+            return await client.call_tool("report_create", request)
 
     result = asyncio.run(run())
     assert "reports/" in result.content[0].text
@@ -116,11 +119,12 @@ def test_second_large_item_uses_the_same_report_private_cache(monkeypatch, tmp_p
         calls.append(1)
         return original(*args, **kwargs)
 
+    request = with_summary(tmp_path, slug, {"title": "Inventory", "items": ["7.1"]})
     monkeypatch.setattr(reading, "data_store_inventory", counted)
 
     async def run():
         async with Client(InMemoryTransport(build_server(slug, base=tmp_path))) as client:
-            return await client.call_tool("report_create", {"title": "Inventory", "items": ["7.1"]})
+            return await client.call_tool("report_create", request)
 
     result = asyncio.run(run())
     assert "reports/" in result.content[0].text
@@ -140,7 +144,7 @@ def test_report_emits_one_progress_notification_per_page(monkeypatch, tmp_path):
         async with Client(InMemoryTransport(build_server(slug, base=tmp_path))) as client:
             return await client.call_tool(
                 "report_create",
-                {"title": "Paginated", "items": ["7.5"]},
+                with_summary(tmp_path, slug, {"title": "Paginated", "items": ["7.5"]}),
                 progress_callback=on_progress,
             )
 

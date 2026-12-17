@@ -13,7 +13,7 @@ from tests.collect.aws.test_inventory import context
 from tests.collect.aws.test_public_storage import response
 from tests.mcp.test_key_inventory import ACCOUNT, EAST, arn, key_id
 from tests.mcp.test_key_policies import EXTERNAL, GRANT_ID, GRANTS, SENTINEL, open_review, stmt
-from tests.mcp.test_reading import NOW
+from tests.mcp.test_reading import NOW, unalias
 from tests.mcp.test_workload_inventory import data_rows, pages
 
 
@@ -96,7 +96,7 @@ def test_7_4_consumes_the_existing_paginated_http_capture(tmp_path, session, sec
     ]
     directory, name, tool, read = open_review(tmp_path, "en", snapshot.entries)
     first_page, *details = pages(read)
-    output = "\n".join(details)
+    output = unalias("\n".join(details), name.split("-", 1)[0])
     grant_rows = data_rows(output, "Grant")
     assert len(grant_rows) == {"ok": 2, "invalid": 1, "denied": 0}[second_page]
     assert SENTINEL not in first_page + output

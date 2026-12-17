@@ -12,7 +12,7 @@ from drystone.mcp.server import build_server
 from drystone.phases.progress import close_phase, reopen_phase
 from drystone.project.store import create_project
 from tests.facts.test_tables import entry
-from tests.mcp.test_reading import call_server_tool, save_full_snapshot, untrusted_payload
+from tests.mcp.test_reading import call_server_tool, save_full_snapshot, unalias, untrusted_payload
 from tests.mcp.test_scribe_extract import _archive, _backend
 from tests.mcp.test_scribe_phase_evidence import _review, _source, _token
 from tests.project.test_project_store import make_project
@@ -79,7 +79,7 @@ def test_refusals_reach_next_read_once_and_status_until_recorded(
     result = _call(server, "read_evidence", key=source["key"], region=source["region"])
     assert not result.is_error
     evidence, notice = _text(result)
-    assert evidence.splitlines()[-1] == _token(source)
+    assert unalias(evidence).splitlines()[-1] == _token(source)
     assert untrusted_payload(notice).splitlines() == [first, second]
     _archive(
         directory,

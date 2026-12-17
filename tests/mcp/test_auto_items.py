@@ -8,7 +8,7 @@ from drystone.mcp.server import build_server
 from drystone.phases.progress import record_resolution, start_phase
 from drystone.project.store import create_project, load_project, save_project
 from tests.facts.test_tables import entry
-from tests.mcp.test_reading import call_server_tool, call_tool, save_full_snapshot
+from tests.mcp.test_reading import call_server_tool, call_tool, save_full_snapshot, unalias
 from tests.project.test_project_store import make_project
 
 
@@ -66,8 +66,8 @@ def test_phase_start_addresses_identity_only_with_full_snapshot(
     assert check_citation(directory, citation).exists
     assert project.account_id in read_citation_text(directory, citation)
     assert arn in read_citation_text(directory, citation)
-    manifest_read = call_tool(
-        tmp_path, project.slug, "read_evidence", key="snapshot/manifest", region="global"
+    manifest_read = unalias(
+        call_tool(tmp_path, project.slug, "read_evidence", key="snapshot/manifest", region="global")
     )
     assert project.account_id in manifest_read
     assert f"[[evidence:{name}/snapshot/manifest@global]]" in manifest_read

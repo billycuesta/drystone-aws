@@ -16,7 +16,13 @@ from drystone.logbook.citations import ArtefactCitation
 from drystone.logbook.store import read_logbook
 from drystone.mcp.server import build_server
 from drystone.project.store import create_project, save_project
-from tests.mcp.test_confirm import AUDITOR_REFUSAL, CONFIRMATION_PROTOCOLS
+from tests.mcp.test_confirm import (
+    AUDITOR_CANCELLED,
+    AUDITOR_REFUSAL,
+    CONFIRMATION_PROTOCOLS,
+    authorize,
+)
+from tests.mcp.test_reading import unalias
 from tests.project.test_project_store import make_project
 
 
@@ -77,7 +83,7 @@ def test_refuses_without_dialog(audit, command, reason, protocol):
 
     async def approve(_ctx, params):
         prompts.append(params.message)
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = run_tool(server, command, protocol, approve)
 
@@ -160,7 +166,7 @@ def test_approved_read_is_citable_masked_and_bounded(audit, fake_aws, protocol, 
     async def approve(_ctx, params):
         assert not events  # No AWS access, even STS, until the auditor approves.
         prompts.append(params.message)
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = run_tool(server, command, protocol, approve)
 
@@ -182,7 +188,7 @@ def test_approved_read_is_citable_masked_and_bounded(audit, fake_aws, protocol, 
     assert len(result) <= MODEL_OUTPUT_CAP + 256
     citation = re.search(r"\[\[file:(live/[^/]+/run\.json)\]\]$", result)
     assert citation is not None
-    path = citation[1]
+    path = unalias(citation[1])  # The own account is aliased in the cited path.
     assert path.endswith("-123456789012/run.json")
     artifact = json.loads((directory / path).read_text())
     assert artifact["stdout"] == _STDOUT  # Raw evidence stays local.
@@ -208,7 +214,10 @@ def test_non_accept_runs_nothing(audit, protocol, action):
     callback = None if action == "unsupported" else respond
     result = run_tool(server, "aws s3 ls", protocol, callback)
 
-    assert result == ("requires auditor confirmation" if callback is None else AUDITOR_REFUSAL)
+    expected = {"decline": AUDITOR_REFUSAL, "cancel": AUDITOR_CANCELLED}.get(
+        action, "requires auditor confirmation"
+    )
+    assert result == expected
     assert len(messages) == (0 if callback is None else 1)
     assert not (directory / "live").exists()
     assert not read_logbook(directory).by_type("live_read")
@@ -221,7 +230,7 @@ def test_account_mismatch_runs_no_command(audit, fake_aws, protocol):
     account.id = _OTHER_ACCOUNT
 
     async def approve(_ctx, _params):
-        return ElicitResult(action="accept", content={})
+        return authorize(_params.message)
 
     result = run_tool(server, "aws s3 ls", protocol, approve)
 
@@ -238,7 +247,7 @@ def test_scope_change_during_confirmation_runs_nothing(audit, protocol):
     async def approve(_ctx, _params):
         changed = project.model_copy(update={"profile": "another-profile"})
         save_project(project.slug, changed, base=directory.parent)
-        return ElicitResult(action="accept", content={})
+        return authorize(_params.message)
 
     assert run_tool(server, "aws s3 ls", protocol, approve) == "requires auditor confirmation"
     assert not (directory / "live").exists()
@@ -253,7 +262,7 @@ def test_identical_commands_require_separate_confirmations(audit, fake_aws, prot
     async def respond(_ctx, params):
         messages.append(params.message)
         if len(messages) == 1:
-            return ElicitResult(action="accept", content={})
+            return authorize(params.message)
         return ElicitResult(action="decline")
 
     async def call_twice():
@@ -286,9 +295,15 @@ def test_modern_confirmation_cannot_be_replayed(audit, fake_aws, action):
             pending = await client.session.call_tool("aws_run", args, allow_input_required=True)
             assert isinstance(pending, InputRequiredResult)
             (key,) = pending.input_requests
+            message = pending.input_requests[key].params.message
+            answer = (
+                authorize(message)
+                if action == "accept"
+                else ElicitResult(action=action, content={})
+            )
             params = {
                 "request_state": pending.request_state,
-                "input_responses": {key: ElicitResult(action=action, content={})},
+                "input_responses": {key: answer},
             }
             first = await client.session.call_tool("aws_run", args, **params)
             reissued = await client.session.call_tool("aws_run", args, **params)
@@ -303,7 +318,7 @@ def test_modern_confirmation_cannot_be_replayed(audit, fake_aws, action):
         assert [kind for kind, _ in events] == ["profile", "sts", "command"]
         assert len(reads) == 1
     else:
-        assert first == AUDITOR_REFUSAL
+        assert first == {"decline": AUDITOR_REFUSAL, "cancel": AUDITOR_CANCELLED}[action]
         assert not events and not reads
 
 
@@ -326,7 +341,7 @@ def test_live_schema_warns_and_output_masks(audit, fake_aws, monkeypatch, protoc
 
     async def approve(_ctx, params):
         prompts.append(params)
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = run_tool(server, command, protocol, approve)
     assert len(prompts) == 1

@@ -305,7 +305,7 @@ def test_9_9_shows_topics_without_confirmed_subscription_and_single_destinations
         ),
     ]
     _, _, read = review(tmp_path, language, entries, item="9.9")
-    text = text_of(read)
+    text = text_of(read, detail=True)
     assert "pending-only" in text and "nobody-listens" in text
     confirmed, pending = (
         engine_text(f"alert.count.{k}", language) for k in ("confirmed", "pending")
@@ -373,8 +373,10 @@ def test_destinations_are_shown_per_protocol_and_raw_endpoints_never_are(tmp_pat
             # The address itself is masked by the response privacy layer; only its mask shows.
             assert "alerts@example.com" not in text, item
             assert "<email>" in text, item
-            for shown in ("***1234", "hooks.example.org", OWN_LAMBDA):
+            for shown in ("***1234", "hooks.example.org"):
                 assert shown in text, (item, shown)
+            assert OWN_LAMBDA not in text, item
+            assert OWN_LAMBDA in text_of(read, detail=True), item
         for private in (
             SUB_TOKEN,
             SUB_MARKER,

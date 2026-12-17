@@ -33,8 +33,8 @@ def test_only_engine_selected_paths_are_rendered(
         "search_paths",
         lambda *a, **k: attack_paths.PathSearch(paths=(), capped=1, limit_cut=0, exhausted=False),
     )
-    assert marker not in tool("phase_facts", item_id=item, page=2)
-    summary = tool("phase_facts", item_id=item)
+    assert marker not in tool("phase_facts", detail=True, item_id=item, page=2)
+    summary = tool("phase_facts", detail=True, item_id=item)
     assert ("truncated candidates: 1" if language == "en" else "candidatos truncados: 1") in summary
 
 
@@ -54,9 +54,11 @@ def test_external_role_name_never_leaves_saved_evidence(tmp_path, language):
     data["RoleDetailList"] = [role]
     _, _, tool, _ = review(tmp_path, language, [entry("iam/authorization_details", "global", data)])
     for page in (1, 2):
-        output = tool("phase_facts", item_id="8.6", page=page, identity=EXTERNAL)
+        output = tool("phase_facts", detail=True, item_id="8.6", page=page, identity=EXTERNAL)
         assert foreign_name not in output
-    assert "role_assumption" in tool("phase_facts", item_id="8.6", page=2, identity=EXTERNAL)
+    assert "role_assumption" in tool(
+        "phase_facts", detail=True, item_id="8.6", page=2, identity=EXTERNAL
+    )
 
 
 @pytest.mark.parametrize("language", ["en", "es"])
@@ -77,7 +79,7 @@ def test_component_administrative_signal_is_not_confirmable(tmp_path, language):
         ],
         full=[entry("iam/authorization_details", "global", {**auth(), "RoleDetailList": [role]})],
     )
-    detail = tool("phase_facts", item_id="8.5", page=2)
+    detail = tool("phase_facts", detail=True, item_id="8.5", page=2)
     assert "attached_role" in detail
     assert "confirmable=true" not in detail
     assert "confirmable=false" in detail

@@ -18,7 +18,13 @@ from tests.mcp.test_broad_permissions_fact import (
 )
 from tests.mcp.test_broad_permissions_size import _axis, _item_fact
 from tests.mcp.test_data_access_acceptance import _pages
-from tests.mcp.test_reading import call_server_tool, entry, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    call_server_tool,
+    clean_read,
+    entry,
+    make_project,
+    save_full_snapshot,
+)
 
 POLICIES = [AWS_POLICY, *(f"arn:aws-us-gov:iam::aws:policy/Example{i}" for i in range(3))]
 MISSING = "arn:aws:iam::aws:policy/MissingDocument"
@@ -89,7 +95,9 @@ def _open(base, language):
     server = build_server(project.slug, base=base)
 
     def call(tool, **args):
-        return call_server_tool(server, tool, **args)
+        if tool in ("phase_facts", "read_evidence"):  # these tests compare the names carried
+            args.setdefault("detail", True)
+        return clean_read(call_server_tool(server, tool, **args))
 
     assert "Phase started." in call("phase_start", phase_id="phase-5")
     return call, {key: f"[[evidence:{snapshot}/{key}@global]]" for key in (AUTH, MANAGED)}

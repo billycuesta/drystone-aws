@@ -10,7 +10,14 @@ from drystone.project.store import create_project
 from tests.mcp.test_data_store_inventory import EAST, WEST, regions, saved
 from tests.mcp.test_plaintext_credentials import LAMBDA, MANAGER, SSM, marker
 from tests.mcp.test_plaintext_credentials import evidence as marker_evidence
-from tests.mcp.test_reading import NOW, call_server_tool, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    NOW,
+    call_server_tool,
+    make_project,
+    save_full_snapshot,
+    unalias,
+    without_long_read_notice,
+)
 from tests.mcp.test_workload_inventory import data_rows, pages
 
 SESSION = "macie2/session"
@@ -98,7 +105,14 @@ def review(tmp_path, language, entries, *, enabled=(EAST,), legacy=False, item="
 
     tool("phase_start", phase_id=1)
     tool("phase_start", phase_id=7)
-    return directory, name, tool, lambda **kwargs: tool("phase_facts", item_id=item, **kwargs)
+    return (
+        directory,
+        name,
+        tool,
+        lambda **kwargs: without_long_read_notice(
+            unalias(tool("phase_facts", item_id=item, **kwargs), "000000000000")
+        ),
+    )
 
 
 def full_account(tmp_path, language, item):

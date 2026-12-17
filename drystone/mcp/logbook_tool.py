@@ -12,6 +12,7 @@ from drystone.ai.safety import CredentialLeakError
 from drystone.logbook.citations import ArtefactCitation, Citation, SnapshotCitation
 from drystone.logbook.models import (
     Amendment,
+    AuditRestarted,
     ClientRequest,
     Discrepancy,
     EntryType,
@@ -323,6 +324,12 @@ def _entry_line(
             text = "; ".join(parts)
         case PhaseReopened():
             text = entry.reason
+        case AuditRestarted():
+            text = (
+                f"trabajo anterior archivado en {entry.archive}"
+                if language == "es"
+                else f"previous work archived in {entry.archive}"
+            )
         case LegacyAttackPath():
             text = Redactor().redact(entry.text)
         case _:

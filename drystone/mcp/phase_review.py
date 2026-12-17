@@ -18,7 +18,7 @@ from drystone.mcp.confirm import (
     non_acceptance_message,
     protect_confirmation,
 )
-from drystone.mcp.framework import reference_for_phase
+from drystone.mcp.framework import NOT_OFFERED, reference_for_phase
 from drystone.mcp.i18n import engine_text, review_refusal
 from drystone.mcp.reading import _wrapped
 from drystone.mcp.review_focus import (
@@ -45,13 +45,32 @@ from drystone.phases.review import (
     current_review_run,
     proposal_status,
 )
+from drystone.privacy.account_aliases import resolve_citation_input
 from drystone.privacy.gate import model_gate
 from drystone.project.models import resolve_project_language
+from drystone.project.snapshots import _current_full_entry
 from drystone.project.store import load_project, project_dir
 
 
 class _Decision(BaseModel):
     decision: Literal["Confirm", "Cancel"] = Field(title="Auditor decision / Decisión del auditor")
+
+
+def current_full_snapshot(view: LogbookView) -> str | None:
+    """Name of the snapshot the review reads: the newest full capture in the logbook."""
+    entry = _current_full_entry(view)
+    return None if entry is None else entry.snapshot
+
+
+def stale_citations(view: LogbookView, citations, language: str) -> str | None:
+    """Return a notice when citations name a snapshot other than the current full one."""
+    current = current_full_snapshot(view)
+    stale = sorted({citation.snapshot for citation in citations if citation.snapshot != current})
+    if current is None or not stale:
+        return None
+    return engine_text(
+        "review.citation_not_current", language, snapshots=", ".join(stale), current=current
+    )
 
 
 def register_phase_review(
@@ -67,6 +86,13 @@ def register_phase_review(
             stale=lambda: engine_text("review.item.stale", decision_language()),
             language=decision_language,
         )
+    # The reference dialog is asked from here; a client that cannot show it gets an explanation.
+    protect_confirmation(
+        server,
+        "automatic_phase_review",
+        unavailable=lambda: engine_text("framework.confirmation_unavailable", decision_language()),
+        chained=True,
+    )
 
     def context():
         directory = project_dir(slug, base=root)
@@ -103,6 +129,8 @@ def register_phase_review(
         view = read_logbook(directory)
         if not completed(view, directory, phase_id):
             return "resume"
+        if load_project(slug, base=root).framework.strip().casefold() == "none":
+            return None  # no framework: no dialog by design, not an auditor choice
         return prepare_reference(phase_id, selection)
 
     async def review_mismatch(
@@ -122,15 +150,24 @@ def register_phase_review(
         directory, language = context()
         try:
             get_phase(phase_id)
+            if getattr(selection, "action", "accept") != "accept":
+                # Cancelling the reference dialog must not start the review; "without" does.
+                return engine_text("review.reference_not_started", language)
             view = read_logbook(directory)
             require_phase_prerequisite(directory, phase_id, view)
             if phase_status(phase_id, view) is PhaseStatus.closed:
                 return engine_text("review.closed", language)
-            notice = (
-                engine_text("framework.open_run_refused", language)
-                if prepared == "resume"
-                else load_reference(phase_id, selection, prepared, confirmation)
-            )
+            if prepared == NOT_OFFERED:
+                # Refuse before any run is opened: a skipped dialog is not a choice.
+                return engine_text("framework.not_offered", language)
+            no_framework = load_project(slug, base=root).framework.strip().casefold() == "none"
+            if prepared == "resume":
+                notice = engine_text("framework.open_run_refused", language)
+            elif prepared is None and no_framework:
+                # No framework: say why no dialog was offered and which command sets one.
+                notice = engine_text("framework.no_framework", language, slug=slug)
+            else:
+                notice = load_reference(phase_id, selection, prepared, confirmation)
             selected = (
                 prepared == "resume"
                 and current_review_run(view, phase_id) is not None
@@ -206,7 +243,13 @@ def register_phase_review(
                             resources=", ".join(focus.get("resources", ())) or "—",
                         ),
                     )
-            response = notice + "\n" + instructions
+            current = current_full_snapshot(read_logbook(directory))
+            snapshot_line = (
+                ""
+                if current is None
+                else engine_text("review.snapshot_used", language, snapshot=current) + "\n"
+            )
+            response = notice + "\n" + snapshot_line + instructions
             model_gate(response)
             return response
         except (ValueError, OSError) as exc:
@@ -223,6 +266,7 @@ def register_phase_review(
     ) -> str:
         """Save one evidence-based item treatment proposal immediately; never address the item."""
         directory, language = context()
+        citations = [resolve_citation_input(c, directory) for c in citations or ()] or citations
 
         def guard(view: LogbookView) -> None:
             phase = get_phase(phase_id)
@@ -262,6 +306,17 @@ def register_phase_review(
                 raise ValueError("a limitation or not applicable proposal cannot claim evidence")
 
         try:
+            notice = stale_citations(
+                read_logbook(directory),
+                [SnapshotCitation.model_validate(c) for c in citations or ()],
+                language,
+            )
+            # The proposal itself declares a citation to a snapshot that is not the current one.
+            if notice is not None:
+                if conclusion:
+                    conclusion = f"{conclusion} {notice}"
+                else:
+                    reason = f"{reason} {notice}" if reason else notice
             entry = append(
                 directory,
                 {
@@ -276,7 +331,8 @@ def register_phase_review(
                 },
                 guard=guard,
             )
-            return engine_text("review.saved", language, item=item_id, proposal=entry.id)
+            saved = engine_text("review.saved", language, item=item_id, proposal=entry.id)
+            return saved if notice is None else f"{saved}\n{notice}"
         except (ValueError, OSError) as exc:
             return review_refusal(exc, language)
 

@@ -30,12 +30,17 @@ class FindingRow(NamedTuple):
     """One row of the findings, with the item it belongs to (None for leads and questions).
 
     kind is "finding" for accepted findings and provisional proposals, and one of
-    "judgement", "hypothesis", "lead" or "client_question" for the other rows.
+    "judgement", "hypothesis", "lead" or "client_question" for the other rows. ref is the
+    finding id (H-n) of a "finding" row, which the logbook tracks. provisional is True for a
+    provisional proposal, which a main finding of the executive summary must name when medium
+    severity or higher.
     """
 
     item_id: str | None
     kind: str
     item: FindingItem
+    ref: str | None = None
+    provisional: bool = False
 
 
 def findings_block(
@@ -77,14 +82,23 @@ def finding_rows(
     def label(key: str) -> str:
         return engine_text(f"report.finding.{key}", language)
 
-    def add(item_id: str | None, kind: str, title: str, severity: str, status: str, text: str):
+    def add(
+        item_id: str | None,
+        kind: str,
+        title: str,
+        severity: str,
+        status: str,
+        text: str,
+        ref: str | None = None,
+        provisional: bool = False,
+    ):
         title = " ".join(title.split())[:_TITLE] or "-"
         item = FindingItem(
             title=title, severity=severity, status=status, text=(text.strip() or title)[:_TEXT]
         )
-        rows.append(FindingRow(item_id, kind, item))
+        rows.append(FindingRow(item_id, kind, item, ref, provisional))
 
-    for state in view.findings().values():
+    for ref, state in view.findings().items():
         if state.discard is not None or state.proposal.item_id not in wanted:
             continue
         if state.accepted is not None:
@@ -98,6 +112,7 @@ def finding_rows(
                 if state.needs_revalidation
                 else label("accepted"),
                 (edit.description if edit and edit.description else finding.description),
+                ref=ref,
             )
         elif include_proposals:
             proposal = state.proposal
@@ -108,6 +123,8 @@ def finding_rows(
                 proposal.severity,
                 label("provisional"),
                 proposal.description,
+                ref=ref,
+                provisional=True,
             )
 
     n_a = label("not_applicable")

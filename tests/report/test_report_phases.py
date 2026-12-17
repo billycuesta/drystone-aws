@@ -8,13 +8,14 @@ import pytest
 
 from drystone.core.evidence import CollectionStatus
 from drystone.logbook.store import append
-from drystone.phases.loader import get_phase_title, list_phases
+from drystone.phases.loader import get_phase, get_phase_title, list_phases
 from drystone.project.store import load_project, project_dir
 from drystone.report import ReportError
 from drystone.report import data as report_data
 from drystone.report.service import create_report, list_reports
 from tests.facts.test_tables import entry
 from tests.logbook.test_finding_lifecycle import acceptance, proposal
+from tests.mcp.test_report_tools import executive, with_summary
 from tests.report.test_report_data import saved_project
 from tests.report.test_report_summary import citation, comment
 
@@ -56,8 +57,12 @@ def accept(directory, phase, item, title, severity, description="Synthetic findi
     return found.finding_id
 
 
-def intro(text=GENERAL):
-    return {"block": {"type": "paragraph", "text": text}}
+PHASES = ["phase-7", "phase-4"]
+
+
+def intro(tmp_path, slug, text=GENERAL, **scope):
+    """The executive summary: it replaces the general conclusion of a phase summary."""
+    return executive(tmp_path, slug, text, arguments=scope)
 
 
 def phase_note(phase, text):
@@ -66,6 +71,8 @@ def phase_note(phase, text):
 
 def several(tmp_path, slug, phases=("phase-7", "phase-4"), **request):
     request.setdefault("title", "Several phases")
+    request = with_summary(tmp_path, slug, {"phases": list(phases), **request})
+    request.pop("phases")
     return asyncio.run(create_report(slug, tmp_path, phases=list(phases), **request))
 
 
@@ -108,7 +115,7 @@ def test_several_phases_make_one_report_with_the_general_conclusion_first(tmp_pa
     accept(directory, "phase-7", "7.3", "Medium seven", "medium")
     accept(directory, "phase-4", "4.1", "High four", "high")
 
-    created = several(tmp_path, slug, free_blocks=[intro()])
+    created = several(tmp_path, slug, free_blocks=[intro(tmp_path, slug, phases=PHASES)])
 
     html = html_of(tmp_path, slug, created)
     assert len(html_files(tmp_path, slug)) == 1
@@ -133,7 +140,11 @@ def test_a_phase_conclusion_sits_in_its_own_block(tmp_path):
     slug, directory = setup(tmp_path)
     accept(directory, "phase-4", "4.1", "High four", "high")
 
-    created = several(tmp_path, slug, free_blocks=[intro(), phase_note("phase-4", PHASE_4_NOTE)])
+    created = several(
+        tmp_path,
+        slug,
+        free_blocks=[intro(tmp_path, slug, phases=PHASES), phase_note("phase-4", PHASE_4_NOTE)],
+    )
 
     html = html_of(tmp_path, slug, created)
     assert html.count(PHASE_4_NOTE) == 1
@@ -146,7 +157,13 @@ def test_a_single_phase_has_no_duplicated_conclusion(tmp_path):
     accept(directory, "phase-7", "7.3", "Medium seven", "medium")
 
     created = asyncio.run(
-        create_report(slug, tmp_path, title="One", phase="phase-7", free_blocks=[intro()])
+        create_report(
+            slug,
+            tmp_path,
+            title="One",
+            phase="phase-7",
+            free_blocks=[intro(tmp_path, slug, phase="phase-7")],
+        )
     )
 
     html = html_of(tmp_path, slug, created)
@@ -161,7 +178,13 @@ def test_a_list_of_one_phase_is_the_single_phase_report(tmp_path):
     accept(directory, "phase-7", "7.3", "Medium seven", "medium")
 
     created = asyncio.run(
-        create_report(slug, tmp_path, title="One", phases=["phase-7"], free_blocks=[intro()])
+        create_report(
+            slug,
+            tmp_path,
+            title="One",
+            phases=["phase-7"],
+            free_blocks=[intro(tmp_path, slug, phases=["phase-7"])],
+        )
     )
 
     html = html_of(tmp_path, slug, created)
@@ -230,7 +253,13 @@ def test_all_phases_covers_every_available_phase(tmp_path):
     accept(directory, "phase-7", "7.3", "Medium seven", "medium")
 
     created = asyncio.run(
-        create_report(slug, tmp_path, title="All", all_phases=True, free_blocks=[intro()])
+        create_report(
+            slug,
+            tmp_path,
+            title="All",
+            all_phases=True,
+            free_blocks=[intro(tmp_path, slug, all_phases=True)],
+        )
     )
 
     html = html_of(tmp_path, slug, created)
@@ -276,7 +305,10 @@ def test_masking_works_across_phases(tmp_path):
         mask_accounts=True,
         title=f"Review {own}",
         comments=[comment(directory, "4.2", text=f"Account {own} holds it.")],
-        free_blocks=[intro(f"General {own}"), phase_note("phase-7", f"Seven {own}")],
+        free_blocks=[
+            intro(tmp_path, slug, f"General {own}", phases=PHASES),
+            phase_note("phase-7", f"Seven {own}"),
+        ],
     )
 
     html = html_of(tmp_path, slug, created)
@@ -286,7 +318,9 @@ def test_masking_works_across_phases(tmp_path):
     assert created.name.find(own) == -1
 
 
-def test_the_summary_reads_no_item_pages_for_several_phases(tmp_path, monkeypatch):
+def test_the_summary_reads_item_pages_only_for_the_highlights_of_several_phases(
+    tmp_path, monkeypatch
+):
     slug, directory = setup(tmp_path)
     for number in range(1, 10):
         accept(directory, "phase-7", f"7.{number}", f"Medium {number}", "medium")
@@ -300,9 +334,11 @@ def test_the_summary_reads_no_item_pages_for_several_phases(tmp_path, monkeypatc
 
     monkeypatch.setattr(report_data, "register_reading_tools", counting)
 
-    several(tmp_path, slug, comments=[comment(directory, "4.2")])
+    created = several(tmp_path, slug, comments=[comment(directory, "4.2")])
 
-    assert reads == []
+    scope = {item.id for phase in ("phase-4", "phase-7") for item in get_phase(phase).items}
+    assert reads and set(reads) <= scope
+    assert 'class="item-data"' not in html_of(tmp_path, slug, created)
 
 
 @pytest.mark.parametrize("phase", ["phase-4", "phase-7"])

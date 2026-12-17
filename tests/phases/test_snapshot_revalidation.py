@@ -3,7 +3,6 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
-from mcp.types import ElicitResult
 
 from drystone.collect.base import CollectionContext, Collector
 from drystone.core.evidence import CollectionStatus, EvidenceEntry
@@ -27,7 +26,7 @@ from drystone.project.revalidation import apply_new_snapshot, snapshot_impact
 from drystone.project.snapshots import current_snapshot, take_snapshot
 from drystone.project.store import create_project, save_language
 from tests.facts.test_tables import NOW
-from tests.mcp.test_confirm import call_text
+from tests.mcp.test_confirm import authorize, call_text
 from tests.mcp.test_predefined_findings import (
     AUTH,
     DEVICES,
@@ -471,7 +470,7 @@ def test_predefined_policy_revalidation_preserves_ordinary_citation_comparison(
     assert ordinary == "H-2"
 
     async def accept(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     acceptance = {"finding_id": "H-1", "basis": basis}
     if basis == "auditor_declaration":
@@ -606,7 +605,7 @@ def test_remaining_findings_revalidate_only_known_changes_and_keep_decisions(tmp
     )
 
     async def accept(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     accepted_id = ids[MFA]
     assert f"{accepted_id} accepted" in call_text(

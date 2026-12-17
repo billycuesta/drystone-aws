@@ -33,10 +33,12 @@ from pathlib import Path
 from drystone.logbook.citations import SnapshotCitation, read_citation_text
 from drystone.logbook.store import LogbookView, read_logbook
 from drystone.mcp.scribe.context import current_snapshot_citations
+from drystone.privacy.account_aliases import resolve_citation_input
 from drystone.project.store import ProjectError, project_dir
 
 from .blocks import (
     CountersBlock,
+    ExecutiveSummaryBlock,
     ItemCommentBlock,
     ItemDataBlock,
     NoteBlock,
@@ -55,7 +57,9 @@ _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 _FIGURE_CHARS = set("0123456789|.,;:%/+-=")
 
 
-def validate_comments(blocks: Sequence[ReportBlock], slug: str, root: Path) -> tuple[str, ...]:
+def validate_comments(
+    blocks: Sequence[ReportBlock], slug: str, root: Path, *, known: str = ""
+) -> tuple[str, ...]:
     """Reject invalid comments with ReportError; return warnings for foreign numbers."""
     comments = [(i, b) for i, b in enumerate(blocks) if isinstance(b, ItemCommentBlock)]
     if not comments:
@@ -73,12 +77,17 @@ def validate_comments(blocks: Sequence[ReportBlock], slug: str, root: Path) -> t
         cited_text = [_resolve(c, directory, current, view) for c in block.citations]
         if _figure_lines(block.text) >= MAX_FIGURE_LINES:
             raise ReportError("an agent comment must not carry a table of figures")
-        allowed = _numbers(_section_text(blocks, index) + "\n" + "\n".join(cited_text))
-        foreign = [n for n in dict.fromkeys(_numbers_list(block.text)) if n not in allowed]
-        warnings.extend(
-            f"agent comment contains a number not found in the item data or its citations: {n}"
-            for n in foreign
+        allowed = _numbers(
+            _section_text(blocks, index)
+            + "\n"
+            + "\n".join(cited_text)
+            + "\n"
+            + _counts_text(blocks)
+            + "\n"
+            + known
         )
+        foreign = [n for n in dict.fromkeys(_numbers_list(block.text)) if n not in allowed]
+        warnings.extend(f"{FOREIGN_COMMENT}{n}" for n in foreign)
     return tuple(warnings)
 
 
@@ -87,6 +96,7 @@ def free_block_warnings(
     free: Sequence[ReportBlock],
     *,
     whole: frozenset[int] = frozenset(),
+    known: str = "",
 ) -> tuple[str, ...]:
     """Warn about numbers in the agent's free blocks that the item data does not contain.
 
@@ -102,18 +112,45 @@ def free_block_warnings(
         in_section = (
             any(isinstance(b, TitleBlock) for b in blocks[:index]) and id(block) not in whole
         )
-        allowed = _numbers(_section_text(blocks, index) if in_section else everything)
+        allowed = _numbers(
+            (_section_text(blocks, index) if in_section else everything)
+            + "\n"
+            + _counts_text(blocks)
+            + "\n"
+            + known
+        )
         foreign = [n for n in dict.fromkeys(_numbers_list(_free_text(block))) if n not in allowed]
         warnings.extend(f"{FOREIGN_FREE}{n}" for n in foreign)
     return tuple(warnings)
 
 
-FOREIGN_FREE = "agent text contains a number not found in the item data: "
+FOREIGN_COMMENT = (
+    "agent comment contains a number not found in the item data, its citations, "
+    "the report counts or the saved status: "
+)
+FOREIGN_FREE = (
+    "agent text contains a number not found in the item data, the report counts "
+    "or the saved status: "
+)
 
 
 def _free_text(block: ReportBlock) -> str:
+    if isinstance(block, ExecutiveSummaryBlock):
+        parts = [block.assessment, *(finding.text for finding in block.findings)]
+        return "\n".join([*parts, block.recommendations or "", block.closing])
     items = getattr(block, "items", None)
     return "\n".join(items) if items is not None else getattr(block, "text", "")
+
+
+def _counts_text(blocks: Sequence[ReportBlock]) -> str:
+    """Counts the report states itself: phase and collection counters, notes and item sections.
+
+    Accepted in any comment or free text: they come from the saved status of the phase and of
+    the collection, not from an item page, so a correct count is not a foreign number.
+    """
+    parts = [_data_text(block) for block in blocks if isinstance(block, (CountersBlock, NoteBlock))]
+    parts.append(str(len(_sections(blocks))))
+    return "\n".join(parts)
 
 
 def _data_text(block: ReportBlock) -> str:
@@ -163,7 +200,7 @@ def _section_text(blocks: Sequence[ReportBlock], index: int) -> str:
 
 def _resolve(citation: str, directory: Path, current: frozenset[str], view: LogbookView) -> str:
     """Return the text a citation stands for, or reject it naming the citation."""
-    text = citation.strip()
+    text = resolve_citation_input(citation.strip(), directory)
     wrapped = _WRAPPED.fullmatch(text)
     reference = wrapped[1] if wrapped else text
     if wrapped or _BARE.fullmatch(text):

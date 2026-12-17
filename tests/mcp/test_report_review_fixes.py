@@ -92,7 +92,7 @@ def test_free_blocks_are_inside_a_labelled_agent_area(audit):
     create(root, slug, title="T", items=["5.3"], free_blocks=free_blocks())
     _, page, _ = only_html(root, slug)
     label = "Agent text" if language == "en" else "Texto del agente"
-    assert page.count(label) == 6  # five free blocks and the agent-written title
+    assert page.count(label) == 5  # five free blocks; no title box repeating the name
     for needle in (
         "Total roles: 3",
         "MFA coverage: 100%",
@@ -346,7 +346,7 @@ def test_free_blocks_are_capped(audit):
     out = create(root, slug, title="T", items=["5.3"], free_blocks=many)
     assert files(root, slug) == []
     assert "100" in out
-    ok = create(root, slug, title="T", items=["5.3"], free_blocks=many[:100])
+    ok = create(root, slug, title="T", items=["5.3"], free_blocks=many[:99])
     assert files(root, slug) and "100" not in ok.split("\n")[0]
 
 

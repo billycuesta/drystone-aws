@@ -86,7 +86,9 @@ def start(tmp_path, language, full, *, names=(), populated=False, mode="linked")
     script = tool("phase_start", phase_id=7)
 
     def read(item, **filters):
-        return pages(lambda **args: tool("phase_facts", item_id=item, **args), **filters)
+        return pages(
+            lambda **args: tool("phase_facts", item_id=item, detail=True, **args), **filters
+        )
 
     return directory, tool, read, script
 
@@ -219,8 +221,10 @@ def test_bucket_saved_encryption_distinguishes_provider_customer_and_default(tmp
     assert "AES256" in rows[names[0]] and f"/{S3}@global]]" in rows[names[0]]
     assert ("cliente" if language == "es" else "customer-managed") in rows[names[1]]
     assert customer in rows[names[1]] and f"/{KMS}@{EAST}]]" in rows[names[1]]
+    assert f"/{S3}@global]]" in rows[names[1]]
     assert "AES256" not in rows[names[2]]
     assert ("predeterminado" if language == "es" else "default") in rows[names[2]]
+    assert f"/{S3}@global]]" in rows[names[2]]
     filtered = "\n".join(read("7.2", region=EAST, resource_type="s3_bucket", resources=[names[0]]))
     assert names[0] in filtered and names[1] not in filtered
 

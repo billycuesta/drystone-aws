@@ -26,7 +26,9 @@ def test_assumed_compromise_is_distinct_from_public_exposure(tmp_path, language)
         language,
         [entry("inventory/lambda_functions", EAST, {"count": 1, "resources": [function]})],
     )
-    details = tool("phase_facts", item_id="8.1", page=2, resource_type="assumed_compromise")
+    details = tool(
+        "phase_facts", detail=True, item_id="8.1", page=2, resource_type="assumed_compromise"
+    )
     assert "private-function" in details
     assert "[[evidence:" in details
     assert ("assumed compromise" if language == "en" else "compromiso supuesto") in details
@@ -37,7 +39,7 @@ def test_assumed_compromise_is_distinct_from_public_exposure(tmp_path, language)
         [entry("inventory/lambda_functions", EAST, {"count": 1, "resources": [function]})],
     )
     assert "private-function" not in near_miss(
-        "phase_facts", item_id="8.1", page=2, resource_type="assumed_compromise"
+        "phase_facts", detail=True, item_id="8.1", page=2, resource_type="assumed_compromise"
     )
 
 
@@ -62,15 +64,15 @@ def test_compromised_private_function_reaches_admin_via_attached_role(tmp_path, 
         ],
         full=[entry("iam/authorization_details", "global", {**auth(), "RoleDetailList": [role]})],
     )
-    summary = tool("phase_facts", item_id="8.5")
+    summary = tool("phase_facts", detail=True, item_id="8.5")
     assert ("Candidates" if language == "en" else "Candidatas") in summary
-    detail = tool("phase_facts", item_id="8.5", page=2)
+    detail = tool("phase_facts", detail=True, item_id="8.5", page=2)
     assert "private-function" in detail and "administrator" in detail
     assert "6" in summary and "3" in summary
     assert ("truncated" if language == "en" else "truncadas") in summary.lower()
     assert "[[evidence:" in detail
     assert "private-function" not in tool(
-        "phase_facts", item_id="8.5", page=2, resources=["missing-function"]
+        "phase_facts", detail=True, item_id="8.5", page=2, resources=["missing-function"]
     )
     assert "[[evidence:" in detail
     assert "attached_role" in detail
@@ -87,7 +89,7 @@ def test_compromised_private_function_reaches_admin_via_attached_role(tmp_path, 
             "sensitive": "yes",
         },
     )
-    combined = tool("phase_facts", item_id="8.5", page=2)
+    combined = tool("phase_facts", detail=True, item_id="8.5", page=2)
     assert "attached_role" in combined and "store_read" in combined
     assert "example-data" in combined and "administrator" in combined
     assert directory.exists()
@@ -124,7 +126,7 @@ def test_component_role_reaches_only_declared_sensitive_store(tmp_path, language
         ],
         full=[entry("iam/authorization_details", "global", {**auth(), "RoleDetailList": [role]})],
     )
-    before = tool("phase_facts", item_id="8.5", page=2)
+    before = tool("phase_facts", detail=True, item_id="8.5", page=2)
     assert "store_read" not in before
     request = question(directory, 1, language, identity("s3_bucket", "unknown", "example-data"))
     reply(
@@ -138,7 +140,7 @@ def test_component_role_reaches_only_declared_sensitive_store(tmp_path, language
             "sensitive": "yes",
         },
     )
-    after = tool("phase_facts", item_id="8.5", page=2)
+    after = tool("phase_facts", detail=True, item_id="8.5", page=2)
     assert "store_read" in after and "example-data" in after
     assert "[[evidence:" in after
 
@@ -162,6 +164,7 @@ def test_exposed_component_uses_same_saved_role_route(tmp_path, language):
     )
     detail = tool(
         "phase_facts",
+        detail=True,
         item_id="8.5",
         page=2,
         resource_type="exposed_component",
@@ -209,7 +212,9 @@ def test_component_network_path_and_broken_boundaries(tmp_path, language):
         return tool
 
     tool = scenario(tmp_path / "reachable", network, authorization(role_a, role_b))
-    detail = tool("phase_facts", item_id="8.5", page=2, resources=[first["InstanceId"]])
+    detail = tool(
+        "phase_facts", detail=True, item_id="8.5", page=2, resources=[first["InstanceId"]]
+    )
     assert "network_reach" in detail and "attached_role" in detail
     assert "[[evidence:" in detail
     blocked = {
@@ -220,13 +225,15 @@ def test_component_network_path_and_broken_boundaries(tmp_path, language):
     }
     disconnected = scenario(tmp_path / "blocked", blocked, authorization(role_a, role_b))
     disconnected_page = disconnected(
-        "phase_facts", item_id="8.5", page=2, resources=[first["InstanceId"]]
+        "phase_facts", detail=True, item_id="8.5", page=2, resources=[first["InstanceId"]]
     )
     assert ("No path" if language == "en" else "Sin ruta") in disconnected_page
     assert first["InstanceId"] in disconnected_page and "[[evidence:" in disconnected_page
     assert ("excluded" if language == "en" else "excluido") in disconnected_page.lower()
     missing = scenario(tmp_path / "missing", network, authorization(role_a))
-    missing_page = missing("phase_facts", item_id="8.5", page=2, resources=[first["InstanceId"]])
+    missing_page = missing(
+        "phase_facts", detail=True, item_id="8.5", page=2, resources=[first["InstanceId"]]
+    )
     assert ("No path" if language == "en" else "Sin ruta") in missing_page
     assert first["InstanceId"] in missing_page and "[[evidence:" in missing_page
 
@@ -246,7 +253,9 @@ def test_network_only_private_instance_is_excluded_with_reason(tmp_path, languag
         [entry("inventory/ec2_instances", EAST, {"count": 1, "resources": [instance]})],
         full=[entry("ec2/network_interfaces", EAST, network)],
     )
-    page = tool("phase_facts", item_id="8.1", page=2, resource_type="assumed_compromise")
+    page = tool(
+        "phase_facts", detail=True, item_id="8.1", page=2, resource_type="assumed_compromise"
+    )
     assert instance["InstanceId"] in page and "[[evidence:" in page
     assert ("excluded" if language == "en" else "excluido") in page.lower()
 
@@ -256,7 +265,7 @@ def test_objectives_require_a_sourced_yes_declaration(tmp_path, language):
     directory, _, tool, _ = review(tmp_path, language, [regions(EAST), buckets("example-data")])
     script = tool("phase_start", phase_id=8)
     assert ("Attack paths" if language == "en" else "Rutas de ataque") in script
-    page = tool("phase_facts", item_id="8.2")
+    page = tool("phase_facts", detail=True, item_id="8.2")
     assert "example-data" in page
     assert ("excluded" if language == "en" else "excluido") in page.lower()
     request = question(directory, 1, language, identity("s3_bucket", "unknown", "example-data"))
@@ -271,13 +280,13 @@ def test_objectives_require_a_sourced_yes_declaration(tmp_path, language):
             "sensitive": "yes",
         },
     )
-    page = tool("phase_facts", item_id="8.2")
+    page = tool("phase_facts", detail=True, item_id="8.2")
     assert "example-data" in page
     assert ("considered" if language == "en" else "considerado") in page.lower()
-    details = tool("phase_facts", item_id="8.2", page=2, resource_type="s3_bucket")
+    details = tool("phase_facts", detail=True, item_id="8.2", page=2, resource_type="s3_bucket")
     assert "example-data" in details and "[[evidence:" in details
     assert "example-data" not in tool(
-        "phase_facts", item_id="8.2", page=2, resources=["unlisted-store"]
+        "phase_facts", detail=True, item_id="8.2", page=2, resources=["unlisted-store"]
     )
 
 
@@ -287,13 +296,13 @@ def test_admin_signal_objective_preserves_evaluator_limit_and_citations(tmp_path
     directory, _, tool, _ = review(
         tmp_path, language, [entry("iam/authorization_details", "global", auth(user))]
     )
-    page = tool("phase_facts", item_id="8.2")
+    page = tool("phase_facts", detail=True, item_id="8.2")
     assert ("session policies" if language == "en" else "políticas de sesión") in page
-    details = tool("phase_facts", item_id="8.2", page=2)
+    details = tool("phase_facts", detail=True, item_id="8.2", page=2)
     assert "candidate" in details
     assert "[[evidence:" in details
     assert directory.exists()
-    starting = tool("phase_facts", item_id="8.1", resource_type="identity")
+    starting = tool("phase_facts", detail=True, item_id="8.1", resource_type="identity")
     assert "candidate" in starting
     assert "[[evidence:" in starting
 
@@ -302,7 +311,7 @@ def test_admin_signal_objective_preserves_evaluator_limit_and_citations(tmp_path
 def test_missing_sources_are_limits_not_an_empty_clean_verdict(tmp_path, language):
     _, _, tool, _ = review(tmp_path, language, (), mode="missing")
     for item in ("8.1", "8.2"):
-        page = tool("phase_facts", item_id=item)
+        page = tool("phase_facts", detail=True, item_id=item)
         assert ("excluded" if language == "en" else "excluidos") in page.lower()
         assert ("missing" if language == "en" else "ausente") in page.lower()
         assert "6" in page and "3" in page
@@ -317,7 +326,7 @@ def test_private_identity_name_never_leaves_the_phase_eight_read(tmp_path, langu
     )
     for item in ("8.1", "8.2"):
         for page in (1, 2):
-            output = tool("phase_facts", item_id=item, page=page)
+            output = tool("phase_facts", detail=True, item_id=item, page=page)
             assert email not in output
 
 
@@ -328,7 +337,7 @@ def test_external_start_displays_only_account_alias_with_citation(tmp_path, lang
         language,
         [capture(EBS, [{"SnapshotId": "snap-0123456789abcdef0", "Shares": [EXTERNAL]}])],
     )
-    page = tool("phase_facts", item_id="8.1", resource_type="external_account")
+    page = tool("phase_facts", detail=True, item_id="8.1", resource_type="external_account")
     assert ("external account A" if language == "en" else "cuenta externa A") in page
     assert "[[evidence:" in page
 
@@ -341,11 +350,12 @@ def test_enabled_security_control_is_cited_and_missing_is_excluded(tmp_path, lan
         [regions(EAST)],
         full=[entry("guardduty/detectors", EAST, {"detectors": [{"Status": "ENABLED"}]})],
     )
-    page = tool("phase_facts", item_id="8.2", resource_type="security_control")
+    page = tool("phase_facts", detail=True, item_id="8.2", resource_type="security_control")
     assert "guardduty" in page
     assert ("considered" if language == "en" else "considerado") in page.lower()
     details = tool(
         "phase_facts",
+        detail=True,
         item_id="8.2",
         page=2,
         resource_type="security_control",
@@ -357,15 +367,15 @@ def test_enabled_security_control_is_cited_and_missing_is_excluded(tmp_path, lan
 @pytest.mark.parametrize("language", ["en", "es"])
 def test_only_effective_exposure_is_a_considered_public_start(tmp_path, language):
     server, _ = prepared(tmp_path, exposure_fixture(), language=language)
-    summary = call_server_tool(server, "phase_facts", item_id="8.1", region=EAST)
+    summary = call_server_tool(server, "phase_facts", detail=True, item_id="8.1", region=EAST)
     assert ("considered" if language == "en" else "considerados") in summary.lower()
     details = call_server_tool(
-        server, "phase_facts", item_id="8.1", page=2, resource_type="public_entry"
+        server, "phase_facts", detail=True, item_id="8.1", page=2, resource_type="public_entry"
     )
     assert "i-a" in details and "[[evidence:" in details
     other, _ = prepared(tmp_path / "near-miss", exposure_fixture(routed=False), language=language)
     not_reached = call_server_tool(
-        other, "phase_facts", item_id="8.1", page=2, resource_type="public_entry"
+        other, "phase_facts", detail=True, item_id="8.1", page=2, resource_type="public_entry"
     )
     assert ("Excluded" if language == "en" else "Excluido") in not_reached
 
@@ -382,6 +392,11 @@ def test_privilege_change_signal_is_an_identity_start_without_full_admin(tmp_pat
         tmp_path, language, [entry("iam/authorization_details", "global", auth(user))]
     )
     details = tool(
-        "phase_facts", item_id="8.1", page=2, resource_type="identity", identity=user["Arn"]
+        "phase_facts",
+        detail=True,
+        item_id="8.1",
+        page=2,
+        resource_type="identity",
+        identity=user["Arn"],
     )
     assert "limited" in details and "[[evidence:" in details

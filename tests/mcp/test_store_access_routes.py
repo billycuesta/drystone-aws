@@ -49,7 +49,12 @@ def location():
 
 def data_store_review(tmp_path, language, stores, *, full=(), mode="linked"):
     directory, inv, tool, _ = review(tmp_path, language, stores, full=full, mode=mode)
-    return directory, inv, tool, lambda **kwargs: tool("phase_facts", item_id="7.5", **kwargs)
+    return (
+        directory,
+        inv,
+        tool,
+        lambda **kwargs: tool("phase_facts", detail=True, item_id="7.5", **kwargs),
+    )
 
 
 @pytest.mark.parametrize("language", ["en", "es"])

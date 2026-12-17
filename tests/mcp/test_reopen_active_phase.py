@@ -15,7 +15,7 @@ from drystone.phases.loader import get_phase
 from drystone.project.store import create_project, load_project, save_project
 from tests.facts.test_tables import entry
 from tests.mcp.test_confirm import call_text
-from tests.mcp.test_reading import call_server_tool, save_full_snapshot, untrusted_payload
+from tests.mcp.test_reading import call_server_tool, save_full_snapshot, unalias, untrusted_payload
 from tests.mcp.test_scribe_extract import _archive, _backend, _state
 from tests.mcp.test_scribe_phase_evidence import _review, _source, _token
 from tests.project.test_project_store import make_project
@@ -24,6 +24,13 @@ _COVERAGE = "iam/roles"
 _PRE_REOPEN = "guardduty/detectors"
 _TRUST = "iam/authorization_details"
 _ORGANIZATION = "organizations/organization"
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts",):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 @pytest.fixture
@@ -95,7 +102,7 @@ async def _confirm_close(ctx, params):
 
 def test_reopen_switches_active_phase_and_resume_preserves_its_opening(audit):
     directory, snapshot, server = audit
-    call = partial(call_server_tool, server)
+    call = partial(read_call, server)
     assert "Phase started." in call("phase_start", phase_id="phase-1")
     assert "phase-1 closed" in call_text(server, "phase_close", callback=_confirm_close)
 
@@ -144,7 +151,7 @@ def test_reopen_switches_active_phase_and_resume_preserves_its_opening(audit):
 
 def test_reopen_does_not_reuse_evidence_from_previous_opening(audit):
     directory, snapshot, server = audit
-    call = partial(call_server_tool, server)
+    call = partial(read_call, server)
     call("phase_start", phase_id=1)
     stale = _source(snapshot, _PRE_REOPEN)
     _show_evidence(directory, call, stale, "before-reopen")
@@ -161,7 +168,7 @@ def test_reopen_does_not_reuse_evidence_from_previous_opening(audit):
 
 def test_refused_reopen_and_closed_start_do_not_change_project_or_logbook(audit):
     directory, _, server = audit
-    call = partial(call_server_tool, server)
+    call = partial(read_call, server)
     call("phase_start", phase_id=1)
     assert "phase-1 closed" in call_text(server, "phase_close", callback=_confirm_close)
     call("phase_start", phase_id=5)
@@ -184,7 +191,7 @@ def test_reopen_write_failure_leaves_project_and_logbook_unchanged(
     audit, monkeypatch, failed_write
 ):
     directory, _, server = audit
-    call = partial(call_server_tool, server)
+    call = partial(read_call, server)
     call("phase_start", phase_id=1)
     assert "phase-1 closed" in call_text(server, "phase_close", callback=_confirm_close)
     call("phase_start", phase_id=5)

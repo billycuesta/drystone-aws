@@ -14,7 +14,9 @@ from tests.mcp.test_reading import (
     evidence_footer,
     identity_role,
     save_full_snapshot,
+    unalias,
     untrusted_payload,
+    without_long_read_notice,
 )
 from tests.project.test_project_store import make_project
 
@@ -55,9 +57,13 @@ def saved(tmp_path):
         server = build_server(project.slug, base=tmp_path)
 
         def tool(item_id, **kwargs):
-            output = call_server_tool(server, "phase_facts", item_id=item_id, **kwargs)
+            output = unalias(
+                call_server_tool(
+                    server, "phase_facts", item_id=item_id, **{"detail": True, **kwargs}
+                )
+            )
             assert len(output) <= 4096
-            payload, *footer = evidence_footer(output)
+            payload, *footer = evidence_footer(without_long_read_notice(output))
             header, block = payload.split("\n", 1) if output.startswith("Page ") else ("", payload)
             body = untrusted_payload(block)
             assert FAKE_TOKEN not in output

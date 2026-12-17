@@ -18,7 +18,7 @@ from drystone.cli.project_snapshot import (
 )
 from drystone.collect import CollectionProgress
 from drystone.collect.errors import SERVICE_DISABLED_CODES
-from drystone.core.evidence import CollectionStatus
+from drystone.core.evidence import CollectionStatus, load_snapshot
 from drystone.logbook.models import SnapshotCollected
 from drystone.logbook.store import read_logbook
 from drystone.mcp.auto_items import address_identity
@@ -32,6 +32,7 @@ from drystone.mcp.i18n import engine_text
 from drystone.mcp.predefined_findings import propose_predefined_findings
 from drystone.project.coverage import summarize_coverage
 from drystone.project.models import ProjectModel, resolve_project_language
+from drystone.project.snapshots import SnapshotView
 from drystone.project.store import load_project, project_dir
 
 _CONFIRM_REGIONS = "Confirm regions for the latest inventory before starting a full snapshot."
@@ -50,6 +51,26 @@ def retry_worthy(status: CollectionStatus, error_code: str | None) -> bool:
     """Classify a full-snapshot gap for MCP guidance, not engine collector selection."""
     # The engine stores exhausted throttling retries with status 'error'.
     return status is CollectionStatus.error and error_code not in _NOT_ENABLED_CODES
+
+
+def repeated_gaps(directory: Path, view: SnapshotView) -> frozenset[tuple[str, str]]:
+    """Return (key, region) gaps whose last two attempts failed with the same status and code."""
+    snapshots = sorted(
+        (load_snapshot(directory / "snapshots" / name) for name in view.snapshot_names),
+        key=lambda snapshot: snapshot.manifest.started_at,
+    )
+    attempts: dict[tuple[str, str], list[tuple[CollectionStatus, str | None]]] = {}
+    for snapshot in snapshots:
+        for entry in snapshot.entries:
+            pair = (entry.key, entry.region)
+            attempts.setdefault(pair, []).append((entry.status, entry.error_code))
+    return frozenset(
+        pair
+        for pair, history in attempts.items()
+        if len(history) >= 2
+        and history[-1] == history[-2]
+        and history[-1][0] is not CollectionStatus.collected
+    )
 
 
 def full_target(directory: Path, store: JobStore, project: ProjectModel) -> SnapshotTarget | str:
@@ -83,20 +104,30 @@ def full_target(directory: Path, store: JobStore, project: ProjectModel) -> Snap
     )
 
 
+def retryable_pairs(
+    directory: Path, view: SnapshotView, inventory: str | None
+) -> frozenset[tuple[str, str]]:
+    """Gaps a retry may relaunch: not from the inventory, not repeated, and worth a retry."""
+    repeated = repeated_gaps(directory, view)
+    return frozenset(
+        pair
+        for pair, (entry, source) in view.items()
+        if source != inventory
+        and pair not in repeated
+        and (
+            entry.status is CollectionStatus.access_denied
+            or retry_worthy(entry.status, entry.error_code)
+        )
+    )
+
+
 def retry_target(directory: Path, _store: JobStore, project: ProjectModel) -> SnapshotTarget | str:
     """Select the latest full snapshot only if its family still has retryable gaps."""
     full = _latest_full(read_logbook(directory))
     if full is None:
         return _NO_RETRY
     view = load_snapshot_baseline(directory)
-    if view is None or not any(
-        source != full.inventory_snapshot
-        and (
-            entry.status is CollectionStatus.access_denied
-            or retry_worthy(entry.status, entry.error_code)
-        )
-        for entry, source in view.values()
-    ):
+    if view is None or not retryable_pairs(directory, view, full.inventory_snapshot):
         return _NO_RETRY
     return SnapshotTarget(
         account_id=project.account_id,
@@ -163,7 +194,10 @@ def run_snapshot(
         else:
             if before is None or target.full not in before.snapshot_names:
                 raise ValueError("retry parent is not in the current family")
-            result = retry_snapshot_step(directory, target.full, context, progress=progress)
+            pairs = retryable_pairs(directory, before, target.inventory)
+            result = retry_snapshot_step(
+                directory, target.full, context, progress=progress, pairs=pairs
+            )
         if result.signing.status == "failed":
             failure = "Snapshot was sealed, but configured signing failed. Check signing settings."
         else:
@@ -192,6 +226,7 @@ def run_snapshot(
             full_gaps = tuple(
                 line for line in summary.lines if line.source_snapshot != target.inventory
             )
+            repeated = repeated_gaps(directory, view)
             recovered = (
                 tuple(
                     f"{key} ({region})"
@@ -209,7 +244,11 @@ def run_snapshot(
                 signing=result.signing.status,
                 collected=len(view) - len(summary.lines),
                 gaps_by_status=summary.totals,
-                retryable=sum(retry_worthy(line.status, line.error_code) for line in full_gaps),
+                retryable=sum(
+                    retry_worthy(line.status, line.error_code)
+                    and (line.key, line.region) not in repeated
+                    for line in full_gaps
+                ),
                 affected_points=None if revalidation is None else len(revalidation.affected),
                 marked_phases=None if revalidation is None else len(revalidation.marked_phases),
                 recovered=recovered,

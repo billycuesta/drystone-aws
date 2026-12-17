@@ -25,6 +25,7 @@ from tests.mcp.test_reading import (
     identity_user,
     make_project,
     save_full_snapshot,
+    unalias,
 )
 
 DOC = {"Statement": _allow("s3:Get*", REPORT)}
@@ -35,6 +36,13 @@ UNASSIGNED = {
     "en": "Not assigned to users or roles in the verified evidence.",
     "es": "No está asignada a usuarios ni roles en la evidencia verificada.",
 }
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts", "read_evidence"):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 def _open(base, language):
@@ -80,7 +88,7 @@ def _open(base, language):
     server = build_server(project.slug, base=base)
 
     def call(tool, **args):
-        return call_server_tool(server, tool, **args)
+        return read_call(server, tool, **args)
 
     assert "Phase started." in call("phase_start", phase_id="phase-5")
     tokens = {key: f"[[evidence:{snapshot}/{key}@global]]" for key in (AUTH, MANAGED)}
@@ -160,6 +168,7 @@ def test_broad_policy_assignees_match_saved_assignments(tmp_path, language):
 
     named = list(_pages(call, "read_evidence", fact=FACT))
     detail = json.loads("".join(body for body, _ in named))
+    detail.pop("name_disclosure", None)
     detail_policies = {(row["policy"], row.get("owner", "")): row for row in detail["policies"]}
     aws = detail_policies[AWS_POLICY, ""]
     assert {k: v for k, v in broad.items() if k != "aws_managed_summary_note"} == {

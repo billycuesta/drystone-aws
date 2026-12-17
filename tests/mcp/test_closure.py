@@ -13,8 +13,17 @@ from drystone.phases import loader
 from drystone.phases.loader import get_phase
 from drystone.phases.progress import record_resolution, start_phase, summarize_phase
 from drystone.project.store import create_project, load_project
-from tests.mcp.test_confirm import AUDITOR_REFUSAL, CONFIRMATION_PROTOCOLS, call_text
+from tests.mcp.test_confirm import (
+    CONFIRMATION_PROTOCOLS,
+    authorize,
+    call_text,
+)
 from tests.project.test_project_store import make_project
+
+DECLINED_ES = "Rechazado por el auditor: no se ejecutó ni aplicó nada."
+CANCELLED_ES = "Cancelado por el auditor: no se ejecutó ni aplicó nada."
+REQUIRED_ES = "requiere confirmación del auditor"
+KEPT_OPEN_ES = "Fase mantenida abierta: el auditor decidió no cerrarla; no se cerró nada."
 
 
 @pytest.fixture
@@ -142,7 +151,11 @@ def test_close_localizes_title_and_choices_without_changing_values(
         assert "phase-1 closed" in result
         assert "Confirmation dialog shown; the auditor chose to close." in result
     else:
-        assert result == AUDITOR_REFUSAL
+        assert result == (
+            "Phase kept open: the auditor chose not to close it; nothing was closed."
+            if language == "en"
+            else "Fase mantenida abierta: el auditor decidió no cerrarla; no se cerró nada."
+        )
     (message,) = messages
     (choices,) = schemas
     first, counts, required, *_, reference = message.splitlines()
@@ -243,7 +256,7 @@ def test_close_with_limitations_fails_closed(audit, action, protocol):
     async def answer(ctx, params):
         messages.append(params.message)
         if action == "missing":
-            return ElicitResult(action="accept", content={})
+            return authorize(params.message)
         if action in {"empty", "invalid", "no"}:
             choice = {"empty": "", "invalid": "Close", "no": "No cerrar"}[action]
             return ElicitResult(action="accept", content={"decision": choice})
@@ -255,8 +268,12 @@ def test_close_with_limitations_fails_closed(audit, action, protocol):
         protocol=protocol,
     )
 
-    explicit_refusal = action in {"decline", "cancel", "no"}
-    assert result == (AUDITOR_REFUSAL if explicit_refusal else "requires auditor confirmation")
+    expected = {
+        "decline": DECLINED_ES,
+        "cancel": CANCELLED_ES,
+        "no": KEPT_OPEN_ES,
+    }
+    assert result == expected.get(action, "requires auditor confirmation")
     assert len(messages) == (0 if action == "unsupported" else 1)
     assert read_logbook(directory) == before
 
@@ -285,7 +302,7 @@ def test_optional_or_proposal_alone_still_needs_confirmation(audit, protocol, re
         messages.append(params.message)
         return ElicitResult(action="decline")
 
-    assert request(server, callback=answer, protocol=protocol) == AUDITOR_REFUSAL
+    assert request(server, callback=answer, protocol=protocol) == DECLINED_ES
     (message,) = messages
     assert ("Opcionales sin tratar" in message) == (remaining == "optional")
     assert ("Propuestas de hallazgo sin decidir" in message) == (remaining == "proposal")
@@ -315,7 +332,7 @@ def test_only_undecided_logbook_findings_count_as_missing(audit, protocol, accep
     if accepted:
 
         async def confirm_finding(ctx, params):
-            return ElicitResult(action="accept", content={})
+            return authorize(params.message)
 
         result = call_text(
             server,

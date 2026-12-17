@@ -115,7 +115,7 @@ def tokens(sources):
 def read_limits(base, slug, sources):
     parts, page, total = [], 1, 1
     while page <= total:
-        output = call_tool(base, slug, "phase_facts", item_id="5.8", page=page)
+        output = call_tool(base, slug, "phase_facts", item_id="5.8", page=page, detail=True)
         assert "Item 5.8 | Evidence status and facts" in output, output
         assert len(output) <= 4096
         payload, *footer = evidence_footer(output)
@@ -199,7 +199,10 @@ def test_saved_boundaries_and_scp_chain_keep_separate_sources_and_do_not_write(t
         and p["document"] == {"status": "readable", "evidence_key": SCPS}
         for p in scps["policies"]
     )
-    for tool, args in (("phase_facts", {}), ("read_evidence", {"fact": FACT})):
+    for tool, args in (
+        ("phase_facts", {"detail": True}),
+        ("read_evidence", {"fact": FACT, "detail": True}),
+    ):
         text, *footer = evidence_footer(call_tool(tmp_path, slug, tool, **args))
         assert "LimitBucketRemoval" in text and LOCAL in text
         assert set(footer) == tokens(sources)
@@ -419,7 +422,10 @@ def test_uncitable_scp_does_not_hide_citable_iam_or_org_context(tmp_path):
     assert scps["applicability"] == "not applicable"
     assert scps["policies"] == []
     assert "could not be verified" in " ".join(scps["reasons"])
-    for tool, args in (("phase_facts", {}), ("read_evidence", {"fact": FACT})):
+    for tool, args in (
+        ("phase_facts", {"detail": True}),
+        ("read_evidence", {"fact": FACT, "detail": True}),
+    ):
         text, *footer = evidence_footer(call_tool(tmp_path, slug, tool, **args))
         assert LOCAL in text and "p-restrict1" not in text
         assert set(footer) == tokens(sources)

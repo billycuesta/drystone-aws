@@ -7,7 +7,7 @@ import pytest
 from drystone.mcp.server import build_server
 from drystone.project.store import create_project
 from tests.facts.test_network_paths import ENIS, REGION, eni, entry, fixture
-from tests.mcp.test_reading import call_server_tool, make_project, save_full_snapshot
+from tests.mcp.test_reading import call_server_tool, make_project, save_full_snapshot, unalias
 
 
 @pytest.mark.parametrize(
@@ -63,8 +63,10 @@ def test_network_path_mcp(tmp_path, language, verdict, basis, policies, ambiguou
     server = build_server(project.slug, base=tmp_path)
 
     def call(source, **options):
-        return call_server_tool(
-            server, "network_path", source=source, destination="eni-bbb", **options
+        return unalias(
+            call_server_tool(
+                server, "network_path", source=source, destination="eni-bbb", **options
+            )
         )
 
     selector = f"arn:aws:ec2:{REGION}:{project.account_id}:instance/i-a"

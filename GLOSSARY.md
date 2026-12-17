@@ -110,6 +110,11 @@ Returning a closed phase to “in progress,” only at the auditor's request and
 _Spanish UI_: Reapertura
 _Avoid_: Automatic reopening, deletion of the prior closure.
 
+**Audit restart**:
+Discarding a project's whole audit work so its evidence can be analysed again from scratch, only at the auditor's request and outside any audit session. Evidence snapshots, their capture records and the project context are kept; phases, closures, decisions, findings, questions, framework references, conversation and reports are archived inside the project, never deleted, and the restart itself is recorded.
+_Spanish UI_: Reinicio de la auditoría
+_Avoid_: Reset, reopening, re-import.
+
 **With later evidence**:
 A flag indicating that a new evidence snapshot affects items in a phase after closure, without reopening the phase or changing its recorded closure. The flag remains until the phase is reopened and closed again.
 _Spanish UI_: Con evidencia posterior
@@ -202,9 +207,34 @@ _Spanish UI_: Informe a petición
 _Avoid_: Export, phase report.
 
 **Report block**:
-One unit of an on-demand report from a closed set (title, paragraph, data table, findings list, notice, evidence list, limits). The auditor's request decides which blocks appear and in what order; the style is fixed.
+One unit of an on-demand report from a closed set (executive summary, title, paragraph, readable table, full item data, findings list, notice, evidence list, limits). The auditor's request decides which blocks appear and in what order; the style is fixed.
 _Spanish UI_: Bloque de informe
 _Avoid_: Section, widget.
+
+**Executive summary**:
+The first block of every on-demand report, written by the assistant as audit prose in four fixed parts: an overall assessment, a list of the main findings, recommendations, and a closing that states the risk level. Each finding in the list rests on one or more highlights; no evidence is shown in it. It is the report's conclusion.
+_Spanish UI_: Resumen ejecutivo
+_Avoid_: Conclusion paragraph, introduction, bullet points with citations.
+
+**Highlight**:
+A notable fact Drystone detects in a report's scope (for example an administrator without MFA, a credential over its threshold, or a proposed finding), with its severity and evidence. The executive summary's findings must rest on highlights.
+_Spanish UI_: Destacado
+_Avoid_: Insight, key point.
+
+**Risk level**:
+The overall level of an on-demand report (low, moderate or high), set by Drystone from the highest severity among its highlights. The assistant may word it but never contradict it.
+_Spanish UI_: Nivel de riesgo
+_Avoid_: Maturity, score, rating.
+
+**Readable table**:
+A table Drystone builds from an item's saved facts with columns chosen for reading, shown before the item's full data. The assistant never supplies its rows.
+_Spanish UI_: Tabla legible
+_Avoid_: Data table written by the assistant.
+
+**Full item data**:
+The item's data exactly as its item page gives it, kept in each report item as a closed section for traceability.
+_Spanish UI_: Datos completos
+_Avoid_: Raw dump, appendix.
 
 ### Regulatory frameworks
 

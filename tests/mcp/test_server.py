@@ -64,6 +64,21 @@ def test_project_status_reports_saved_scope_snapshot_and_pending_items(tmp_path)
     assert f"Required items pending: {', '.join(summary.required_open)}" in status
 
 
+def test_server_instructions_fix_the_answer_language_to_the_question(tmp_path):
+    project = make_project(language="es")
+    create_project(project, base=tmp_path)
+    server = build_server(project.slug, base=tmp_path)
+
+    async def initialize():
+        async with Client(InMemoryTransport(server)) as client:
+            return client.instructions
+
+    instructions = asyncio.run(initialize())
+
+    assert "language of the user's question" in instructions
+    assert "Drystone's own texts" in instructions
+
+
 def test_project_status_labels_later_evidence_in_english_for_a_spanish_project(
     tmp_path, monkeypatch
 ):

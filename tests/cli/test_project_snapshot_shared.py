@@ -298,7 +298,7 @@ def test_retry_snapshot_step_calls_complement_with_progress(monkeypatch, tmp_pat
     )
 
     assert retry_snapshot_step(tmp_path, "full-1", context, progress=progress) is result
-    assert calls == [((tmp_path, "full-1", context), {"progress": progress})]
+    assert calls == [((tmp_path, "full-1", context), {"progress": progress, "pairs": None})]
 
 
 def test_prepare_coverage_review_groups_inventory_lines_and_labels_them(monkeypatch):

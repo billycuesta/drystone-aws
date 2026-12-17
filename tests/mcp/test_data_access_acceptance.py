@@ -25,7 +25,9 @@ from tests.mcp.test_reading import (
     identity_user,
     make_project,
     save_full_snapshot,
+    unalias,
     untrusted_payload,
+    without_long_read_notice,
 )
 from tests.mcp.test_scribe_extract import _archive, _backend
 
@@ -252,7 +254,9 @@ def review(tmp_path, request):
         server = build_server(project.slug, base=tmp_path)
 
         def tool(name, **args):
-            output = call_server_tool(server, name, **args)
+            if name in ("phase_facts", "read_evidence"):
+                args.setdefault("detail", True)
+            output = unalias(call_server_tool(server, name, **args))
             _assert_bounded_claims(output)
             return output
 
@@ -270,8 +274,10 @@ def _pages(call, tool, **args):
     while page <= total:
         output = call(tool, page=page, **args)
         assert len(output) <= 4096
-        payload, *footer = evidence_footer(output)
+        payload, *footer = evidence_footer(without_long_read_notice(output))
         header, block = payload.split("\n", 1)
+        if not block.startswith("<drystone-untrusted"):  # a names notice sits before the block
+            _, block = block.split("\n", 1)
         match = re.fullmatch(rf"Page {page} of (\d+)", header)
         assert match, output
         if page == 1:
@@ -286,11 +292,15 @@ def _pages(call, tool, **args):
 def _join_fact(parts):
     text = "".join(parts)
     _assert_bounded_claims(text)
-    return json.loads(text)
+    if not text.startswith("{"):  # the names notice line that precedes the JSON
+        text = text.split("\n", 1)[1]
+    fact = json.loads(text)
+    fact.pop("name_disclosure", None)
+    return fact
 
 
-def _item_fact(call):
-    pages = list(_pages(call, "phase_facts", item_id=ITEM))
+def _item_fact(call, **arguments):
+    pages = list(_pages(call, "phase_facts", item_id=ITEM, **arguments))
     assert all(body.startswith(f"Item {ITEM} | Evidence status and facts\n") for body, _ in pages)
     parts = [
         part
@@ -535,7 +545,7 @@ def _assert_resource_declarations(fact, snapshot):
 
 
 def _filtered_rows(call, snapshot, **filters):
-    pages = list(_pages(call, "phase_facts", item_id=ITEM, **filters))
+    pages = list(_pages(call, "phase_facts", item_id=ITEM, detail=bool(filters), **filters))
     text = "\n".join(body.split("\n", 1)[1] for body, _ in pages)
     assert "Filtered IAM observations | Coverage (unfiltered): complete" in text
     assert "Read the unfiltered summary and index for coverage gaps and other context." in text
@@ -646,7 +656,7 @@ def test_complete_capture_answers_the_review_without_access_verdicts(review):
         for name in ("data-job", "wildcard-reader")
     }
     assert "No matching rows" in tool(
-        "phase_facts", item_id=ITEM, identity="group-reader", family=DECRYPTION
+        "phase_facts", item_id=ITEM, detail=True, identity="group-reader", family=DECRYPTION
     )
     for selector in ("identity", "policy", "family"):
         assert f"Unknown {selector}" in tool("phase_facts", item_id=ITEM, **{selector: "typo"})

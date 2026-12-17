@@ -7,8 +7,15 @@ from drystone.phases.progress import start_phase
 from drystone.project.store import create_project
 from tests.facts.test_edge_protection import CF, EDGE_WAF, REGION, WAF, edge_fixture
 from tests.facts.test_load_balancer_exposure import ARN
-from tests.mcp.test_reading import call_server_tool
+from tests.mcp.test_reading import call_server_tool, unalias
 from tests.mcp.test_segmentation_phase import entry, make_project, save_full_snapshot
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts",):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 def prepared_edge(
@@ -61,7 +68,7 @@ def prepared_edge(
 )
 def test_edge_pages_and_proposed_findings(tmp_path, language, summary, bypass, no_controls):
     server, directory = prepared_edge(tmp_path / "configured", language)
-    call_server_tool(server, "phase_start", phase_id=2)
+    read_call(server, "phase_start", phase_id=2)
     states = read_logbook(directory).findings().values()
     assert {state.proposal.category: state.proposal.severity for state in states} == {
         "obsolete_tls_accepted": "medium",
@@ -79,22 +86,18 @@ def test_edge_pages_and_proposed_findings(tmp_path, language, summary, bypass, n
                 x in state.proposal.description
                 for x in ("old.example.test", "TLSv1.1_2016", "listener-web")
             )
-    pages = "\n".join(
-        call_server_tool(server, "phase_facts", item_id="2.10", page=p) for p in (1, 2, 3)
-    )
+    pages = "\n".join(read_call(server, "phase_facts", item_id="2.10", page=p) for p in (1, 2, 3))
     assert all(
         x in pages
         for x in (summary, bypass, "edge-acl", "api-acl", "/cloudfront/distributions@global")
     )
-    assert "viewer.example.test" in call_server_tool(
-        server, "phase_facts", item_id="2.1", region="global"
-    )
-    assert "old.example.test" not in call_server_tool(
+    assert "viewer.example.test" in read_call(server, "phase_facts", item_id="2.1", region="global")
+    assert "old.example.test" not in read_call(
         server, "phase_facts", item_id="2.11", region="global"
     )
     empty, empty_directory = prepared_edge(tmp_path / "empty", language, empty=True)
-    call_server_tool(empty, "phase_start", phase_id=2)
-    output = call_server_tool(empty, "phase_facts", item_id="2.10")
+    read_call(empty, "phase_start", phase_id=2)
+    output = read_call(empty, "phase_facts", item_id="2.10")
     assert no_controls in output and "[[evidence:" in output
     assert not read_logbook(empty_directory).by_type("item_reviewed")
 
@@ -126,8 +129,8 @@ def test_default_cloudfront_certificate_is_explained(
     tmp_path, language, label, limit, custom_row, custom_finding
 ):
     server, directory = prepared_edge(tmp_path, language, default_cert=True)
-    call_server_tool(server, "phase_start", phase_id=2)
-    tls = call_server_tool(server, "phase_facts", item_id="2.11", region="global")
+    read_call(server, "phase_start", phase_id=2)
+    tls = read_call(server, "phase_facts", item_id="2.11", region="global")
     default_row = next(
         line for line in tls.splitlines() if line.startswith("CloudFront edge (global)")
     )
@@ -149,7 +152,7 @@ def test_default_cloudfront_certificate_is_explained(
 
 def test_2_10_repeated_origin_balancer_uses_name_after_first_arn(tmp_path):
     server, _ = prepared_edge(tmp_path, "en", shared_origin=True)
-    rendered = call_server_tool(server, "phase_facts", item_id="2.10")
+    rendered = read_call(server, "phase_facts", item_id="2.10")
     assert rendered.count(ARN) == 1
     for origin in ("also-app", "app"):
         brief_origin = f"origin {origin}: dualstack.WEB.example.test. (Internet-facing ALB; web)"
@@ -160,7 +163,7 @@ def test_2_10_repeated_origin_balancer_uses_name_after_first_arn(tmp_path):
 @pytest.mark.parametrize("language, phrase", [("en", "not checked"), ("es", "no comprobado")])
 def test_2_11_missing_viewer_policy_is_not_inferred_from_tls(tmp_path, language, phrase):
     server, _ = prepared_edge(tmp_path, language)
-    output = call_server_tool(server, "phase_facts", item_id="2.11", region="global")
+    output = read_call(server, "phase_facts", item_id="2.11", region="global")
     assert phrase in output
     assert "[[evidence:" in output and "/cloudfront/distributions@global" in output
 
@@ -173,7 +176,7 @@ def test_7_8_cites_viewer_legs_separately_and_limits_page_one(
     tmp_path, language, encrypted, unchecked
 ):
     server, _ = prepared_edge(tmp_path, language)
-    first = call_server_tool(server, "phase_facts", item_id="7.8", page=1)
+    first = read_call(server, "phase_facts", item_id="7.8", page=1)
     assert unchecked in first and "[[evidence:" in first
     assert "/cloudfront/distributions@global" in first
     assert ("Limit:" if language == "en" else "Límite:") in first
@@ -191,11 +194,11 @@ def test_7_8_cites_viewer_legs_separately_and_limits_page_one(
 def test_7_8_saved_viewer_policy_rows_are_cited(tmp_path, language, policy, phrase):
     server, _ = prepared_edge(tmp_path, language, viewer_policy=policy)
     pages = "\n".join(
-        call_server_tool(server, "phase_facts", item_id="7.8", page=page) for page in (1, 2, 3)
+        read_call(server, "phase_facts", item_id="7.8", page=page) for page in (1, 2, 3)
     )
     assert phrase in pages
     assert "distribution" in pages or "Distribución" in pages
     assert "/cloudfront/distributions@global" in pages
-    filtered = call_server_tool(server, "phase_facts", item_id="7.8", resource_type="s3_bucket")
+    filtered = read_call(server, "phase_facts", item_id="7.8", resource_type="s3_bucket")
     assert "CloudFront distribution edge" not in filtered
     assert "Distribución CloudFront edge" not in filtered

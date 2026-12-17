@@ -8,7 +8,7 @@ from drystone.mcp.server import build_server
 from drystone.project.store import create_project
 from tests.facts.test_network_paths import ENIS, REGION, entry
 from tests.facts.test_network_routing import IGWS, PEERS, internet_fixture, peered_fixture
-from tests.mcp.test_reading import call_server_tool, make_project, save_full_snapshot
+from tests.mcp.test_reading import call_server_tool, make_project, save_full_snapshot, unalias
 
 
 @pytest.mark.parametrize(
@@ -36,14 +36,16 @@ def test_routed_path_mcp(tmp_path, language, verdict, internet, page_header, mod
     server = build_server(project.slug, base=tmp_path)
 
     def call(page):
-        return call_server_tool(
-            server,
-            "network_path",
-            source=source,
-            destination=destination,
-            protocol="tcp",
-            port=88,
-            page=page,
+        return unalias(
+            call_server_tool(
+                server,
+                "network_path",
+                source=source,
+                destination=destination,
+                protocol="tcp",
+                port=88,
+                page=page,
+            )
         )
 
     first = call(1)

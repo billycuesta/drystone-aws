@@ -1,5 +1,6 @@
 """Observable HTML of the on-demand report: escaping, structure, labels and style."""
 
+from html import escape
 from html.parser import HTMLParser
 
 import pytest
@@ -128,13 +129,16 @@ def test_table_rows_are_rendered_completely_without_truncation():
     assert "row-39" in "".join(parsed.text)
 
 
-def test_dark_default_light_variant_and_print_style_use_the_brand_palette():
+def test_single_light_theme_with_violet_accent_and_print_style():
     html = render([{"type": "paragraph", "text": "text"}])
 
-    assert "color-scheme: dark" in html
-    assert "#1a1b26" in html  # Tokyo Night background, the dark default
-    assert "prefers-color-scheme: light" in html
-    assert "#e1e2e7" in html  # Tokyo Night Day background, the light variant
+    assert "color-scheme: light" in html
+    assert "#ffffff" in html  # report background, light theme only
+    assert "#1b1a3a" in html  # report text colour
+    assert "#bb9af7" in html  # TOKYO_NIGHT magenta, the accent
+    assert "prefers-color-scheme" not in html
+    assert "#1a1b26" not in html  # Tokyo Night night background is gone from the report
+    assert "#e1e2e7" not in html  # Tokyo Night Day background is gone from the report
     assert "@media print" in html
 
 
@@ -186,3 +190,135 @@ def test_notice_levels_and_limits_are_rendered_before_findings_in_a_section():
     )
 
     assert html.index("Region eu-west-1 not read") < html.index("Finding")
+
+
+WORDMARK_ROWS = [
+    "▄████▄  ▄█████▄ ██  ██ ▄█████▄ ██████ ▄█████▄ ██▄  ██ ▄█████",
+    "██  ▀█▄ ██  ▄█▀ ██▄▄██ ██   ▀▀   ██   ██   ██ ████▄██ ██  ▀▀",
+    "██   ██ █████▀   ▀██▀  ▀█████▄   ██   ██   ██ ██ ▀███ █████",
+    "██  ▄█▀ ██ ▀██▄   ██   ▄▄   ██   ██   ██   ██ ██   ██ ██  ▄▄",
+    "█████▀  ██   ██   ██   ▀█████▀   ██   ▀█████▀ ██   ██ ▀████▀",
+]
+WORDMARK_COLORS = ["#FF6A00", "#FB7F0D", "#F7931A", "#FBA331", "#FFB347"]
+CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; img-src 'none'; "
+    "font-src 'none'; base-uri 'none'; form-action 'none'"
+)
+
+
+def test_header_shows_the_compact_drystone_mark_before_the_title():
+    html = render([{"type": "paragraph", "text": "text"}])
+    start = html.index('<div class="wordmark"')
+    pre = html[start : html.index("</div>", start)]
+
+    assert html.index('class="wordmark"') < html.index("<h1>")
+    assert "Drystone</p>" not in html
+    assert 'role="img" aria-label="Drystone"' in pre
+    for row in WORDMARK_ROWS:
+        assert f"<span>{row}</span>" in pre
+
+
+def test_wordmark_uses_the_mod_orange_gradient_row_by_row_in_css_only():
+    html = render([{"type": "paragraph", "text": "text"}])
+
+    for number, color in enumerate(WORDMARK_COLORS, start=1):
+        assert f".wordmark span:nth-child({number}) {{ color: {color}; }}" in html
+    wordmark_rule = html[html.index(".wordmark {") : html.index("}", html.index(".wordmark {"))]
+    assert "background" not in wordmark_rule
+    assert "url(" not in html.lower()
+
+
+def test_item_sections_start_open_with_a_visible_triangle_marker():
+    html = render(
+        [
+            {"type": "title", "text": "IAM users"},
+            {"type": "paragraph", "text": "Summary."},
+            {"type": "title", "text": "Exposed ports"},
+            {"type": "paragraph", "text": "Summary."},
+        ]
+    )
+    details = [attrs for tag, attrs in parse(html).tags if tag == "details"]
+
+    assert len(details) == 2
+    assert all("open" in attrs for attrs in details)
+    assert 'summary::before { content: "\\25BE";' in html  # open: ▾
+    assert 'details:not([open]) > summary::before { content: "\\25B8"; }' in html  # closed: ▸
+
+
+def test_content_security_policy_is_unchanged_by_the_report_look():
+    html = render([{"type": "paragraph", "text": "text"}])
+    policy = [
+        attrs["content"]
+        for tag, attrs in parse(html).tags
+        if tag == "meta" and attrs.get("http-equiv", "").lower() == "content-security-policy"
+    ]
+
+    assert policy == [CSP]
+
+
+def test_snapshot_label_is_instantanea_in_spanish_and_snapshot_in_english():
+    spanish = "".join(parse(render([], "es")).text)
+    english = "".join(parse(render([], "en")).text)
+
+    assert "Instantánea" in spanish
+    assert "Foto" not in spanish
+    assert "Snapshot" in english
+
+
+def test_item_pages_fold_into_a_closed_full_item_data_section_with_the_exact_text():
+    page = 'Item 5.3 | Title\nrow "one" & <two>\n[[evidence:snap-0042/iam/users@global]]'
+    html = render(
+        [
+            {"type": "title", "text": "5.3 Broad"},
+            {"type": "item_data", "item": "5.3", "page": 1, "pages": 1, "text": page},
+        ]
+    )
+
+    assert '<details class="full-data"><summary>Full item data</summary>' in html
+    assert escape(page, quote=True) in html
+    assert html.index('class="full-data"') < html.index(escape(page, quote=True))
+
+
+def test_full_item_data_is_labelled_in_spanish():
+    html = render(
+        [
+            {"type": "title", "text": "5.3 Amplio"},
+            {"type": "item_data", "item": "5.3", "page": 1, "pages": 1, "text": "x"},
+        ],
+        "es",
+    )
+
+    assert "<summary>Datos completos</summary>" in html
+
+
+def test_sources_line_lists_each_short_key_once_at_the_foot_of_the_item():
+    page = (
+        "Item 5.3 | Title\n"
+        "Sources: snap-0042/iam/roles@global; snap-0042/iam/users@global, eu-west-1\n"
+        "[[evidence:snap-0042/iam/users@global]]\n"
+        "[[evidence:snap-0042/iam/roles@global]]"
+    )
+    html = render(
+        [
+            {"type": "title", "text": "5.3 Broad"},
+            {"type": "item_data", "item": "5.3", "page": 1, "pages": 1, "text": page},
+        ]
+    )
+
+    assert '<p class="sources">Sources: iam/users, iam/roles</p>' in html
+    assert html.count("Sources: iam/users") == 1
+    assert html.index("</details>", html.index('class="full-data"')) < html.index(
+        '<p class="sources">'
+    )
+    assert "[[evidence:snap-0042/iam/users@global]]" in html[: html.index('<p class="sources">')]
+
+
+def test_item_without_citations_has_no_sources_line():
+    html = render(
+        [
+            {"type": "title", "text": "5.3 Broad"},
+            {"type": "item_data", "item": "5.3", "page": 1, "pages": 1, "text": "Item 5.3"},
+        ]
+    )
+
+    assert 'class="sources"' not in html

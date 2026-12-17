@@ -1663,6 +1663,42 @@ test('phase browsing stays on the viewed phase until active changes; compact sta
   await pane.unmount()
 })
 
+for (const [language, notice, phaseLabel] of [
+  ['es', 'Estado parcialmente no disponible', 'Fase 9 · Title phase-9'],
+  ['en', 'State partially unavailable', 'Phase 9 · Title phase-9'],
+] as const) {
+  test(`a partial state band names the active phase and says the state is partly unavailable (${language})`, async ($, on) => {
+    const state = { ...STATE, project: { ...STATE.project, language }, state_partial: true, snapshot: null,
+      phase: { id: 'phase-9', title: 'Title phase-9', resolved: 0, total: 0, items: [] } }
+    world(on, JSON.stringify(state))
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    expect((await band.find({ type: 'Text', text: new RegExp(notice) }))?.text).toBe(notice)
+    expect((await band.find({ type: 'Text', text: /Title phase-9/ }))?.text).toContain(phaseLabel)
+    expect(await band.find({ type: 'Text', text: /Title phase-1/ })).toBeUndefined()
+    await band.unmount()
+  })
+}
+
+test('the band keeps the active phase from state while the pane browses another phase', async ($, on) => {
+  const state = navigationState()
+  const seen = world(on, JSON.stringify(state))
+  await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+  const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await pane.press({ key: 'phase-list' })
+  await pane.press({ key: 'view-phase-2' })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect((await band.find({ type: 'Text', text: /Title phase-1/ }))?.text).toContain('Title phase-1')
+  expect(await band.find({ type: 'Text', text: /Title phase-2/ })).toBeUndefined()
+  seen.setFile(JSON.stringify({ ...state, phase: { ...state.phase, id: 'phase-3', title: 'Title phase-3',
+    items: [{ id: '3.1', title: 'Item 3', state: 'pending', required: true }] } }))
+  await seen.clock.advance(3000)
+  expect((await band.find({ type: 'Text', text: /Title phase-3/ }))?.text).toContain('Title phase-3')
+  expect(await band.find({ type: 'Text', text: /Title phase-1/ })).toBeUndefined()
+  await band.unmount()
+  await pane.unmount()
+})
+
 
 for (const language of ['en', 'es'] as const) {
   test(`loaded framework reference is visible per phase (${language})`, async ($, on) => {
@@ -1885,3 +1921,82 @@ test('phase action queues like typed text while the agent is busy; active change
   expect(await pane.find({ type: 'Button', key: 'phase-action' })).toBeUndefined()
   await pane.unmount()
 })
+
+
+const REPORTS_ROOT = '/projects'
+const reportSource = (slug = 'acme') => ({
+  path: `${REPORTS_ROOT}/${slug}/mcp/ui_state.json`,
+  env: { DRYSTONE_PROJECTS_DIR: REPORTS_ROOT, DRYSTONE_PROJECT: slug },
+})
+const listed = (name: string, kind: 'file' | 'dir' = 'file') => ({
+  name, kind, size: 1, mtimeMs: 0, isLink: false,
+})
+const processExit = (exitCode: number) => ({
+  exitCode, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false,
+})
+
+for (const language of ['en', 'es'] as const) {
+  const label = language === 'es' ? 'Abrir último informe' : 'Open last report'
+  const failed = language === 'es' ? 'No se pudo abrir el último informe.' : 'Could not open the last report.'
+
+  test(`open last report shows only with a report and runs the CLI by argument (${language})`, async ($, on) => {
+    let entries: ReturnType<typeof listed>[] = []
+    const folders: string[] = []
+    const runs: { argv: readonly string[] }[] = []
+    on('fs.list', (_, e) => { folders.push(e.path); return { value: entries } })
+    on('process.run', (_, e) => { runs.push(e); return { value: processExit(0) } })
+    const seen = world(on, JSON.stringify(navigationState(language)), {}, reportSource())
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    expect(await pane.find({ type: 'Button', key: 'open-last-report' })).toBeUndefined()
+    entries = [listed('notes.txt'), listed('folder.html', 'dir')]
+    await seen.clock.advance(3000)
+    expect(await pane.find({ type: 'Button', key: 'open-last-report' })).toBeUndefined()
+    entries = [listed('report-2026-12-17-iam.html')]
+    await seen.clock.advance(3000)
+    expect((await pane.find({ type: 'Button', key: 'open-last-report' }))?.props.label).toBe(label)
+    expect(folders).toContain(`${REPORTS_ROOT}/acme/reports`)
+    await pane.press({ key: 'open-last-report' })
+    expect(runs.map(run => run.argv)).toEqual([[
+      'drystone', 'project', 'reports', 'acme', '--latest', '--projects-dir', REPORTS_ROOT,
+    ]])
+    expect(seen.toasts).toEqual([])
+    await pane.unmount()
+  })
+
+  test(`open last report toasts when the CLI fails or cannot start (${language})`, async ($, on) => {
+    let refuse = false
+    on('fs.list', () => ({ value: [listed('report.html')] }))
+    on('process.run', () => (refuse ? { deny: 'cannot start' } : { value: processExit(1) }))
+    const seen = world(on, JSON.stringify(navigationState(language)), {}, reportSource())
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    await pane.press({ key: 'open-last-report' })
+    refuse = true
+    await pane.press({ key: 'open-last-report' })
+    expect(seen.toasts).toEqual([
+      { text: failed, timeoutMs: 8000 },
+      { text: failed, timeoutMs: 8000 },
+    ])
+    await pane.unmount()
+  })
+}
+
+
+for (const language of ['en', 'es'] as const) {
+  test(`open last report needs the host projects folder; without it there is no button (${language})`, async ($, on) => {
+    on('fs.list', () => ({ value: [listed('report.html')] }))
+    const runs: unknown[] = []
+    on('process.run', (_, e) => { runs.push(e); return { value: processExit(0) } })
+    // No DRYSTONE_PROJECTS_DIR: the panel cannot name the folder the CLI must read.
+    const seen = world(on, JSON.stringify(navigationState(language)), {}, {
+      path: `${CWD}/mcp/ui_state.json`, env: { DRYSTONE_PROJECT: 'acme' },
+    })
+    await $.session.start({ cwd: CWD, surface: 'terminal', isInteractive: true })
+    const pane = await $.ui.mount({ ...PANE, surface: 'terminal' })
+    expect(await pane.find({ type: 'Button', key: 'open-last-report' })).toBeUndefined()
+    expect(runs).toEqual([])
+    expect(seen.toasts).toEqual([])
+    await pane.unmount()
+  })
+}

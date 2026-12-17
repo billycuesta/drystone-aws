@@ -18,7 +18,7 @@ from tests.mcp.test_ecs_workload_roles import (
 from tests.mcp.test_ecs_workload_roles import (
     KEY as TASKS,
 )
-from tests.mcp.test_reading import NOW, call_server_tool, make_project, save_full_snapshot
+from tests.mcp.test_reading import NOW, call_server_tool, make_project, save_full_snapshot, unalias
 from tests.mcp.test_workload_inventory import data_rows, pages
 from tests.mcp.test_workload_roles import (
     AUTH,
@@ -37,6 +37,13 @@ from tests.mcp.test_workload_roles import (
 from tests.mcp.test_workload_roles import (
     KEY as LAMBDA,
 )
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts",):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 @pytest.mark.parametrize("language", ["en", "es"])
@@ -86,10 +93,10 @@ def test_6_3_pages_cited_role_assignments_from_5_7(tmp_path, language):
     )
     start_phase(directory, "phase-1")
     server = build_server(project.slug, base=tmp_path)
-    script = call_server_tool(server, "phase_start", phase_id=6)
+    script = read_call(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.3", **kwargs)
+        return read_call(server, "phase_facts", item_id="6.3", **kwargs)
 
     report = pages(read)
     first, detail = report[0], "\n".join(report[1:])
@@ -137,7 +144,7 @@ def test_6_3_pages_cited_role_assignments_from_5_7(tmp_path, language):
             if value.startswith("arn:")
         }
 
-    _, base, _ = read_roles(tmp_path, project.slug)
+    _, base, _ = read_roles(tmp_path, project.slug, detail=True)
     expected = {}
     for row in base:
         if row.get("assignment") == "observed":
@@ -192,7 +199,7 @@ def test_6_3_does_not_infer_assignments_from_an_unlinked_legacy_snapshot(tmp_pat
     directory = create_project(project, base=tmp_path)
     save_full_snapshot(directory, project, [functions(REGION, function(REGION, "full-only"))])
     server = build_server(project.slug, base=tmp_path)
-    report = pages(lambda **args: call_server_tool(server, "phase_facts", item_id="6.3", **args))
+    report = pages(lambda **args: read_call(server, "phase_facts", item_id="6.3", **args))
     assert "No inventory is linked to the current full snapshot." in report[0]
     assert "0 workloads with a role, 0 distinct roles, 0 shared roles" in report[0]
     assert all("full-only" not in page and ROLE_ARN not in page for page in report)

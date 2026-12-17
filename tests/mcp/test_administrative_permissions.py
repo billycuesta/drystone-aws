@@ -103,7 +103,7 @@ def started_project(base, authorization, *, org_context=None, limits=None, compl
 def read_admin(base, slug, tokens):
     parts, page, total = [], 1, 1
     while page <= total:
-        output = call_tool(base, slug, "phase_facts", item_id="5.1", page=page)
+        output = call_tool(base, slug, "phase_facts", item_id="5.1", page=page, detail=True)
         assert output.startswith(f"Page {page} of "), output
         assert len(output) <= 4096
         payload, *footer = evidence_footer(output)
@@ -291,7 +291,9 @@ def test_boundary_block_is_not_absent_grant_and_cites_its_saved_policy(tmp_path)
     assert other_request["grant_observation"] == "no grant observed"
     assert other_request["matching_grants"] == []
     assert other_request["status"] != "explicitly denied"
-    text, *footer = evidence_footer(call_tool(tmp_path, slug, "read_evidence", fact=FACT))
+    text, *footer = evidence_footer(
+        call_tool(tmp_path, slug, "read_evidence", fact=FACT, detail=True)
+    )
     assert BOUNDARY in text and ADMIN in text
     assert set(footer) == tokens
 

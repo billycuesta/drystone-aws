@@ -102,8 +102,9 @@ def _page_count(call):
     return int(re.match(r"Page 1 of (\d+)\n", call("phase_facts", item_id=POINT))[1])
 
 
-def _fact(call, **filters):
-    pages = list(_pages(call, "phase_facts", item_id=POINT, **filters))
+def _fact(call, detail=None, **filters):
+    detail = bool(filters) if detail is None else detail
+    pages = list(_pages(call, "phase_facts", item_id=POINT, detail=detail, **filters))
     assert all(body.startswith("Item 5.9 | Evidence status and facts\n") for body, _ in pages)
     return _join_fact(
         part
@@ -121,7 +122,7 @@ def test_large_shared_policy_fits_in_a_few_pages(tmp_path, language):
     assert max(five, nine) <= 8
     assert 0 <= nine - five <= 2
     for count, call in ((5, smaller), (9, larger)):
-        fact, summary = _fact(call)
+        fact, summary = _fact(call, detail=True)
         payload = json.dumps(fact)
         assert all(pattern not in payload for pattern in UNRELATED)
         routes = count + 1
@@ -191,7 +192,7 @@ def test_shared_statement_appears_exactly_once(tmp_path):
 @pytest.mark.parametrize("language", ["en", "es"])
 def test_filters_include_only_the_referenced_statements_and_routes(tmp_path, language):
     call = _large_review(tmp_path, language, 5)
-    fact, _ = _fact(call)
+    fact, _ = _fact(call, detail=True)
     (policy,) = fact["matching_statements"]
     logging, detection = policy["statements"]
     assert (logging["statement"], detection["statement"]) == (1, 2)
@@ -256,7 +257,7 @@ def test_policy_index_distinguishes_owners_and_keeps_coverage_gaps(tmp_path):
         ],
     )
     call = _open(tmp_path, "en", auth, [{"Arn": POLICY, "Document": {"Statement": [_allow("*")]}}])
-    fact, summary = _fact(call)
+    fact, summary = _fact(call, detail=True)
     assert "Totals: identities=2 | policies=5 | signals=6 | row gaps=2 | coverage gaps=0" in summary
     assert fact["coverage"] == "partial"
     assert [

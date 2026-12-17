@@ -184,6 +184,140 @@ class ItemCommentBlock(_Block):
     citations: tuple[ShortText, ...] = Field(default=(), max_length=20)
 
 
+Tone = Literal["danger", "warning", "ok", "neutral"]
+
+
+class ToneCell(_Block):
+    """A readable-table cell shown as a pill. The text is plain; the tone only picks the colour."""
+
+    text: Cell
+    tone: Tone
+
+
+class ReadableTableBlock(_Block):
+    """A table Drystone builds from an item's saved facts. Not in ReportBlock: never requested."""
+
+    type: Literal["readable_table"]
+    item: ShortText
+    caption: ShortText
+    headers: tuple[ShortText, ...] = Field(min_length=1, max_length=500)
+    rows: tuple[tuple[Cell | ToneCell, ...], ...] = Field(max_length=5000)
+    total: int = Field(ge=0, le=1_000_000)
+
+    @model_validator(mode="after")
+    def rows_match_headers(self) -> "ReadableTableBlock":
+        width = len(self.headers)
+        if any(len(row) != width for row in self.rows):
+            raise ValueError("every row must have one cell per header")
+        if self.total < len(self.rows):
+            raise ValueError("total must not be less than the rows shown")
+        return self
+
+
+class ReadableNoteBlock(_Block):
+    """Drystone's note for an item with nothing to tabulate. Not in ReportBlock: never requested."""
+
+    type: Literal["readable_note"]
+    item: ShortText
+
+
+ReadableBlock = ReadableTableBlock | ReadableNoteBlock
+
+
+# The executive summary: four fixed parts the assistant writes as prose, checked here. Drystone
+# sets the risk level from the scope; each main finding names the highlights it rests on.
+SUMMARY_ASSESSMENT_CHARS = 400
+SUMMARY_FINDINGS_MAX = 6
+SUMMARY_FINDING_CHARS = 140
+SUMMARY_RECOMMENDATIONS_CHARS = 400
+SUMMARY_CLOSING_CHARS = 300
+RiskLevel = Literal["high", "moderate", "low"]
+ProseText = Annotated[str, AfterValidator(_required)]
+
+
+def _within(text: str | None, limit: int, part: str) -> None:
+    if text is not None and len(text) > limit:
+        raise ValueError(f"the executive summary {part} is longer than {limit} characters")
+
+
+class SummaryFindingRequest(_Block):
+    """One main finding the assistant words: the highlight ids it rests on, and its text."""
+
+    highlights: tuple[ShortText, ...] = Field(default=(), max_length=50)
+    text: ProseText
+
+    @model_validator(mode="after")
+    def within_limits(self) -> "SummaryFindingRequest":
+        if not self.highlights:
+            raise ValueError("a main finding must name at least one highlight id")
+        _within(self.text, SUMMARY_FINDING_CHARS, "finding")
+        return self
+
+
+class ExecutiveSummaryRequest(_Block):
+    """The assistant's executive summary: assessment, main findings, recommendations, closing."""
+
+    type: Literal["executive_summary"]
+    assessment: ProseText | None = None
+    findings: tuple[SummaryFindingRequest, ...] = Field(default=(), max_length=50)
+    recommendations: ProseText | None = None
+    closing: ProseText | None = None
+
+    @model_validator(mode="after")
+    def within_limits(self) -> "ExecutiveSummaryRequest":
+        if len(self.findings) > SUMMARY_FINDINGS_MAX:
+            raise ValueError(f"the executive summary has more than {SUMMARY_FINDINGS_MAX} findings")
+        _within(self.assessment, SUMMARY_ASSESSMENT_CHARS, "assessment")
+        _within(self.recommendations, SUMMARY_RECOMMENDATIONS_CHARS, "recommendations")
+        _within(self.closing, SUMMARY_CLOSING_CHARS, "closing")
+        return self
+
+
+_SUMMARY_REQUEST = TypeAdapter(ExecutiveSummaryRequest)
+
+
+def parse_summary_request(raw: object) -> ExecutiveSummaryRequest:
+    """Validate the assistant's executive summary; a bad one rejects the whole report."""
+    try:
+        return _SUMMARY_REQUEST.validate_python(raw)
+    except ValidationError as exc:
+        reason = exc.errors()[0]["msg"]
+        raise ReportError(f"invalid report block: {reason}") from exc
+
+
+class SummaryFindingLine(_Block):
+    """A main finding as shown. Its highlight ids are kept for the sidecar, never rendered."""
+
+    text: ProseText
+    highlights: tuple[ShortText, ...] = Field(min_length=1, max_length=50)
+
+
+class ExecutiveSummaryBlock(_Block):
+    """The executive summary of an on-demand report, built by Drystone from the request.
+
+    Four parts in order: the assessment, the main findings under a fixed heading, the
+    recommendations, then the closing after the risk level. With no highlights in the scope it
+    has only the assessment and the closing; Drystone shows its own sentence instead of findings.
+    """
+
+    type: Literal["executive_summary"]
+    assessment: ProseText
+    findings: tuple[SummaryFindingLine, ...] = Field(default=(), max_length=SUMMARY_FINDINGS_MAX)
+    recommendations: ProseText | None = None
+    closing: ProseText
+    risk: RiskLevel
+    empty: bool = False
+
+    @model_validator(mode="after")
+    def parts_match_the_scope(self) -> "ExecutiveSummaryBlock":
+        if self.empty:
+            if self.findings or self.recommendations is not None:
+                raise ValueError("an executive summary without highlights has no findings")
+        elif not self.findings or self.recommendations is None:
+            raise ValueError("the executive summary needs its main findings and recommendations")
+        return self
+
+
 ReportBlock = Annotated[
     TitleBlock
     | ParagraphBlock
@@ -197,7 +331,8 @@ ReportBlock = Annotated[
     | NoticeBlock
     | EvidenceBlock
     | LimitsBlock
-    | ItemCommentBlock,
+    | ItemCommentBlock
+    | ExecutiveSummaryBlock,
     Field(discriminator="type"),
 ]
 

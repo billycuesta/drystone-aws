@@ -10,7 +10,14 @@ from drystone.mcp.server import build_server
 from drystone.phases.loader import get_item_title, get_phase
 from drystone.phases.progress import start_phase
 from drystone.project.store import create_project
-from tests.mcp.test_reading import NOW, call_server_tool, entry, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    NOW,
+    call_server_tool,
+    entry,
+    make_project,
+    save_full_snapshot,
+    unalias,
+)
 from tests.mcp.test_scribe_extract import _archive, _backend
 from tests.mcp.test_workload_inventory import data_rows, pages
 
@@ -102,10 +109,10 @@ def review(tmp_path, language, entries, *, mode="linked", full=()):
     server = build_server(project.slug, base=tmp_path)
 
     def tool(name, **kwargs):
-        return call_server_tool(server, name, **kwargs)
+        return unalias(call_server_tool(server, name, **kwargs))
 
     def read(**kwargs):
-        return tool("phase_facts", item_id=ITEM, **kwargs)
+        return tool("phase_facts", item_id=ITEM, detail=True, **kwargs)
 
     return directory, inv, tool, read
 

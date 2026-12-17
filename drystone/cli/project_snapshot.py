@@ -141,9 +141,9 @@ def revalidate_snapshot(directory, phases, current_snapshot_view):
     return apply_new_snapshot(directory, phases=phases, current_snapshot_view=current_snapshot_view)
 
 
-def retry_snapshot_step(directory, full_name, context, *, progress=None):
-    """Collect and seal a failed-collector complement."""
-    return retry_snapshot(directory, full_name, context, progress=progress)
+def retry_snapshot_step(directory, full_name, context, *, progress=None, pairs=None):
+    """Collect and seal a failed-collector complement, limited to `pairs` when given."""
+    return retry_snapshot(directory, full_name, context, progress=progress, pairs=pairs)
 
 
 def has_retryable_failures(project_directory, *, current_snapshot_view=_UNSET) -> bool:

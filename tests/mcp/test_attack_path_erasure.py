@@ -20,12 +20,12 @@ def test_erasure_candidate_and_deny_near_miss(tmp_path, language):
     _, _, tool, _ = review(
         tmp_path, language, [entry("iam/authorization_details", "global", auth(user))]
     )
-    page = tool("phase_facts", item_id="8.7", page=2, identity=user["Arn"])
+    page = tool("phase_facts", detail=True, item_id="8.7", page=2, identity=user["Arn"])
     assert "cloudtrail:StopLogging" in page and "confirmable=false" in page
     assert "[[evidence:" in page
     assert ("deduced" if language == "en" else "deducido") in page
     assert "cloudtrail:StopLogging" not in tool(
-        "phase_facts", item_id="8.7", page=2, identity="other"
+        "phase_facts", detail=True, item_id="8.7", page=2, identity="other"
     )
     user["UserPolicyList"][0]["PolicyDocument"]["Statement"].append(
         {"Effect": "Deny", "Action": "cloudtrail:StopLogging", "Resource": "*"}
@@ -33,7 +33,7 @@ def test_erasure_candidate_and_deny_near_miss(tmp_path, language):
     _, _, other, _ = review(
         tmp_path / "deny", language, [entry("iam/authorization_details", "global", auth(user))]
     )
-    assert "confirmable=false" not in other("phase_facts", item_id="8.7", page=2)
+    assert "confirmable=false" not in other("phase_facts", detail=True, item_id="8.7", page=2)
 
 
 @pytest.mark.parametrize("language", ["en", "es"])
@@ -54,12 +54,14 @@ def test_network_persistence_is_deduced_and_filters_are_exact(tmp_path, language
     _, _, tool, _ = review(
         tmp_path, language, [entry("iam/authorization_details", "global", auth(user))]
     )
-    summary = tool("phase_facts", item_id="8.7", resource_type="persistence")
+    summary = tool("phase_facts", detail=True, item_id="8.7", resource_type="persistence")
     assert "6" in summary and "3" in summary and "[[evidence:" in summary
-    page = tool("phase_facts", item_id="8.7", page=2, resource_type="persistence")
+    page = tool("phase_facts", detail=True, item_id="8.7", page=2, resource_type="persistence")
     assert "control:network" in page and "confirmable=false" in page
     assert "cloudtrail:StopLogging" not in page
     assert "control:network" not in tool(
-        "phase_facts", item_id="8.7", page=2, resources=["control:logging"]
+        "phase_facts", detail=True, item_id="8.7", page=2, resources=["control:logging"]
     )
-    assert "control:network" not in tool("phase_facts", item_id="8.7", page=2, region="us-east-1")
+    assert "control:network" not in tool(
+        "phase_facts", detail=True, item_id="8.7", page=2, region="us-east-1"
+    )

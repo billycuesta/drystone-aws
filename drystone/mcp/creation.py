@@ -9,7 +9,7 @@ from typing import Annotated, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.resolve import Elicit, ElicitationResult, Resolve
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from drystone.ai.safety import credential_gate, untrusted_block
 from drystone.cli import actions
@@ -18,8 +18,10 @@ from drystone.mcp.confirm import (
     ask_confirmation,
     confirmation_reference,
     confirmation_value,
+    explicitly_authorized,
     non_acceptance_message,
     protect_confirmation,
+    unauthorized_message,
 )
 from drystone.mcp.i18n import engine_text
 from drystone.project.models import FRAMEWORKS, ProjectModel, resolve_project_language
@@ -42,6 +44,29 @@ class _AcceptProject(BaseModel):
 class _SpanishAcceptProject(_AcceptProject):
     decision: Literal["accept", "decline"] = Field(default="decline", title="Decisión")
     reference: str = Field(title="Referencia")
+
+
+def _creation_reference(slug: str, name: str, project: ProjectModel) -> str:
+    # The timestamps are not part of the decision and change on a stateless retry.
+    return confirmation_reference(
+        "project_create",
+        slug,
+        name,
+        project.account_id,
+        project.partition,
+        project.profile,
+        project.framework,
+    )
+
+
+def _prefilled_form(base: type[_AcceptProject], reference: str) -> type[_AcceptProject]:
+    """Pre-fill the displayed reference so the auditor only has to choose accept."""
+    title = base.model_fields["reference"].title
+    return create_model(
+        base.__name__,
+        __base__=base,
+        reference=(str, Field(default=reference, title=title)),
+    )
 
 
 def _profiles() -> list[str] | None:
@@ -122,33 +147,24 @@ def register_creation_tools(
         safe_name = safe_field(name)
         # Don't echo a transformed copy of redacted material from the supplied name.
         safe_slug = safe_field(slug) if safe_name == name else "[redacted]"
-        # The timestamps are not part of the decision and change on a stateless retry.
-        reference = confirmation_reference(
-            "project_create",
-            slug,
-            name,
-            project.account_id,
-            project.partition,
-            project.profile,
-            project.framework,
-        )
+        reference = _creation_reference(slug, name, project)
         profile_label = confirmation_value(safe_field(project.profile))[1:-1]
         language = resolve_project_language(project.language)
         message = "\n".join(
             (
-                f"{engine_text('creation.partition', language)}: {safe_field(project.partition)}",
-                f"{engine_text('creation.framework', language)}: {project.framework}",
-                f"{engine_text('reference', language)}: {reference}",
+                # Account and profile lead, so they show before any long name in the dialog.
                 engine_text(
                     "creation.question", language, account=project.account_id, profile=profile_label
                 ),
+                f"{engine_text('creation.partition', language)}: {safe_field(project.partition)}",
+                f"{engine_text('creation.framework', language)}: {project.framework}",
+                f"{engine_text('reference', language)}: {reference}",
                 f"{engine_text('creation.name', language)}: {confirmation_value(safe_name)}",
                 f"{engine_text('creation.slug', language)}: {safe_slug}",
             )
         )
-        return ask_confirmation(
-            message, _SpanishAcceptProject if language == "es" else _AcceptProject
-        )
+        base = _SpanishAcceptProject if language == "es" else _AcceptProject
+        return ask_confirmation(message, _prefilled_form(base, reference))
 
     def create(project: ProjectModel) -> str:
         if target.exists() or target.is_symlink():
@@ -172,26 +188,8 @@ def register_creation_tools(
         approval = accepted_reply(reply)
         if isinstance(project, str):
             result = project
-        elif (
-            approval is None
-            or approval.decision != "accept"
-            or "decision" not in approval.model_fields_set
-            or approval.reference
-            != confirmation_reference(
-                "project_create",
-                slug,
-                name,
-                project.account_id,
-                project.partition,
-                project.profile,
-                project.framework,
-            )
-        ):
-            result = (
-                non_acceptance_message(reply)
-                if approval is None
-                else "requires auditor confirmation"
-            )
+        elif not explicitly_authorized(approval, _creation_reference(slug, name, project)):
+            result = non_acceptance_message(reply) if approval is None else unauthorized_message()
         else:
             try:
                 result = create(project)

@@ -7,7 +7,14 @@ from drystone.logbook.store import read_logbook
 from drystone.mcp.server import build_server
 from drystone.phases.progress import start_phase
 from drystone.project.store import create_project
-from tests.mcp.test_reading import NOW, call_server_tool, entry, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    NOW,
+    call_server_tool,
+    clean_read,
+    entry,
+    make_project,
+    save_full_snapshot,
+)
 from tests.mcp.test_workload_inventory import data_rows, pages
 from tests.mcp.test_workload_roles import EC2, EMPTY, REGION, instance, instances
 
@@ -90,7 +97,9 @@ def test_6_6_pages_provenance_repository_controls_and_only_reported_patches(tmp_
     assert ("días" if es else "days") in script.split("6.6 |", 1)[1].split("6.7 |", 1)[0]
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.6", **kwargs)
+        return clean_read(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.6", **kwargs)
+        )
 
     report = pages(read)
     first, detail = report[0], "\n".join(report[1:])
@@ -195,7 +204,7 @@ def test_6_6_does_not_infer_patches_or_visibility_from_missing_evidence(tmp_path
         records.append(entry(IMAGES, REGION, None, status=CollectionStatus.error))
     save_full_snapshot(directory, project, records, inventory_snapshot=linked)
     server = build_server(project.slug, base=tmp_path)
-    first = call_server_tool(server, "phase_facts", item_id="6.6")
+    first = call_server_tool(server, "phase_facts", detail=True, item_id="6.6")
     assert "Patch status is not available in saved evidence" in first
     assert "patch status: patched" not in first.lower()
     assert "not visible" not in first
@@ -224,7 +233,7 @@ def test_6_6_distinguishes_uncollected_inventory_from_inventory_without_image_id
     server = build_server(project.slug, base=tmp_path)
 
     def read(region):
-        return call_server_tool(server, "phase_facts", item_id="6.6", region=region)
+        return call_server_tool(server, "phase_facts", detail=True, item_id="6.6", region=region)
 
     missing = (
         "procedencia de imágenes no disponible: no se recopiló el inventario de instancias"

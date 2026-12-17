@@ -84,6 +84,79 @@ def test_retry_refuses_when_only_non_retry_worthy_gaps_remain(confirmed, monkeyp
     assert store.latest() == full_job
 
 
+def test_status_shows_confirmed_regions(confirmed):
+    _, _, _, server = confirmed
+    status = call_capture(server, "snapshot_status")
+    assert "Confirmed regions: us-west-2" in status
+
+
+def test_repeated_gap_with_the_same_cause_is_not_retryable(confirmed, monkeypatch):
+    _, _, _, server = confirmed
+    calls = []
+    error = CollectionStatus.error
+    install_collectors(
+        monkeypatch,
+        (
+            RegionalCollector("internal", [error, error], calls, code="InternalError"),
+            RegionalCollector("flaky", [error, CollectionStatus.collected], calls, code="Boom"),
+        ),
+    )
+    call_capture(server, "snapshot_full")
+    status = call_capture(server, "snapshot_status")
+    assert "Retryable failures: 2" in status
+
+    assert call_capture(server, "snapshot_retry").startswith("Retry job started:")
+    status = call_capture(server, "snapshot_status")
+    assert "Recovered (1):\n  test/flaky (us-west-2)" in status
+    details = status.split("Current snapshot gaps", 1)[1]
+    internal = next(line for line in details.splitlines() if "(test/internal)" in line)
+    assert internal.endswith("same cause on two attempts; retry will not help")
+    assert "Retryable failures: 0" in status
+    assert "retry may help" not in status
+
+    refused_after = len(calls)
+    assert (
+        call_capture(server, "snapshot_retry") == "No collection gaps that a retry can help with."
+    )
+    assert len(calls) == refused_after
+
+
+def test_retry_relaunches_only_retryable_gaps(confirmed, monkeypatch):
+    _, _, _, server = confirmed
+    calls = []
+    error = CollectionStatus.error
+    denied = CollectionStatus.access_denied
+    install_collectors(
+        monkeypatch,
+        (
+            RegionalCollector("internal", [error, error, error], calls, code="InternalError"),
+            RegionalCollector("flaky", [error, denied, denied], calls),
+        ),
+    )
+    call_capture(server, "snapshot_full")
+    calls.clear()
+
+    assert call_capture(server, "snapshot_retry").startswith("Retry job started:")
+    assert sorted(calls) == [("flaky", "us-west-2"), ("internal", "us-west-2")]
+    status = call_capture(server, "snapshot_status")
+    details = status.split("Current snapshot gaps", 1)[1]
+    internal = next(line for line in details.splitlines() if "(test/internal)" in line)
+    assert internal.endswith("same cause on two attempts; retry will not help")
+
+    calls.clear()
+    assert call_capture(server, "snapshot_retry").startswith("Retry job started:")
+    assert calls == [("flaky", "us-west-2")]
+    status = call_capture(server, "snapshot_status")
+    assert "test/flaky (us-west-2): access_denied" in status
+    assert "Retryable failures: 0" in status
+
+    calls.clear()
+    assert (
+        call_capture(server, "snapshot_retry") == "No collection gaps that a retry can help with."
+    )
+    assert calls == []
+
+
 def test_retry_seals_only_failed_collectors_and_reports_recovery(confirmed, monkeypatch):
     project, directory, session, server = confirmed
     calls = []

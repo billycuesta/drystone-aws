@@ -26,6 +26,11 @@ class Launch:
     config: dict
 
 
+def pending_config_path(root: Path, slug: str) -> Path:
+    """Return the config of a launch made before its project directory existed."""
+    return root / f".drystone-mcp-{slug}.json"
+
+
 def _new_slug(name: str) -> str:
     try:
         return slugify(name)
@@ -51,7 +56,7 @@ def build_launch(
         target = root / slug
         if target.exists() or target.is_symlink():
             raise ProjectError(f"Project {slug!r} already exists")
-        config_path = root / f".drystone-mcp-{slug}.json"
+        config_path = pending_config_path(root, slug)
         pending_args = ["--pending", f"--name={name}"]
     else:
         directory = project_dir(slug, base=base).absolute()

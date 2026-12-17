@@ -8,7 +8,14 @@ from drystone.mcp.server import build_server
 from drystone.phases.progress import start_phase
 from drystone.project.store import create_project
 from tests.mcp.test_ecs_workload_roles import arn, cluster, definition, definitions, ecs, task
-from tests.mcp.test_reading import NOW, call_server_tool, entry, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    NOW,
+    call_server_tool,
+    entry,
+    make_project,
+    save_full_snapshot,
+    unalias,
+)
 from tests.mcp.test_workload_roles import (
     EMPTY,
     REGION,
@@ -23,6 +30,13 @@ EC2 = "inventory/ec2_instances"
 LAMBDA = "inventory/lambda_functions"
 TASKS = "ecs/tasks"
 TEMPLATES = "ec2/launch_templates"
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts",):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 def pages(read, **filters):
@@ -141,11 +155,11 @@ def test_6_1_opens_and_pages_cited_workload_inventory(tmp_path, language):
     )
     start_phase(directory, "phase-1")
     server = build_server(project.slug, base=tmp_path)
-    script = call_server_tool(server, "phase_start", phase_id=6)
+    script = read_call(server, "phase_start", phase_id=6)
     assert ("Inventario de cargas de trabajo" if es else "Workload inventory") in script
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.1", **kwargs)
+        return unalias(read_call(server, "phase_facts", item_id="6.1", **kwargs))
 
     report = pages(read)
     first = report[0]
@@ -179,7 +193,7 @@ def test_6_1_opens_and_pages_cited_workload_inventory(tmp_path, language):
         f"{lambda_label} | {REGION} | {unknown} | {name} | [[evidence:{linked}/{LAMBDA}@{REGION}]]"
         for name in ("a-new", "legacy-function", "z-old")
     ]
-    _, roles, _ = read_roles(tmp_path, project.slug)
+    _, roles, _ = read_roles(tmp_path, project.slug, detail=True)
     observed = {
         r["task_arn"]: r["observed_state"] for r in roles if r.get("observation") == "ecs_task"
     }
@@ -249,8 +263,8 @@ def test_6_1_counts_legacy_only_and_does_not_infer_signals(tmp_path):
     )
     start_phase(directory, "phase-1")
     server = build_server(project.slug, base=tmp_path)
-    call_server_tool(server, "phase_start", phase_id=6)
-    report = pages(lambda **args: call_server_tool(server, "phase_facts", **args))
+    read_call(server, "phase_start", phase_id=6)
+    report = pages(lambda **args: read_call(server, "phase_facts", **args))
     assert "By type: EC2 instance=2, Lambda function=1, ECS task=0" in report[0]
     assert (
         "Stopped instance=0, Function last modified=0, Cluster with no running or pending tasks=0"
@@ -280,9 +294,9 @@ def test_6_7_declares_legacy_snapshot_without_coverage(tmp_path, language):
     )
     start_phase(directory, "phase-1")
     server = build_server(project.slug, base=tmp_path)
-    call_server_tool(server, "phase_start", phase_id=6)
+    read_call(server, "phase_start", phase_id=6)
     report = pages(
-        lambda **args: call_server_tool(server, "phase_facts", item_id="6.7", **args),
+        lambda **args: read_call(server, "phase_facts", item_id="6.7", **args),
     )
     assert ("Brecha de cobertura" if language == "es" else "Coverage gap") in report[0]
     assert f"[[evidence:{full}/{status_key}@{REGION}]]" in "\n".join(report)
@@ -382,14 +396,14 @@ def test_6_7_renders_cited_scan_coverage_and_proposes_gaps(tmp_path, language, m
     full = save_full_snapshot(directory, project, sources, inventory_snapshot=linked)
     start_phase(directory, "phase-1")
     server = build_server(project.slug, base=tmp_path)
-    script = call_server_tool(server, "phase_start", phase_id=6)
+    script = read_call(server, "phase_start", phase_id=6)
     script_item = script.split("6.7 |", 1)[1].split("6.8 |", 1)[0]
     assert "phase_facts" in script_item
     assert "Later evidence" not in script_item and "Se añadirán" not in script_item
-    call_server_tool(server, "phase_start", phase_id=6)
+    read_call(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.7", **kwargs)
+        return unalias(read_call(server, "phase_facts", item_id="6.7", **kwargs))
 
     report = pages(read)
     body = "\n".join(report[1:])

@@ -352,8 +352,8 @@ def test_only_markers_reach_snapshot_logs_and_model(
     server = build_server(project.slug, base=tmp_path)
     call_server_tool(server, "phase_start", phase_id=1)
     script = call_server_tool(server, "phase_start", phase_id=7)
-    first = call_server_tool(server, "phase_facts", item_id="7.7")
-    details = call_server_tool(server, "phase_facts", item_id="7.7", page=2)
+    first = call_server_tool(server, "phase_facts", detail=True, item_id="7.7")
+    details = call_server_tool(server, "phase_facts", detail=True, item_id="7.7", page=2)
     assert (
         "Resumen: 1 marcador coincide" if language == "es" else "Summary: 1 marker matches"
     ) in first

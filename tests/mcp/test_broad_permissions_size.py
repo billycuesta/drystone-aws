@@ -73,6 +73,12 @@ def _open(base, language, statements):
     return call, tokens
 
 
+def _named_fact(named):
+    fact = json.loads("".join(body for body, _ in named))
+    fact.pop("name_disclosure", None)  # Only the detail-mode notice, not part of the fact.
+    return fact
+
+
 def _item_fact(pages):
     return json.loads(
         "".join(
@@ -100,10 +106,10 @@ def test_large_managed_policy_fits_in_a_few_pages(tmp_path, language):
     print(f"{language}: 5.3 = {total} pages")
     assert total <= 4
 
-    pages = list(_pages(call, "phase_facts", item_id="5.3"))
-    named = list(_pages(call, "read_evidence", fact=FACT))
+    pages = list(_pages(call, "phase_facts", item_id="5.3", detail=True))
+    named = list(_pages(call, "read_evidence", fact=FACT, detail=True))
     fact = _item_fact(pages)
-    detail = json.loads("".join(body for body, _ in named))
+    detail = _named_fact(named)
     assert all(set(footer) == set(tokens.values()) for _, footer in [*pages, *named])
     assert detail["action_compaction_note"] == NOTES[language]
     assert "action_compaction_note" not in fact
@@ -174,7 +180,7 @@ def test_large_managed_policy_fits_in_a_few_pages(tmp_path, language):
         "policies": [summary],
     }
     for filters in ({"identity": "role/reporter"}, {"policy": AWS_POLICY}):
-        filtered = list(_pages(call, "phase_facts", item_id="5.3", **filters))
+        filtered = list(_pages(call, "phase_facts", item_id="5.3", detail=True, **filters))
         identity = "identity" in filters
         sources = set(tokens.values()) if identity else {tokens[MANAGED]}
         selected = "".join(body.split("\n", 1)[1] for body, _ in filtered)
@@ -192,12 +198,12 @@ def test_large_managed_policy_fits_in_a_few_pages(tmp_path, language):
 @pytest.mark.parametrize("language", ["en", "es"])
 def test_no_note_without_counted_actions(tmp_path, language):
     call, _ = _open(tmp_path, language, [STATEMENTS[2], _allow(WILDCARDS, REPORT)])
-    pages = list(_pages(call, "phase_facts", item_id="5.3"))
-    named = list(_pages(call, "read_evidence", fact=FACT))
-    filtered = list(_pages(call, "phase_facts", item_id="5.3", policy=AWS_POLICY))
+    pages = list(_pages(call, "phase_facts", item_id="5.3", detail=True))
+    named = list(_pages(call, "read_evidence", fact=FACT, detail=True))
+    filtered = list(_pages(call, "phase_facts", item_id="5.3", detail=True, policy=AWS_POLICY))
     fact = _item_fact(pages)
     assert "action_compaction_note" not in fact
-    detail = json.loads("".join(body for body, _ in named))
+    detail = _named_fact(named)
     (policy,) = detail["policies"]
     assert policy["allows"][1]["action_scope"] == _actions(WILDCARDS, 0)
     assert {k: v for k, v in fact.items() if k != "aws_managed_summary_note"} == {
@@ -225,11 +231,11 @@ def test_named_fact_keeps_exclusions_across_many_pages(tmp_path):
         {"Effect": "Deny", "NotAction": EXCLUDED_ACTIONS, "Resource": "*"},
     ]
     call, tokens = _open(tmp_path, "en", statements)
-    named = list(_pages(call, "read_evidence", fact=FACT))
+    named = list(_pages(call, "read_evidence", fact=FACT, detail=True))
     assert len(named) > 4
     assert all(set(footer) == set(tokens.values()) for _, footer in named)
-    fact = json.loads("".join(body for body, _ in named))
-    item = _item_fact(_pages(call, "phase_facts", item_id="5.3"))
+    fact = _named_fact(named)
+    item = _item_fact(_pages(call, "phase_facts", item_id="5.3", detail=True))
     (policy,) = fact["policies"]
     assert {k: v for k, v in item.items() if k != "aws_managed_summary_note"} == {
         **{k: v for k, v in fact.items() if k != "action_compaction_note"},

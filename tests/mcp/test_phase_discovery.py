@@ -12,7 +12,7 @@ from drystone.mcp.server import build_server
 from drystone.phases import loader
 from drystone.phases.progress import close_phase, start_phase
 from drystone.project.store import create_project, load_project
-from tests.mcp.test_confirm import AUDITOR_REFUSAL, CONFIRMATION_PROTOCOLS, call_text
+from tests.mcp.test_confirm import CONFIRMATION_PROTOCOLS, call_text
 from tests.mcp.test_reading import call_server_tool, save_full_snapshot
 from tests.project.test_project_store import make_project
 
@@ -183,7 +183,7 @@ def test_close_and_reopen_aliases_keep_confirmation_and_prior_closure(tmp_path, 
         return ElicitResult(action="accept", content={"decision": "No cerrar"})
 
     assert call_text(server, "phase_close", arguments, callback=decline, protocol=protocol) == (
-        AUDITOR_REFUSAL
+        "Fase mantenida abierta: el auditor decidió no cerrarla; no se cerró nada."
     )
     assert read_logbook(directory) == before
 

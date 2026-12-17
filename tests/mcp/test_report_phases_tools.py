@@ -10,8 +10,9 @@ from mcp.client.client import Client
 from drystone.mcp.server import build_server
 from drystone.phases.loader import get_phase_title, list_phases
 from drystone.project.store import load_project
-from tests.mcp.test_report_tools import create, reports
+from tests.mcp.test_report_tools import create, executive, reports
 from tests.report.test_report_data import saved_project
+from tests.report.test_report_highlights import threshold_project
 
 REFUSED = {"en": "several phases", "es": "varias fases"}
 
@@ -70,15 +71,16 @@ def test_full_with_several_phases_is_refused_with_a_localized_error(tmp_path, la
 
 
 def test_phase_tagged_block_reaches_its_phase(tmp_path):
-    slug = saved_project(tmp_path)
+    slug = threshold_project(tmp_path)
+    phases = ["phase-4", "phase-7"]
 
     create(
         tmp_path,
         slug,
         title="Phases",
-        phases=["phase-4", "phase-7"],
+        phases=phases,
         free_blocks=[
-            {"block": {"type": "paragraph", "text": "TOOL-GENERAL"}},
+            executive(tmp_path, slug, "TOOL-GENERAL", arguments={"phases": phases}),
             {"phase": "phase-4", "block": {"type": "paragraph", "text": "TOOL-PHASE-FOUR"}},
         ],
     )
@@ -99,7 +101,7 @@ def test_masking_through_the_tool_leaves_no_account_id(tmp_path):
         title=f"Review {own}",
         phases=["phase-4", "phase-7"],
         mask_accounts=True,
-        free_blocks=[{"block": {"type": "paragraph", "text": f"Account {own}"}}],
+        free_blocks=[executive(tmp_path, slug, f"Account {own}")],
     )
 
     file, sidecar = sidecar_of(tmp_path, slug)

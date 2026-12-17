@@ -16,6 +16,7 @@ from tests.mcp.test_reading import (
     make_project,
     save_full_snapshot,
     untrusted_payload,
+    without_long_read_notice,
 )
 
 KEY = "inventory/lambda_functions"
@@ -52,11 +53,15 @@ def functions(region, *rows):
     )
 
 
-def read_roles(base, slug):
+def read_roles(base, slug, **kwargs):
     body_parts, records, tokens = [], [], set()
     page = total = 1
     while page <= total:
-        output = call_tool(base, slug, "phase_facts", item_id="5.7", page=page)
+        output = without_long_read_notice(
+            call_tool(
+                base, slug, "phase_facts", item_id="5.7", page=page, **{"detail": True, **kwargs}
+            )
+        )
         assert "Item 5.7 | Evidence status and facts" in output, output
         assert len(output) <= 4096
         payload, *footer = evidence_footer(output)

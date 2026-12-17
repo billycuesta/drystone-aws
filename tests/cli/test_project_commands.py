@@ -15,6 +15,7 @@ from drystone.ai.config import AIConfig, save_config
 from drystone.cli import actions
 from drystone.cli.main import main
 from drystone.logbook.store import append
+from drystone.mcp.launcher import build_launch
 from drystone.project.store import create_project, projects_dir
 from tests.cli.support import FakeSession
 from tests.mcp.test_confirm import call_text
@@ -187,6 +188,22 @@ def test_delete_refuses_directory_replaced_at_confirmation(monkeypatch):
     assert (directory / "project.json").exists() and (moved / "project.json").exists()
 
 
+def test_delete_removes_pending_mcp_config_of_the_deleted_project_only(monkeypatch):
+    projects_dir().mkdir(parents=True, exist_ok=True)
+    own = build_launch("Acme", new=True).config_path
+    other = build_launch("Other", new=True).config_path
+    own.write_text("{}\n", encoding="utf-8")
+    other.write_text("{}\n", encoding="utf-8")
+    directory = create_project(make_project())
+    (directory / ".drystone-mcp.json").write_text("{}\n", encoding="utf-8")
+
+    code, out, err = run_cli(monkeypatch, "project", "delete", "acme", reply="acme\n")
+
+    assert code == 0 and not err
+    assert not own.exists() and not directory.exists()
+    assert other.is_file()
+
+
 @pytest.mark.parametrize("pending_args", [[], ["--pending"]], ids=["saved", "pending-with-project"])
 def test_running_mcp_session_blocks_delete_until_killed(monkeypatch, pending_args):
     directory = create_project(make_project())
@@ -235,8 +252,7 @@ def test_pending_session_locks_project_as_soon_as_it_is_created(monkeypatch):
 
     async def accept(ctx, params):
         assert not directory.exists()
-        reference = params.message.splitlines()[2].split(": ", 1)[1]
-        return ElicitResult(action="accept", content={"decision": "accept", "reference": reference})
+        return ElicitResult(action="accept", content={"decision": "accept"})
 
     def fake_run(server, *, transport):
         assert transport == "stdio" and not directory.exists()

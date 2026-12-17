@@ -8,12 +8,14 @@ import pytest
 from drystone.core.evidence import CollectionStatus
 from drystone.logbook.store import append
 from drystone.mcp.scribe.context import current_snapshot_citations
+from drystone.phases.loader import get_phase
 from drystone.project.store import project_dir
 from drystone.report import ReportError
 from drystone.report import data as report_data
 from drystone.report.service import create_report, list_reports
 from tests.facts.test_tables import entry
 from tests.logbook.test_finding_lifecycle import acceptance, proposal
+from tests.mcp.test_report_tools import with_summary
 from tests.report.test_report_data import saved_project
 
 PHASE = "phase-7"
@@ -69,6 +71,8 @@ def comment(directory, item, text="Synthetic comment.", cite=True):
 
 def summary(tmp_path, slug, **request):
     request.setdefault("title", "Phase 7 summary")
+    request = with_summary(tmp_path, slug, {"phase": PHASE, **request})
+    request.pop("phase")
     return asyncio.run(create_report(slug, tmp_path, phase=PHASE, **request))
 
 
@@ -232,7 +236,7 @@ def test_relevant_items_without_comment_get_a_warning(tmp_path):
     assert any("item has no agent comment: 7.2" in w for w in created.warnings)
 
 
-def test_the_summary_reads_no_item_pages(tmp_path, monkeypatch):
+def test_the_summary_reads_item_pages_only_for_its_highlights(tmp_path, monkeypatch):
     slug, directory = setup(tmp_path)
     for number in range(1, 10):
         accept(directory, f"7.{number}", f"Medium {number}", "medium")
@@ -246,9 +250,10 @@ def test_the_summary_reads_no_item_pages(tmp_path, monkeypatch):
 
     monkeypatch.setattr(report_data, "register_reading_tools", counting)
 
-    summary(tmp_path, slug, comments=[comment(directory, "7.5")])
+    created = summary(tmp_path, slug, comments=[comment(directory, "7.5")])
 
-    assert reads == []
+    assert reads and set(reads) <= {item.id for item in get_phase("phase-7").items}
+    assert 'class="item-data"' not in document(tmp_path, slug, created)
 
 
 def test_a_new_finding_marks_the_summary_outdated(tmp_path):
@@ -283,9 +288,10 @@ def test_summary_refuses_item_page_options(tmp_path, request_):
 def test_full_keeps_the_item_pages(tmp_path):
     slug, directory = setup(tmp_path)
 
-    created = asyncio.run(
-        create_report(slug, tmp_path, title="Phase 4", phase="phase-4", detail="full")
+    request = with_summary(
+        tmp_path, slug, {"title": "Phase 4", "phase": "phase-4", "detail": "full"}
     )
+    created = asyncio.run(create_report(slug, tmp_path, **request))
 
     assert sidecar(tmp_path, slug, created)["detail"] == "full"
     assert 'class="item-data"' in document(tmp_path, slug, created)

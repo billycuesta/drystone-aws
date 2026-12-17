@@ -13,7 +13,11 @@ from drystone.cli.project_snapshot import snapshot_summary
 from drystone.cli.projects import project_text
 from drystone.core.errors import UserError
 from drystone.logbook.store import LogbookView, read_logbook
-from drystone.mcp.audit_identity import NO_RECORDED_IDENTITY, resolve_audit_identity
+from drystone.mcp.audit_identity import (
+    NO_RECORDED_IDENTITY,
+    collecting_identity,
+    resolve_audit_identity,
+)
 from drystone.mcp.auto_items import try_address_identity
 from drystone.mcp.capture import register_capture_tools
 from drystone.mcp.closure import register_phase_reopen
@@ -58,6 +62,10 @@ from drystone.project.store import (
 )
 
 _STATUS_FIELD_LIMIT = 1024
+_ANSWER_LANGUAGE = (
+    "Answer in the language of the user's question, even when the project language differs. "
+    "The project language applies only to Drystone's own texts, such as tool results and notices."
+)
 
 
 def serve_project(
@@ -175,7 +183,7 @@ def build_server(
         try_address_identity(root / slug)
         refresh_ui_state(root / slug)
 
-    server = MCPServer("drystone", request_state_security=security)
+    server = MCPServer("drystone", instructions=_ANSWER_LANGUAGE, request_state_security=security)
     explain_confirmation_expiry(server, security, language=confirmation_language)
     if pending:
         server.middleware.append(require_project)
@@ -196,9 +204,19 @@ def build_server(
         logbook = read_logbook(directory)
         identity = resolve_audit_identity(directory, project, logbook=logbook)
         identity_line = NO_RECORDED_IDENTITY
+        cited = identity.token if identity is not None else None
         if identity is not None:
             arn = _safe_field(identity.arn, account_id=project.account_id)
             identity_line = f"Audit identity: {arn} — {identity.verification} ({identity.source})."
+        else:
+            collecting = collecting_identity(directory, project, logbook=logbook)
+            if collecting is not None:
+                arn = _safe_field(collecting.arn, account_id=project.account_id)
+                identity_line = (
+                    f"Collecting identity (sealed manifest): {arn} — "
+                    "not yet recorded as the audit identity."
+                )
+                cited = collecting.token
         phases = tuple(get_phase(info.id) for info in list_phases() if info.available)
         summary = _active_phase_summary(directory, project.active_phase, logbook, phases)
         other_marks = phases_with_later_evidence(
@@ -237,7 +255,7 @@ def build_server(
             lines.append(f"Phases with later evidence: {_safe_field(', '.join(other_marks))}")
         lines.append(f"Required items pending: {pending}")
         body = _wrapped("project status", "\n".join(lines), account_id=project.account_id)
-        return f"{body}\n{identity.token}" if identity is not None else body
+        return f"{body}\n{cited}" if cited is not None else body
 
     register_confirmation_tools(server, slug, root, safe_field=_safe_field)
     framework_workflow = register_framework_tools(server, slug, root)

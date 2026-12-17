@@ -4,6 +4,8 @@ The model gets back a short summary only (path inside the project, counts, warni
 errors), never the rows or the HTML. There is no tool to edit or delete a report.
 """
 
+import asyncio
+import os
 from pathlib import Path
 from typing import Any, Literal
 
@@ -13,15 +15,20 @@ from pydantic import BaseModel, ConfigDict, Field
 from drystone.ai.safety import CredentialLeakError
 from drystone.brand import sanitize_text
 from drystone.mcp.i18n import engine_text
+from drystone.mcp.reading import _current_names, _withhold_rendered_names
 from drystone.privacy.gate import PrivacyLeakError, model_gate
 from drystone.privacy.redact import Redactor
+from drystone.project.store import project_dir
 from drystone.report.blocks import ReportError
+from drystone.report.highlights import risk_level, short_citation
 from drystone.report.service import (
     create_report,
     list_reports_async,
     localize_warning,
     project_language,
+    scope_highlights,
 )
+from drystone.report.store import REPORT_OPEN_DISABLED_ENV
 
 
 class ReportComment(BaseModel):
@@ -36,19 +43,30 @@ class ReportComment(BaseModel):
 
 
 class FreeBlock(BaseModel):
-    """A free block written by the agent: paragraph, notice, limits or evidence only."""
+    """A free block written by the agent: the executive summary, paragraph, notice, limits
+    or evidence."""
 
     model_config = ConfigDict(extra="forbid")
     item: str | None = Field(
-        default=None, description="Item id to place the block in; omit for the report intro"
+        default=None,
+        description="Item id to place the block in; omit for the executive summary and intro",
     )
     phase: str | None = Field(
         default=None,
         description="Phase id for the conclusion of one phase in a several-phase report; "
-        "omit for the general conclusion",
+        "omit for the executive summary and the report intro",
     )
     block: dict[str, Any] = Field(
-        description='{"type": "paragraph"|"notice"|"limits"|"evidence", ...} per the block set'
+        description=(
+            'One of {"type": "executive_summary", "assessment": "...", '
+            '"findings": [{"highlights": [id, ...], "text": "..."}, ...], '
+            '"recommendations": "...", "closing": "..."} (no '
+            'item, no phase), {"type": "paragraph", "text"}, {"type": "notice", "level": '
+            '"info"|"warning"|"limit", "text"}, {"type": "limits"|"evidence", "items": [text, ...]}'
+            "; no other keys. The executive summary's main findings name the highlight ids they "
+            "rest on "
+            "and never name a risk level other than the one report_highlights states"
+        )
     )
 
 
@@ -63,6 +81,11 @@ def _gated(text: str, fallback: str) -> str:
     except (CredentialLeakError, PrivacyLeakError):
         return fallback
     return Redactor().mask_accounts(text)
+
+
+def _opening_disabled() -> bool:
+    # Same rule as the opener in drystone.report.store: a non-empty value disables it.
+    return bool(os.environ.get(REPORT_OPEN_DISABLED_ENV))
 
 
 def register_report_tools(server: MCPServer, slug: str, root: Path) -> None:
@@ -90,18 +113,53 @@ def register_report_tools(server: MCPServer, slug: str, root: Path) -> None:
         (phases), OR every available phase (all_phases true). Never mix them. Optional
         filters are the phase_facts filters. Drystone builds every data block from saved facts;
         you never pass data, HTML or file paths. Add one short comment per item, citing
-        evidence of the current snapshot. Free blocks are paragraph, notice, limits or
-        evidence only. Findings: accepted ones are included by default; proposals and
+        evidence of the current snapshot. Every report needs one executive summary: a free
+        block with no item and no phase. Free blocks are the executive summary, paragraph,
+        notice, limits or evidence, with exactly these shapes (no other keys; item or phase
+        go beside "block", never inside it):
+        - {"type": "executive_summary", "assessment": "...",
+          "findings": [{"highlights": ["<id>", ...], "text": "..."}, ...],
+          "recommendations": "...", "closing": "..."}
+        - {"type": "paragraph", "text": "..."}
+        - {"type": "notice", "level": "info" | "warning" | "limit", "text": "..."}
+        - {"type": "limits", "items": ["...", ...]}
+        - {"type": "evidence", "items": ["...", ...]}
+        Any other type or key, such as a table or raw HTML, rejects the whole report.
+        The executive summary is shown first, before the index, in four parts: an assessment
+        (at most 400 characters), then one to six main findings (each at most 140 characters,
+        naming the highlight ids it rests on, kept for traceability and never shown), then
+        recommendations (at most 400 characters),
+        then a closing (at most 300 characters) shown after the risk level Drystone sets. The
+        closing gives the overall risk judgement and how the recommended measures can reduce it,
+        as in "En términos generales, se considera que el entorno presenta un nivel de riesgo
+        <level>, susceptible de reducirse mediante la implementación de las medidas de
+        remediación propuestas." It never says that the report is a draft or that it is not a
+        compliance verdict: the header already shows the draft status. Get
+        the highlight ids from report_highlights with the same scope arguments; cite nothing
+        yourself. Write formal, impersonal prose in the report language, with no figures and
+        no names, about what the data shows that matters most to the auditor, worded as a general
+        category of what the highlights show, with no names, counts or days. Never write which
+        sources, saved
+        evidence or snapshot were used, or that nothing was collected: that belongs in a
+        limits block. Never name a risk level other than the one report_highlights states.
+        With no highlights, send only the assessment and the closing; Drystone shows its own
+        sentence instead of the findings. A report without a complete summary, or with a part
+        too long, is rejected with the reason. A provisional proposal of medium severity or
+        higher must also be named by a main finding, or the report is rejected with its highlight
+        id. In a phase or several-phase summary it replaces
+        the general conclusion: send no free paragraph without item or phase there. A block
+        with a phase id is that phase's conclusion and stays allowed.
+        Findings: accepted ones are included by default; proposals and
         unconfirmed entries only when asked. A new request always creates a new file.
         For one phase, detail "summary" (the default) returns a short phase summary: the
-        conclusion you write as a paragraph, then only the relevant items (a finding of
+        executive summary you write, then only the relevant items (a finding of
         medium severity or higher; at most 8, the rest counted), their findings and counts,
         a count of items without relevant points and a limits line. The summary reads no
         item page. Use detail "full" only when the auditor asks for every item page of the
         phase. A summary comment may add one item that is not relevant, citing data.
         Several phases or all phases always give one summary (detail "full" is refused):
-        a free paragraph without item or phase is the general conclusion, on top; a free
-        paragraph with a phase id is that phase's conclusion; then one block per phase, in
+        the executive summary comes on top; a block with a phase id is that phase's
+        conclusion; then one block per phase, in
         phase order, each with its relevant items, counts and limits line. A summary
         comment may add one non-relevant item per phase.
         Reports always mask account ids and emails, including the audited account id.
@@ -110,7 +168,9 @@ def register_report_tools(server: MCPServer, slug: str, root: Path) -> None:
         Each item shows at most 200 rows; a row_limit notice says how many rows are shown.
         row_offset is the first row (0-based) shown for each item: create another report with
         row_offset 200, 400, ... to read the rest. Returns only a summary: path, counts and
-        warnings.
+        warnings. Never tell the auditor a file path or ask for one: say that the report opens
+        in the browser and can be reopened from the Drystone panel's "Open last report" button
+        or with drystone project reports <project> --latest.
         """
         try:
             language = project_language(slug, root)
@@ -149,6 +209,7 @@ def register_report_tools(server: MCPServer, slug: str, root: Path) -> None:
         blocks = ", ".join(f"{kind} {count}" for kind, count in sorted(created.counts.items()))
         lines = [
             _text(language, "created", path=created.name),
+            _text(language, "reopen_only" if _opening_disabled() else "reopen", slug=slug),
             _text(language, "items", count=created.items),
             _text(language, "blocks", counts=blocks),
         ]
@@ -156,6 +217,65 @@ def register_report_tools(server: MCPServer, slug: str, root: Path) -> None:
             lines.append(_text(language, "warnings"))
             lines.extend(f"- {localize_warning(w, language)}" for w in created.warnings)
         return _gated("\n".join(lines), blocked)
+
+    @server.tool(name="report_highlights", structured_output=False)
+    async def report_highlights(
+        items: list[str] | None = None,
+        phase: str | None = None,
+        phases: list[str] | None = None,
+        all_phases: bool = False,
+        filters: dict[str, Any] | None = None,
+        include_findings: bool = True,
+        include_proposals: bool = False,
+        include_unconfirmed: bool = False,
+    ) -> str:
+        """The highlights of a report scope, to write the executive summary from. Read only.
+
+        Call it before report_create with the same scope arguments: a list of item ids, OR one
+        phase, OR a list of phase ids (phases), OR every phase (all_phases true), and the same
+        finding flags. It states the scope's risk level, then one line per highlight, most
+        severe first: its id, severity, Drystone's text and its evidence. Your main findings
+        each name the highlight ids they rest on, as {"highlights": [id], "text": ...}; the
+        highlight ids are kept for traceability and not shown; cite nothing yourself. Word each
+        finding as a general category of what its highlights show, with no names, counts or days.
+        Write only what the data
+        shows. Every provisional proposal of medium severity or higher must be named by one
+        main finding. The closing gives the overall risk judgement and how the recommended
+        measures can reduce it; it never states that the report is a draft or a compliance
+        verdict. Nothing is written.
+        """
+        language = project_language(slug, root)
+        blocked = _text(language, "failed", reason="privacy gate")
+        try:
+            found = await scope_highlights(
+                slug,
+                root,
+                items=items,
+                phase=phase,
+                phases=phases,
+                all_phases=all_phases,
+                filters=filters,
+                include_findings=include_findings,
+                include_proposals=include_proposals,
+                include_unconfirmed=include_unconfirmed,
+            )
+        except ReportError as exc:
+            return _gated(_text(language, "failed", reason=str(exc)), blocked)
+        level = engine_text(f"report.summary.level.{risk_level(found)}", language)
+        risk = _text(language, "risk", level=level)
+        if not found:
+            return f"{_text(language, 'highlights_none')}\n{risk}"
+        lines = [_text(language, "highlights"), risk]
+        lines.extend(
+            f"- {h.id} | {h.severity} | {h.text} | "
+            f"{', '.join(short_citation(c) for c in h.citations)}"
+            for h in found
+        )
+        # Names are withheld as the phase reads withhold them (no detail option here): the
+        # highlights carry names and customer ARNs only as [name N] placeholders.
+        names = await asyncio.to_thread(_current_names, project_dir(slug, base=root))
+        text = "\n".join(_withhold_rendered_names(sanitize_text(line), names) for line in lines)
+        return _gated(text, blocked)
 
     @server.tool(name="report_list", structured_output=False)
     async def report_list() -> str:

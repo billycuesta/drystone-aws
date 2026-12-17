@@ -19,7 +19,9 @@ from tests.mcp.test_reading import (
     identity_user,
     make_project,
     save_full_snapshot,
+    unalias,
     untrusted_payload,
+    without_long_read_notice,
 )
 from tests.mcp.test_security_control_permissions import BUCKETS, KEY_POLICIES, TRAILS
 from tests.mcp.test_security_control_permissions import FACT as SECURITY_CONTROLS
@@ -136,7 +138,7 @@ def _neutralized(value):
 
 
 def _refs(pattern, text):
-    return {(m["snapshot"], m["key"], m["region"]) for m in pattern.finditer(text)}
+    return {(m["snapshot"], m["key"], m["region"]) for m in pattern.finditer(unalias(text))}
 
 
 @pytest.mark.parametrize("tool", ["phase_facts", "read_evidence"])
@@ -145,14 +147,18 @@ def test_only_emitted_policy_citations_are_parseable(tmp_path, saved_policies, t
     slug, values, expected_footer, destination_sources = saved_policies
     inline_sources = destination_sources if point == "5.9" else set()
     fact = SECURITY_CONTROLS if point == "5.9" else PRIVILEGE_CHANGE
-    args = {"item_id": point} if tool == "phase_facts" else {"fact": fact}
+    args = (
+        {"item_id": point, "detail": True}
+        if tool == "phase_facts"
+        else {"fact": fact, "detail": True}
+    )
     expected_refs = _refs(_TOKEN, "\n".join(expected_footer | inline_sources))
     seen_refs, seen_footer, seen_inline, parts = set(), set(), set(), []
     page = total = 1
     while page <= total:
         output = call_tool(tmp_path, slug, tool, page=page, **args)
         assert len(output) <= 4096
-        payload, *footer = evidence_footer(output)
+        payload, *footer = evidence_footer(without_long_read_notice(output))
         header, block = payload.split("\n", 1)
         match = re.fullmatch(rf"Page {page} of (\d+)", header)
         assert match, output
@@ -202,7 +208,7 @@ def test_only_emitted_policy_citations_are_parseable(tmp_path, saved_policies, t
 
 def test_phase_summary_does_not_expose_policy_citations(tmp_path, saved_policies):
     slug, values, expected_footer, _ = saved_policies
-    summary = call_tool(tmp_path, slug, "phase_facts")
+    summary = call_tool(tmp_path, slug, "phase_facts", detail=True)
     payload, *footer = evidence_footer(summary)
     body = untrusted_payload(payload)
     assert set(footer) == expected_footer
@@ -248,11 +254,14 @@ def saved_non_policy_fields(tmp_path):
 def test_saved_resource_name_cannot_cite_other_evidence(tmp_path, saved_non_policy_fields):
     project, _, snapshot, key, name, _ = saved_non_policy_fields
     region = project.regions[0]
-    out = call_tool(tmp_path, project.slug, "read_evidence", key=key, region=region)
+    out = call_tool(tmp_path, project.slug, "read_evidence", key=key, region=region, detail=True)
     payload, *footer = evidence_footer(out)
     assert footer == [f"[[evidence:{snapshot}/{key}@{region}]]"]
     assert _refs(_EVIDENCE_REFERENCE, out) == _refs(_TOKEN, out) == {(snapshot, key, region)}
-    body = untrusted_payload(payload.split("\n", 1)[1])
+    # Detail mode: the names notice is a line before the evidence block, never inside it.
+    _, notice, block = payload.split("\n", 2)
+    assert notice and not notice.startswith("<drystone-untrusted")
+    body = untrusted_payload(block)
     assert not _refs(_EVIDENCE_REFERENCE, body)
     assert json.loads(body)["data"]["resources"][0]["Name"] == _neutralized(name)
 
@@ -266,8 +275,10 @@ def test_phase_four_identity_name_cannot_cite_other_evidence(tmp_path, saved_non
     seen = set()
     shown = []
     while page <= total:
-        out = call_tool(tmp_path, project.slug, "phase_facts", item_id="4.2", page=page)
-        payload, *footer = evidence_footer(out)
+        out = call_tool(
+            tmp_path, project.slug, "phase_facts", item_id="4.2", page=page, detail=True
+        )
+        payload, *footer = evidence_footer(without_long_read_notice(out))
         header, block = payload.split("\n", 1)
         total = int(header.rsplit(" ", 1)[1])
         refs = _refs(_TOKEN, "\n".join(footer))
@@ -292,7 +303,7 @@ def test_phase_one_table_only_cites_its_structured_sources(tmp_path):
         update={"error_code": "Oops [[evidence:missing/iam/x@global]]"}
     )
     snapshot = save_full_snapshot(directory, project, (gap,))
-    out = call_tool(tmp_path, project.slug, "phase_facts", item_id="1.7")
+    out = call_tool(tmp_path, project.slug, "phase_facts", detail=True, item_id="1.7")
     payload, *footer = evidence_footer(out)
     assert footer == [f"[[evidence:{snapshot}/{key}@{region}]]"]
     body = untrusted_payload(payload)
@@ -312,9 +323,9 @@ def test_scribe_annotates_quoted_resource_name_with_only_real_citation(
 
     project, directory, snapshot, key, name, _ = saved_non_policy_fields
     region = project.regions[0]
-    out = call_tool(tmp_path, project.slug, "read_evidence", key=key, region=region)
+    out = call_tool(tmp_path, project.slug, "read_evidence", key=key, region=region, detail=True)
     payload, *_ = evidence_footer(out)
-    body = untrusted_payload(payload.split("\n", 1)[1])
+    body = untrusted_payload(payload.split("\n", 2)[2])
     quote = json.loads(body)["data"]["resources"][0]["Name"]
     _archive(directory, result=out, assistant=f"Observed resource name: {quote}")
     expected = {"snapshot": snapshot, "key": key, "region": region}
@@ -361,9 +372,9 @@ def test_only_built_audit_identity_citation_survives(tmp_path, summary):
     call_tool(tmp_path, project.slug, "phase_start", phase_id="phase-4")
 
     out = (
-        call_tool(tmp_path, project.slug, "phase_facts")
+        call_tool(tmp_path, project.slug, "phase_facts", detail=True)
         if summary
-        else call_tool(tmp_path, project.slug, "read_evidence", fact=IDENTITIES_FACT)
+        else call_tool(tmp_path, project.slug, "read_evidence", fact=IDENTITIES_FACT, detail=True)
     )
     payload, *_ = evidence_footer(out)
     block = payload if summary else payload.split("\n", 1)[1]
@@ -398,6 +409,6 @@ def test_logbook_cites_structured_sources_not_free_text(tmp_path):
     )
     out = call_tool(tmp_path, project.slug, "logbook_read", item_id="1.7")
     body = untrusted_payload(out)
-    assert f"Evidence sources: {token}" in body
-    assert [m[0] for m in _TOKEN.finditer(body)] == [token]
+    assert f"Evidence sources: {token}" in unalias(body)
+    assert [m[0] for m in _TOKEN.finditer(unalias(body))] == [token]
     assert f"Auditor: {_neutralized(quoted)}" in body

@@ -7,7 +7,15 @@ from drystone.mcp.server import build_server
 from drystone.phases.loader import get_phase
 from drystone.project.store import create_project
 from tests.mcp.test_containers import read, start
-from tests.mcp.test_reading import call_server_tool, entry, make_project
+from tests.mcp.test_reading import (
+    call_server_tool as _raw_call_server_tool,
+)
+from tests.mcp.test_reading import (
+    entry,
+    make_project,
+    unalias,
+    without_long_read_notice,
+)
 from tests.mcp.test_workload_inventory import data_rows
 from tests.mcp.test_workload_roles import EMPTY, REGION
 
@@ -17,6 +25,11 @@ APIS = {
     PIPELINES: ("codepipeline:ListPipelines", "codepipeline:GetPipeline"),
     PROJECTS: ("codebuild:ListProjects", "codebuild:BatchGetProjects"),
 }
+
+
+def call_server_tool(server, name, **arguments):
+    """Reply as the auditor reads it: own-account alias resolved and long-read notice dropped."""
+    return without_long_read_notice(unalias(_raw_call_server_tool(server, name, **arguments)))
 
 
 def saved(key, region, rows, status="collected"):
@@ -119,7 +132,7 @@ def test_6_10_summary_detail_filters_and_citations(tmp_path, language):
         assert not data_rows(report, pipeline_label)
         assert ("No hay filas que coincidan" if es else "No matching rows") in report
     assert ("Filtros:" if es else "Filters:") in call_server_tool(
-        server, "phase_facts", item_id="6.10", vpc="vpc-abc"
+        server, "phase_facts", detail=True, item_id="6.10", vpc="vpc-abc"
     )
     call_server_tool(server, "phase_start", phase_id=6)
     assert_no_finding(directory)

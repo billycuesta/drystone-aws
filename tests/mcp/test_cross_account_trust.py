@@ -55,12 +55,16 @@ def trust_context_project(
     return project.slug, directory, sources
 
 
+PEER_ALIAS = "external-account-a"
+
+
 def read_cross_account(base, slug, sources):
     parts = []
-    for body, footer in credential_pages(base, slug, "phase_facts", item_id="5.6"):
+    for body, footer in credential_pages(base, slug, "phase_facts", item_id="5.6", detail=True):
         assert body.startswith("Item 5.6 | Evidence status and facts\n"), body
         if match := re.search(r"Fact cross_account_trust \(part \d+\):\n", body):
-            assert footer == tokens(sources)
+            # The partner account is shown as its report alias; citations map it back.
+            assert {token.replace(PEER_ALIAS, PARTNER) for token in footer} == tokens(sources)
             parts.append(body[match.end() :])
     assert parts, "No cross_account_trust fact for item 5.6"
     return json.loads("".join(parts)), len(parts)
@@ -100,7 +104,8 @@ def test_cited_classifications_and_federation_preserve_statement_scope(tmp_path)
     assert observed_role["role_index"] == 0 and observed_role["evidence_key"] == AUTH
     named, federation, wildcard, deny, exclusion, foreign = observed_role["statements"]
     assert [row["statement_index"] for row in observed_role["statements"]] == [0, 1, 2, 3, 4, 6]
-    assert named["declaration"] == "allow" and named["condition"] == declared
+    assert named["declaration"] == "allow"
+    assert named["condition"] == {"StringEquals": {"aws:PrincipalOrgID": "id de organización"}}
     same, manager, unknown = named["principals"]
     assert (same["classification"], same["classification_evidence_keys"]) == (
         "same-account",
@@ -124,7 +129,8 @@ def test_cited_classifications_and_federation_preserve_statement_scope(tmp_path)
     }
     assert wildcard["principals"] == [{"kind": "wildcard", "value": "*"}]
     assert "Unsupported Condition" in " ".join(wildcard["gaps"])
-    assert (deny["declaration"], deny["condition"]) == ("deny", declared)
+    assert deny["declaration"] == "deny"
+    assert deny["condition"] == {"StringEquals": {"aws:PrincipalOrgID": "id de organización"}}
     assert (exclusion["declaration"], exclusion["principal_field"], exclusion["action_field"]) == (
         "exclusion",
         "NotPrincipal",
@@ -135,9 +141,11 @@ def test_cited_classifications_and_federation_preserve_statement_scope(tmp_path)
             directory, SnapshotCitation(snapshot=snapshot, key=key, region="global")
         )
         assert check.exists and check.status is CollectionStatus.collected
-    direct = list(credential_pages(tmp_path, slug, "read_evidence", fact=FACT))
+    direct = list(credential_pages(tmp_path, slug, "read_evidence", fact=FACT, detail=True))
     assert all(footer == tokens(sources) for _, footer in direct)
-    assert json.loads("".join(body for body, _ in direct)) == result
+    via_read = json.loads("".join(body for body, _ in direct))
+    via_read.pop("name_disclosure", None)
+    assert via_read == result
     assert "Page out of range" in call_tool(tmp_path, slug, "phase_facts", item_id="5.6", page=99)
     assert "5.6 | Cross-account and third-party trust | required | pending" in call_tool(
         tmp_path, slug, "phase_status"
@@ -263,7 +271,7 @@ def test_unverifiable_org_citation_and_auditor_statement_are_not_membership(tmp_
     assert "auditor declaration" in status
     logbook = call_tool(tmp_path, slug, "logbook_read", item_id="5.6")
     assert "auditor declaration" in logbook and claim in logbook
-    summary, *footer = evidence_footer(call_tool(tmp_path, slug, "phase_facts"))
+    summary, *footer = evidence_footer(call_tool(tmp_path, slug, "phase_facts", detail=True))
     assert tokens(sources).issubset(footer)
     assert json.loads(untrusted_payload(summary))["cross_account_trust"] == result
     assert (directory / "logbook.jsonl").read_bytes() == before

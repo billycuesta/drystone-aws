@@ -10,7 +10,13 @@ from tests.cli.snapshot_support import FakeSession
 from tests.mcp.test_capture_inventory import call_capture, capture_server
 from tests.mcp.test_capture_inventory import capture_project as capture_project
 from tests.mcp.test_capture_inventory import fake_inventory as fake_inventory
-from tests.mcp.test_confirm import AUDITOR_REFUSAL, CONFIRMATION_PROTOCOLS, call_text
+from tests.mcp.test_confirm import (
+    AUDITOR_CANCELLED,
+    AUDITOR_REFUSAL,
+    CONFIRMATION_PROTOCOLS,
+    authorize,
+    call_text,
+)
 
 
 class ValidationSession(FakeSession):
@@ -62,7 +68,7 @@ def test_acceptance_records_and_saves_only_the_auditors_regions(
         # Even the proposed regions are not persisted until the callback accepts.
         assert [entry.type for entry in read_logbook(directory).entries] == ["snapshot_collected"]
         assert not session.validations
-        return ElicitResult(action="accept", content=edit)
+        return authorize(params.message, **edit)
 
     response = call_text(
         server,
@@ -104,7 +110,7 @@ def test_invalid_edits_leave_the_proposal_pending(awaiting, protocol, edit):
     job = store.latest()
 
     async def accept(ctx, params):
-        return ElicitResult(action="accept", content={"regions": edit})
+        return authorize(params.message, regions=edit)
 
     response = call_text(server, "snapshot_regions_confirm", protocol=protocol, callback=accept)
     assert (
@@ -135,7 +141,9 @@ def test_non_acceptance_changes_nothing(awaiting, protocol, action):
         protocol=protocol,
         callback=None if action == "unsupported" else respond,
     )
-    expected = "requires auditor confirmation" if action == "unsupported" else AUDITOR_REFUSAL
+    expected = {"decline": AUDITOR_REFUSAL, "cancel": AUDITOR_CANCELLED}.get(
+        action, "requires auditor confirmation"
+    )
     assert response == expected
     assert not session.validations
     assert read_logbook(directory) == before
@@ -156,7 +164,7 @@ def test_an_answer_cannot_confirm_a_newer_inventory(awaiting, protocol):
         with store.locked():
             replacement = store.create("inventory", pid=os.getpid())
             store.finish(replacement.id, "awaiting_regions", result=original.result)
-        return ElicitResult(action="accept", content={"regions": "us-west-2"})
+        return authorize(params.message, regions="us-west-2")
 
     response = call_text(
         server, "snapshot_regions_confirm", protocol=protocol, callback=replace_then_accept

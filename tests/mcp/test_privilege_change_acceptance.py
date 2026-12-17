@@ -185,7 +185,7 @@ def _read_fact(tool, directory: Path, sources, name, **selector):
     expected = {f"[[evidence:{snapshot}/{key}@global]]" for snapshot, key in sources}
     seen = set()
     while page <= total:
-        output = tool(name, page=page, **selector)
+        output = tool(name, page=page, detail=True, **selector)
         assert len(output) <= 4096
         payload, *footer = evidence_footer(output)
         header, block = payload.split("\n", 1)
@@ -235,6 +235,7 @@ def test_saved_policy_review_keeps_grants_limits_and_unknowns_separate(review, c
 
     fact, body = _read_fact(tool, directory, sources, "phase_facts", item_id=POINT)
     by_name, _ = _read_fact(tool, directory, sources, "read_evidence", fact=FACT)
+    by_name.pop("name_disclosure", None)
     assert by_name == fact
     assert fact["coverage"] == "partial"  # An attachment has no saved body.
     assert fact["observation"] == "privilege-change risk signal observed"

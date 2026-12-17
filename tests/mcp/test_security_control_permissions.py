@@ -34,7 +34,9 @@ from tests.mcp.test_reading import (
     identity_user,
     make_project,
     save_full_snapshot,
+    unalias,
     untrusted_payload,
+    without_long_read_notice,
 )
 
 POINT = "5.9"
@@ -75,15 +77,15 @@ def read_review(base, slug, sources, *, tool="phase_facts"):
     expected = tokens(sources)
     parts, page, total = [], 1, 1
     while page <= total:
-        text = call_tool(base, slug, tool, page=page, **args)
-        assert len(text) <= 4096
-        payload, *footer = evidence_footer(text)
+        raw = call_tool(base, slug, tool, page=page, detail=True, **args)
+        assert len(raw) <= 4096
+        payload, *footer = evidence_footer(without_long_read_notice(unalias(raw)))
         header, block = payload.split("\n", 1)
         total = int(header.rsplit(" ", 1)[1])
         body = untrusted_payload(block)
         assert body.count("[[evidence:") == len(re.findall(r"\[\[evidence:[^\]]+\]\]", body))
         if tool == "phase_facts":
-            assert body.startswith("Item 5.9 | Evidence status and facts"), text
+            assert body.startswith("Item 5.9 | Evidence status and facts"), raw
             _, *chunks = re.split(r"\nFact security_control_permissions \(part \d+\):\n", body)
             if chunks:
                 assert set(footer) == expected
@@ -94,7 +96,9 @@ def read_review(base, slug, sources, *, tool="phase_facts"):
         page += 1
     assert parts
     assert "Page out of range" in call_tool(base, slug, tool, page=page, **args)
-    return json.loads("".join(parts)), total
+    fact = json.loads("".join(parts))
+    fact.pop("name_disclosure", None)
+    return fact, total
 
 
 def assert_signal(fact, row, families, declaration, matched, *, omitted=0, statement=1):

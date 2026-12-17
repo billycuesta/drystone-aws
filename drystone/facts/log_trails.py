@@ -47,6 +47,7 @@ class Trail:
     excluded_sources: tuple[str, ...]
     data_families: tuple[str, ...]
     sources: tuple[RegionalCaptureEvidence, ...] = field(default=())
+    multi_region: bool | None = None  # the saved IsMultiRegionTrail property, whatever the scope
 
 
 @dataclass(frozen=True)
@@ -223,6 +224,7 @@ def trail_review(
             scope = "single"
         else:
             scope = "unknown"
+        multi = prop.get("IsMultiRegionTrail")
         state = {True: "logging", False: "stopped"}.get(row.get("IsLogging"), "unknown")
         destination = destinations.get(arn, "unknown")
         management, read_write, excluded, families = _exclusions(row)
@@ -232,6 +234,7 @@ def trail_review(
                 name=_name(arn),
                 home_region=str(row.get("HomeRegion") or ""),
                 scope=scope,
+                multi_region=multi if type(multi) is bool else None,
                 state=state,
                 destination=destination,
                 management=management,

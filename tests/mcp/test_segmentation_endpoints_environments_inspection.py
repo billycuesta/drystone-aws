@@ -16,7 +16,7 @@ from tests.facts.test_segmentation_endpoints_environments_inspection import (
     VPCS,
 )
 from tests.facts.test_tables import NOW, entry
-from tests.mcp.test_reading import call_server_tool, save_full_snapshot
+from tests.mcp.test_reading import call_server_tool, clean_read, save_full_snapshot
 from tests.mcp.test_segmentation_phase import prepared
 from tests.mcp.test_workload_roles import save_inventory
 from tests.project.test_project_store import make_project
@@ -88,8 +88,8 @@ def test_new_network_facts_use_linked_inventory_and_propose_only(
         ("3.11", ("group-a", "COMPLETE")),
     ):
         opts = {"item_id": item, "vpc": "vpc-a", "region": EAST}
-        first = call_server_tool(server, "phase_facts", **opts)
-        details = call_server_tool(server, "phase_facts", page=2, **opts)
+        first = clean_read(call_server_tool(server, "phase_facts", detail=True, **opts))
+        details = clean_read(call_server_tool(server, "phase_facts", page=2, detail=True, **opts))
         assert summary in first and "[[evidence:" in first
         assert all(value in details for value in (*expected, "[[evidence:"))
         assert "vpc-a" not in call_server_tool(
@@ -134,8 +134,8 @@ def test_phase_3_cites_full_snapshot_service_usage_and_shows_unclassified_hint(
     snapshot = read_logbook(directory).by_type("snapshot_collected")[0].entry.snapshot
     call_server_tool(server, "phase_start", phase_id=3)
     opts = {"vpc": "vpc-a", "region": EAST}
-    first = call_server_tool(server, "phase_facts", item_id="3.9", **opts)
-    details = call_server_tool(server, "phase_facts", item_id="3.9", page=2, **opts)
+    first = clean_read(call_server_tool(server, "phase_facts", item_id="3.9", **opts))
+    details = clean_read(call_server_tool(server, "phase_facts", item_id="3.9", page=2, **opts))
     (coverage,) = [line for line in first.splitlines() if f"{gaps}:" in line]
     for service, (key, _) in FULL_SNAPSHOT_SERVICES.items():
         assert f"{observed}: com.amazonaws.{EAST}.{service}." in details
@@ -144,7 +144,9 @@ def test_phase_3_cites_full_snapshot_service_usage_and_shows_unclassified_hint(
     assert "inventory/sqs_queues" in coverage
     assert f"com.amazonaws.{EAST}.sts: {always}" in details
     assert "inventory/sts" not in first + details
-    environment = call_server_tool(server, "phase_facts", item_id="3.10", page=2, **opts)
+    environment = clean_read(
+        call_server_tool(server, "phase_facts", item_id="3.10", page=2, **opts)
+    )
     assert f"vpc-a: {unclassified}: Name=Example_VPC." in environment
     assert f"[[evidence:{snapshot}/{VPCS}@{EAST}]]" in environment
 

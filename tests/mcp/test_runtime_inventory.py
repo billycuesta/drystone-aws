@@ -6,12 +6,26 @@ from drystone.core.evidence import CollectionStatus
 from drystone.mcp.server import build_server
 from drystone.phases.progress import start_phase
 from drystone.project.store import create_project
-from tests.mcp.test_reading import NOW, call_server_tool, entry, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    NOW,
+    call_server_tool,
+    entry,
+    make_project,
+    save_full_snapshot,
+    unalias,
+)
 from tests.mcp.test_workload_inventory import EC2, LAMBDA, data_rows, pages
 from tests.mcp.test_workload_roles import EMPTY, REGION, functions, instance_id, instances
 
 LAYER = f"arn:aws:lambda:{REGION}:123456789012:layer:shared-dependency:3"
 AMI = "ami-0123456789abcdef0"
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts",):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 @pytest.mark.parametrize("language", ["en", "es"])
@@ -79,10 +93,10 @@ def test_6_2_groups_and_pages_runtime_evidence(tmp_path, language):
     )
     start_phase(directory, "phase-1")
     server = build_server(project.slug, base=tmp_path)
-    script = call_server_tool(server, "phase_start", phase_id=6)
+    script = read_call(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.2", **kwargs)
+        return unalias(read_call(server, "phase_facts", item_id="6.2", **kwargs))
 
     report = pages(read)
     first, detail = report[0], "\n".join(report[1:])
@@ -237,8 +251,8 @@ def test_6_2_reads_legacy_full_snapshot_without_inferring_runtime_or_missing_cov
     )
     start_phase(directory, "phase-1")
     server = build_server(project.slug, base=tmp_path)
-    call_server_tool(server, "phase_start", phase_id=6)
-    report = pages(lambda **args: call_server_tool(server, "phase_facts", item_id="6.2", **args))
+    read_call(server, "phase_start", phase_id=6)
+    report = pages(lambda **args: read_call(server, "phase_facts", item_id="6.2", **args))
     detail = "\n".join(report[1:])
     assert "Summary: 2 workloads" in report[0]
     assert "Distinct versions by type: Lambda runtime=0, Lambda layer=0, EC2 image=0" in report[0]

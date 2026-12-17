@@ -80,7 +80,7 @@ def start(tmp_path, language, entries, **kwargs):
     directory, name, tool, _ = open_project(tmp_path, language, entries, **kwargs)
 
     def read(**filters):
-        return tool("phase_facts", item_id="7.11", **filters)
+        return tool("phase_facts", detail=True, item_id="7.11", **filters)
 
     return directory, name, tool, read
 

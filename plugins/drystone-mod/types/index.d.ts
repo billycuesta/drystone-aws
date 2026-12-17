@@ -45,6 +45,8 @@ export type UiState = {
   openClientQuestionCount: number
   annotations: Annotations | null
   pendingTurnCount: number
+  // True when the project's reports folder holds at least one .html report.
+  reportsAvailable?: boolean
 }
 
 export type Displayed = { state: UiState; notice: string | null }

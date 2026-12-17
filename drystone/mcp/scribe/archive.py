@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TextIO
 
 from drystone.ai.safety import CredentialLeakError
+from drystone.privacy.account_aliases import resolve_citation_input
 from drystone.privacy.gate import PrivacyLeakError
 
 from .context import active_phase_opening
@@ -24,7 +25,9 @@ _EVIDENCE_TOOLS = {
 }
 _PHASE_TOOLS = {"mcp__drystone__phase_start", "mcp__drystone__phase_reopen"}
 _EVIDENCE_RESULT = re.compile(
-    r'(?:Page \d+ of \d+\n)?<drystone-untrusted nonce="([a-f0-9]{32})" '
+    # An optional engine line (the names notice) may sit between the page header and the block.
+    r"(?:Page \d+ of \d+\n(?:(?!<drystone-untrusted)[^\n]*\n)?)?"
+    r'<drystone-untrusted nonce="([a-f0-9]{32})" '
     r'source="(phase facts|evidence|project status)">\n'
 )
 _REGION_TOOL = "mcp__drystone__snapshot_regions_confirm"
@@ -84,7 +87,7 @@ def _blocks(content: object, kind: str, field: str) -> list[str]:
     ]
 
 
-def _result_citations(result: dict, tool: str) -> set[str]:
+def _result_citations(result: dict, tool: str, project: Path | None = None) -> set[str]:
     tokens = set()
     pattern = _LIVE_RESULT if tool == _LIVE_TOOL else _EVIDENCE_RESULT
     for text in _blocks(result.get("content"), "text", "text"):
@@ -95,7 +98,11 @@ def _result_citations(result: dict, tool: str) -> set[str]:
                 continue
             lines = (footer,) if tool == _LIVE_TOOL else footer.splitlines()
             for line in lines:
-                if tool != _LIVE_TOOL and (safe := safe_citation_token(line)):
+                if tool != _LIVE_TOOL and (
+                    safe := safe_citation_token(
+                        resolve_citation_input(line, project) if project else line
+                    )
+                ):
                     tokens.add(safe)
                 elif line.startswith("[[file:") and line.endswith("]]"):
                     if live_citation_token(line[7:-2]) == line:
@@ -112,7 +119,9 @@ def _at_or_after(timestamp: object, opening_time: datetime) -> bool:
         return False
 
 
-def _latest_turn(path: Path, session_id: str, opening_time: datetime | None) -> dict:
+def _latest_turn(
+    path: Path, session_id: str, opening_time: datetime | None, project: Path | None = None
+) -> dict:
     turn_id = None
     auditor = []
     auditor_attached_image = False
@@ -163,7 +172,7 @@ def _latest_turn(path: Path, session_id: str, opening_time: datetime | None) -> 
                                 if text and text[0].partition("\n")[0] == _REGION_RECORDED:
                                     region_scope_recorded = True
                                 continue
-                            tokens = _result_citations(block, tool)
+                            tokens = _result_citations(block, tool, project)
                             citations.update(tokens)
                             if (
                                 tool == _LIVE_TOOL
@@ -255,7 +264,7 @@ def stop(project: Path, stdin: TextIO, *, runner: Callable[[Path], None]) -> int
             raise ValueError("expected absolute transcript path")
         error = "could not read a safe turn from the transcript"
         opening = active_phase_opening(project)
-        turn = _latest_turn(transcript, session, opening.ts if opening else None)
+        turn = _latest_turn(transcript, session, opening.ts if opening else None, project)
         if opening is not None:
             turn["phase_opening_id"] = opening.id
         error = "could not archive the turn"

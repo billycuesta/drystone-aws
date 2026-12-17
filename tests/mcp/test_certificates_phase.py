@@ -67,9 +67,9 @@ def test_certificate_phase_proposals_pages_and_scope(
         )
     assert set(states) == {"expired_certificate", "imported_certificate_expiring"}
     args = {"item_id": "2.12", "region": EAST}
-    first = call_server_tool(server, "phase_facts", **args)
+    first = call_server_tool(server, "phase_facts", detail=True, **args)
     text = first + "\n".join(
-        call_server_tool(server, "phase_facts", **args, page=p) for p in (2, 3)
+        call_server_tool(server, "phase_facts", detail=True, **args, page=p) for p in (2, 3)
     )
     assert summary in first
     assert all(
@@ -88,10 +88,10 @@ def test_certificate_phase_proposals_pages_and_scope(
     assert "old.example.test" not in text
 
     empty, empty_dir = prepared(tmp_path / "empty", language, [], [])
-    output = call_server_tool(empty, "phase_facts", item_id="2.12")
+    output = call_server_tool(empty, "phase_facts", detail=True, item_id="2.12")
     assert absence in output and f"/{CLOUDFRONT_REGION}@global" in output
-    assert absence not in call_server_tool(empty, "phase_facts", **args)
+    assert absence not in call_server_tool(empty, "phase_facts", detail=True, **args)
     assert not read_logbook(empty_dir).by_type("item_reviewed")
 
     missing, _ = prepared(tmp_path / "missing", language, [], None)
-    assert absence not in call_server_tool(missing, "phase_facts", item_id="2.12")
+    assert absence not in call_server_tool(missing, "phase_facts", detail=True, item_id="2.12")

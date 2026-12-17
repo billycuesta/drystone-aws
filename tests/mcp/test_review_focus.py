@@ -14,7 +14,7 @@ from drystone.mcp.server import build_server
 from drystone.phases.loader import get_phase
 from drystone.phases.progress import record_resolution, start_phase
 from drystone.project.store import create_project, save_language
-from tests.mcp.test_confirm import call_text, confirmation_client
+from tests.mcp.test_confirm import authorize, call_text, confirmation_client
 from tests.mcp.test_framework_reference import select
 from tests.mcp.test_reading import NOW, save_full_snapshot
 from tests.project.test_project_store import make_project
@@ -512,7 +512,7 @@ def test_06r_unfocused_reload_of_a_focused_open_run_is_refused(tmp_path):
 
 def test_06rr_focused_load_during_an_items_only_run_is_refused(tmp_path):
     directory, server = audit(tmp_path)
-    call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=cancel)
+    call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=authorize_start)
     response = load_document(
         tmp_path, server, control_document(review_focus={"evidence": [ACCOUNT_SUMMARY]})
     )
@@ -522,7 +522,7 @@ def test_06rr_focused_load_during_an_items_only_run_is_refused(tmp_path):
 
 def test_06rrr_items_only_run_cannot_take_a_focused_then_an_unfocused_reference(tmp_path):
     directory, server = audit(tmp_path)
-    call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=cancel)
+    call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=authorize_start)
     load_document(tmp_path, server, control_document(review_focus={"evidence": [ACCOUNT_SUMMARY]}))
     response = load_document(tmp_path, server, control_document())
     assert "a review run is open for this phase" in response
@@ -664,7 +664,13 @@ def test_focus_is_rechecked_and_nothing_is_written_after_a_reference_change(tmp_
         ),
     }
     tool, arguments = calls[kind]
-    result = call_text(server, tool, arguments, callback=accept)
+
+    async def authorize_finding(ctx, params):
+        # finding_accept needs only the explicit accept decision.
+        return authorize(params.message)
+
+    callback = authorize_finding if tool == "finding_accept" else accept
+    result = call_text(server, tool, arguments, callback=callback)
     if kind.endswith("accept") or kind.endswith("accept_all"):
         assert ENDED_EN in result
     else:
@@ -693,10 +699,16 @@ async def cancel(ctx, params):
     return ElicitResult(action="cancel")
 
 
+async def authorize_start(ctx, params):
+    # Cancel no longer starts a review. The start dialog asks for the framework reference
+    # decision; "without" starts the items-only run this group needs.
+    return ElicitResult(action="accept", content={"decision": "without"})
+
+
 def test_items_only_run_follows_a_stored_focus(tmp_path):
     directory, server = audit(tmp_path)
     load_document(tmp_path, server, control_document(review_focus={"evidence": [ACCOUNT_SUMMARY]}))
-    call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=cancel)
+    call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=authorize_start)
     snap = snapshot(directory, ACCOUNT_SUMMARY, VPCS)
     assert "outside the review focus" in propose_item(server, "1.2", [citation(snap, VPCS)])
     assert not read_logbook(directory).by_type("item_proposed")

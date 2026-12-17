@@ -12,7 +12,13 @@ from drystone.phases.progress import start_phase
 from drystone.project.store import create_project
 from tests.facts.test_load_balancer_exposure import V2, load_balancer_fixture
 from tests.facts.test_tables import NOW
-from tests.mcp.test_reading import call_server_tool, entry, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    call_server_tool,
+    entry,
+    make_project,
+    save_full_snapshot,
+    unalias,
+)
 from tests.mcp.test_workload_roles import REGION, function, functions, instance_id, instances
 
 STATUS = "inspector2/account_status"
@@ -234,7 +240,9 @@ def test_6_8_renders_open_findings_with_honest_limits(tmp_path, language, mode):
     call_server_tool(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.8", **kwargs)
+        return unalias(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.8", **kwargs)
+        )
 
     report = pages(read)
     body = "\n".join(report)
@@ -324,7 +332,9 @@ def test_6_8_orders_ranks_pages_and_filters(tmp_path, language):
     call_server_tool(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.8", **kwargs)
+        return unalias(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.8", **kwargs)
+        )
 
     report = pages(read)
     assert len(report) >= 3, report
@@ -340,9 +350,9 @@ def test_6_8_orders_ranks_pages_and_filters(tmp_path, language):
     ]
     other_region = "\n".join(pages(read, region=EMPTY)[1:])
     assert data_rows(other_region, label["finding"]) == []
-    denied = call_server_tool(server, "phase_facts", item_id="6.7", severity="HIGH")
+    denied = call_server_tool(server, "phase_facts", detail=True, item_id="6.7", severity="HIGH")
     assert ("El filtro por severidad" if es else "Severity filters") in denied
-    rejected = call_server_tool(server, "phase_facts", item_id="6.8", vpc="vpc-123")
+    rejected = call_server_tool(server, "phase_facts", detail=True, item_id="6.8", vpc="vpc-123")
     assert ("Filtros" if es else "Filters") in rejected
     (finding,) = proposals(directory)
     assert finding.proposal.severity == "high"
@@ -503,7 +513,9 @@ def test_6_8_derives_internet_exposure_and_ranks_exposed_first(tmp_path, languag
     call_server_tool(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.8", **kwargs)
+        return unalias(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.8", **kwargs)
+        )
 
     report = pages(read)
     detail = data_rows("\n".join(report[1:]), label["finding"])
@@ -534,7 +546,7 @@ def test_6_8_derives_internet_exposure_and_ranks_exposed_first(tmp_path, languag
     assert hidden == [detail[2], detail[5]]
     unknown = data_rows("\n".join(pages(read, exposure="unknown")[1:]), label["finding"])
     assert unknown == [detail[3], detail[4]]
-    denied = call_server_tool(server, "phase_facts", item_id="6.7", exposure="exposed")
+    denied = call_server_tool(server, "phase_facts", detail=True, item_id="6.7", exposure="exposed")
     assert label["filter_only"] in denied
     (finding,) = proposals(directory)
     lines = finding.proposal.description.splitlines()
@@ -568,7 +580,9 @@ def test_6_8_exposure_is_unknown_when_phase_two_evidence_unusable(tmp_path, lang
     call_server_tool(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.8", **kwargs)
+        return unalias(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.8", **kwargs)
+        )
 
     detail = data_rows("\n".join(pages(read)[1:]), label["finding"])
     assert len(detail) == 2
@@ -611,7 +625,9 @@ def test_6_8_cannot_rule_out_exposure_from_sparse_enis_or_incomplete_function_ur
     call_server_tool(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.8", **kwargs)
+        return unalias(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.8", **kwargs)
+        )
 
     detail = data_rows("\n".join(pages(read)[1:]), "Open finding")
     assert len(detail) == 4
@@ -647,7 +663,9 @@ def test_6_8_uses_saved_load_balancer_backend_path(tmp_path, mode):
     call_server_tool(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.8", **kwargs)
+        return unalias(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.8", **kwargs)
+        )
 
     (finding,) = data_rows("\n".join(pages(read)[1:]), "Open finding")
     expected = "exposed" if mode == "effective" else "unknown"
@@ -681,7 +699,9 @@ def test_6_8_summary_previews_cited_limits_before_counts(tmp_path, language, mod
     call_server_tool(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.8", **kwargs)
+        return unalias(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.8", **kwargs)
+        )
 
     report = pages(read)
     summary = report[0]

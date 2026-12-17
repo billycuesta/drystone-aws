@@ -76,7 +76,7 @@ def _at_point(base, slug, sources):
     chunks = []
     page, total = 1, 1
     while page <= total:
-        output = call_tool(base, slug, "phase_facts", item_id="5.3", page=page)
+        output = call_tool(base, slug, "phase_facts", item_id="5.3", page=page, detail=True)
         assert output.startswith(f"Page {page} of "), output
         assert len(output) <= 4096
         payload, *footer = evidence_footer(output)

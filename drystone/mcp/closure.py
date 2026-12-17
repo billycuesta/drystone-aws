@@ -12,7 +12,6 @@ from pydantic import BaseModel, Field
 from drystone.ai.safety import credential_gate
 from drystone.logbook.store import LogbookView, read_logbook
 from drystone.mcp.confirm import (
-    CONFIRMATION_DECLINED,
     accepted_reply,
     ask_confirmation,
     confirmation_reference,
@@ -181,9 +180,9 @@ def register_phase_close(server: MCPServer, slug: str, root: Path) -> None:
         response = accepted_reply(reply)
         if closure.needs_confirmation:
             if response is None:
-                return non_acceptance_message(reply)
+                return non_acceptance_message(reply, language=closure.language)
             if response.decision == "No cerrar":
-                return CONFIRMATION_DECLINED
+                return engine_text("closure.kept_open", closure.language)
         phase = closure.summary.phase_id
         if phase_id is None and load_project(slug, base=root).active_phase != phase:
             return _PHASE_CHANGED
@@ -206,7 +205,12 @@ def register_phase_close(server: MCPServer, slug: str, root: Path) -> None:
         reply: Annotated[ElicitationResult[_Decision], Resolve(confirmation)],
         phase_id: str | None = None,
     ) -> str:
-        """Close the requested or active phase; ask the auditor only when there are gaps."""
+        """Close the requested or active phase; ask the auditor only when there are gaps.
+
+        Results: "Cerrar" closes the phase. "No cerrar" accepts keeping it open: nothing is
+        closed. Decline, cancel, expiry, an unanswered dialog and an unauthorized answer each
+        return their own message and close nothing.
+        """
         if isinstance(closure, str):
             result = closure
         else:

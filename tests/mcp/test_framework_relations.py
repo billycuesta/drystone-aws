@@ -90,8 +90,17 @@ def test_review_start_reuses_reference_and_cancellation_runs_items_only(tmp_path
     async def cancel(ctx, params):
         return ElicitResult(action="cancel")
 
-    without = call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=cancel)
-    assert "without" in without.lower() and "Pending items" in without
+    async def without(ctx, params):
+        return ElicitResult(action="accept", content={"decision": "without"})
+
+    # Cancelling the reference dialog starts nothing; only the explicit "without" does.
+    refused = call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=cancel)
+    assert "not started" in refused.lower() and "Pending items" not in refused
+    assert len(read_logbook(directory).by_type("review_run_started")) == 1
+    answered = call_text(
+        server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=without
+    )
+    assert "without" in answered.lower() and "Pending items" in answered
     none_dir, none_server = audit(tmp_path / "other", framework="None")
     response = call_text(none_server, "automatic_phase_review", {"phase_id": "phase-1"})
     assert "without" in response.lower() and "Pending items" in response

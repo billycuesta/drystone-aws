@@ -166,7 +166,7 @@ def test_9_4_flow_log_to_an_own_log_group_shows_that_group_retention(tmp_path, l
     }
     rows = retention_rows(rules=[], logs=None, retention=30, flow_logs=[flow])
     directory, _, read = retention_start(tmp_path, language, rows)
-    text = read() + read(page=2)
+    text = read(detail=True) + read(page=2, detail=True)
     assert LOG_GROUP in text and "30" in text
     assert "fl-example-1" not in text
     assert not retention_findings(directory)
@@ -183,7 +183,7 @@ def test_9_4_a_7_10_bucket_finding_does_not_hide_a_log_group_with_the_same_name(
     ]
     directory, tool, read = retention_start(tmp_path, language, rows)
     declare(directory, language, identity("s3_bucket", EAST, BUCKET), "yes", index="bucket")
-    tool("phase_facts", item_id="7.10")
+    tool("phase_facts", detail=True, item_id="7.10")
     read()
     seven = [
         state.proposal

@@ -7,7 +7,7 @@ from drystone.core.evidence import EvidenceEntry
 from drystone.logbook.store import read_logbook
 from drystone.mcp.server import build_server
 from drystone.phases.progress import record_resolution, summarize_phase
-from tests.mcp.test_confirm import call_text
+from tests.mcp.test_confirm import authorize, call_text
 from tests.mcp.test_phase_review_return1 import audit, propose
 from tests.mcp.test_reading import NOW, save_full_snapshot
 from tests.project.test_project_store import make_project
@@ -180,7 +180,7 @@ def test_run_findings_use_existing_proposal_acceptance_and_bulk_rejection(tmp_pa
     assert "H-1" in call_text(server, "review_run_summary", {"phase_id": "phase-1"})
 
     async def accept_finding(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     assert "accepted" in call_text(
         server, "finding_accept", {"finding_id": "H-1"}, callback=accept_finding

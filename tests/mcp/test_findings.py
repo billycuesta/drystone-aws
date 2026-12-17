@@ -12,7 +12,13 @@ from drystone.mcp.findings import list_proposed, propose_finding
 from drystone.mcp.server import build_server
 from drystone.phases.progress import record_resolution, start_phase, summarize_phase
 from drystone.project.store import create_project, load_project
-from tests.mcp.test_confirm import AUDITOR_REFUSAL, CONFIRMATION_PROTOCOLS, call_text
+from tests.mcp.test_confirm import (
+    AUDITOR_CANCELLED,
+    AUDITOR_REFUSAL,
+    CONFIRMATION_PROTOCOLS,
+    authorize,
+    call_text,
+)
 from tests.project.test_project_store import make_project
 
 
@@ -70,7 +76,7 @@ def test_accept_is_idempotent_and_phase_analysis_only_reports_accepted_findings(
         messages.append(params.message)
         # The logbook is still untouched when the client is presented with the decision.
         assert not read_logbook(directory).by_type("finding")
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     args = {"finding_id": accepted}
     assert "accepted" in call_text(
@@ -134,8 +140,8 @@ def test_unconfirmed_proposal_and_logbook_remain_unchanged(audit, action, protoc
         protocol=protocol,
     )
 
-    expected = (
-        AUDITOR_REFUSAL if action in {"decline", "cancel"} else "requires auditor confirmation"
+    expected = {"decline": AUDITOR_REFUSAL, "cancel": AUDITOR_CANCELLED}.get(
+        action, "requires auditor confirmation"
     )
     assert result == expected
     assert len(messages) == (0 if action == "unsupported" else 1)
@@ -149,7 +155,7 @@ def test_unknown_proposal_does_not_request_confirmation_or_write(audit):
 
     async def answer(ctx, params):
         messages.append(params.message)
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     logbook = read_logbook(directory)
     result = call_text(server, "finding_accept", {"finding_id": "H-99"}, callback=answer)
@@ -196,7 +202,7 @@ def test_unusable_citations_do_not_request_confirmation(audit, protocol, case):
 
     async def answer(ctx, params):
         messages.append(params.message)
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = call_text(
         server, "finding_accept", {"finding_id": finding_id}, callback=answer, protocol=protocol
@@ -225,7 +231,7 @@ def test_accepted_proposal_returns_plain_engine_refusal(audit, protocol, phase_i
 
     async def answer(ctx, params):
         messages.append(params.message)
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = call_text(
         server, "finding_accept", {"finding_id": finding_id}, callback=answer, protocol=protocol
@@ -255,7 +261,7 @@ def test_accepts_on_auditor_declaration_without_account_citations(audit, protoco
     async def answer(ctx, params):
         messages.append(params.message)
         assert not read_logbook(directory).by_type("finding")
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = call_text(
         server,
@@ -307,7 +313,7 @@ def test_web_only_or_blank_declaration_does_not_request_confirmation(
 
     async def answer(ctx, params):
         messages.append(params.message)
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = call_text(
         server,
@@ -332,7 +338,7 @@ def test_acceptance_rechecks_citations_after_confirmation(audit, protocol):
     async def answer(ctx, params):
         messages.append(params.message)
         (directory / "inputs" / "audit.txt").unlink()
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = call_text(
         server, "finding_accept", {"finding_id": finding_id}, callback=answer, protocol=protocol
@@ -395,7 +401,7 @@ def test_edit_accepted_finding_requires_before_after_confirmation(audit, protoco
     secret = "AKIAIOSFODNN7EXAMPLE"
 
     async def accept(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     call_text(
         server, "finding_accept", {"finding_id": finding_id}, callback=accept, protocol=protocol
@@ -410,7 +416,11 @@ def test_edit_accepted_finding_requires_before_after_confirmation(audit, protoco
                 directory,
                 {"type": "finding_edited", "finding_id": finding_id, "title": "Concurrent edit"},
             )
-        return ElicitResult(action="accept" if action == "stale" else action, content={})
+        return (
+            authorize(params.message)
+            if action in {"accept", "stale"}
+            else ElicitResult(action=action)
+        )
 
     result = call_text(
         server,
@@ -468,8 +478,8 @@ def test_edit_accepted_finding_requires_before_after_confirmation(audit, protoco
         assert after.entries[:-1] == before.entries
         assert after.entries[-1].title == "Concurrent edit"
     else:
-        assert result == (
-            "requires auditor confirmation" if action == "unsupported" else AUDITOR_REFUSAL
+        assert result == {"decline": AUDITOR_REFUSAL, "cancel": AUDITOR_CANCELLED}.get(
+            action, "requires auditor confirmation"
         )
         assert after == before
     count = len(messages)
@@ -490,7 +500,7 @@ def test_edit_preview_omits_unchanged_fields_and_keeps_multiline_changes_togethe
     finding_id = propose(directory, "Unchanged title")
 
     async def accept(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = call_text(
         server, "finding_accept", {"finding_id": finding_id}, callback=accept, protocol=protocol
@@ -528,7 +538,7 @@ def test_accept_rejects_changed_proposal_even_if_displayed_fields_match(audit, p
     async def answer(ctx, params):
         messages.append(params.message)
         store.write_text(updated)
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = call_text(
         server, "finding_accept", {"finding_id": finding_id}, callback=answer, protocol=protocol

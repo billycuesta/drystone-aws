@@ -59,7 +59,7 @@ def test_storage_phase_pages_and_proposes_only_cited_public_resources(
             name in proposal.description
             for name in ("snap-private", "unknown-000", "repository-public")
         )
-    first = call_server_tool(server, "phase_facts", item_id="2.6", region=REGION)
+    first = call_server_tool(server, "phase_facts", item_id="2.6", region=REGION, detail=True)
     assert all(
         term in first
         for term in (
@@ -71,7 +71,9 @@ def test_storage_phase_pages_and_proposes_only_cited_public_resources(
             "/s3/account_public_access_block@global",
         )
     )
-    second = call_server_tool(server, "phase_facts", item_id="2.6", region=REGION, page=2)
+    second = call_server_tool(
+        server, "phase_facts", item_id="2.6", region=REGION, page=2, detail=True
+    )
     assert "unknown-" in second and "snap-public" not in second
     pages = first + second
     assert (

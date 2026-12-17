@@ -13,9 +13,13 @@ from drystone.mcp.confirm import (
     ask_confirmation,
     confirmation_block,
     confirmation_reference,
+    decision_form,
+    explicitly_authorized,
     non_acceptance_message,
     protect_confirmation,
+    unauthorized_message,
 )
+from drystone.mcp.i18n import engine_text
 
 
 class Reply(BaseModel):
@@ -24,6 +28,16 @@ class Reply(BaseModel):
 
 CONFIRMATION_PROTOCOLS = ("2025-11-25", "2026-07-28")
 AUDITOR_REFUSAL = "Declined by the auditor: nothing was executed or applied."
+AUDITOR_CANCELLED = "Cancelled by the auditor: nothing was executed or applied."
+AUDITOR_UNAUTHORIZED = (
+    "Not authorized: the answer lacked the explicit accept decision, or the reference "
+    "no longer matches the displayed action; nothing was executed or applied."
+)
+
+
+def authorize(message, **content):
+    """Answer a dialog as the auditor would: an explicit accept decision."""
+    return ElicitResult(action="accept", content={"decision": "accept", **content})
 
 
 def confirmation_client(server, protocol, *, callback=None):
@@ -82,7 +96,7 @@ def test_confirmation_returns_data_only_on_accept(protocol, action):
         expected = {
             "accept": "Auditor decision",
             "decline": AUDITOR_REFUSAL,
-            "cancel": AUDITOR_REFUSAL,
+            "cancel": AUDITOR_CANCELLED,
         }
         assert result == expected.get(action, "requires auditor confirmation")
     assert messages == ([] if action == "unsupported" else ["Confirm the decision"])
@@ -129,3 +143,109 @@ def test_confirmation_block_renders_plain_masked_text_on_each_round(protocol, la
     assert name.startswith(r'Name: "First line \"Second\" <secret:')
     assert name.endswith('"')
     assert binding == f"{label}: {reference}"
+
+
+@pytest.mark.parametrize("protocol", CONFIRMATION_PROTOCOLS)
+def test_each_outcome_has_its_own_message(protocol):
+    server = MCPServer("confirmation-test")
+    protect_confirmation(server, "decide")
+    reference = confirmation_reference("decide", "fixture snapshot")
+    form = decision_form("DecideForm", Reply, "en", expected_reference=reference)
+
+    async def confirmation() -> Elicit[form]:
+        return ask_confirmation(f"Confirm the decision\nReference: {reference}", form)
+
+    @server.tool(structured_output=False)
+    async def decide(reply: Annotated[ElicitationResult[form], Resolve(confirmation)]) -> str:
+        approval = accepted_reply(reply)
+        if approval is None:
+            return non_acceptance_message(reply)
+        if not explicitly_authorized(approval, reference):
+            return unauthorized_message()
+        return approval.reason
+
+    def answering(action, **content):
+        async def answer(ctx, params):
+            return ElicitResult(action=action, content=content or None)
+
+        return answer
+
+    outcomes = {
+        "accept": call_text(
+            server,
+            "decide",
+            callback=answering("accept", reason="Auditor decision", decision="accept"),
+            protocol=protocol,
+        ),
+        "decline": call_text(server, "decide", callback=answering("decline"), protocol=protocol),
+        "cancel": call_text(server, "decide", callback=answering("cancel"), protocol=protocol),
+        "unauthorized": call_text(
+            server,
+            "decide",
+            callback=answering("accept", reason="Auditor decision"),
+            protocol=protocol,
+        ),
+        "required": call_text(server, "decide", protocol=protocol),
+    }
+    assert outcomes == {
+        "accept": "Auditor decision",
+        "decline": AUDITOR_REFUSAL,
+        "cancel": AUDITOR_CANCELLED,
+        "unauthorized": AUDITOR_UNAUTHORIZED,
+        "required": "requires auditor confirmation",
+    }
+    assert engine_text("confirmation.expired", "en") not in outcomes.values()
+
+
+@pytest.mark.parametrize("protocol", CONFIRMATION_PROTOCOLS)
+def test_prefilled_reference_authorizes_accept_alone(protocol):
+    server = MCPServer("confirmation-test")
+    protect_confirmation(server, "decide")
+    reference = confirmation_reference("decide", "fixture snapshot")
+    form = decision_form("DecideForm", Reply, "en", expected_reference=reference)
+    messages, schemas, committed = [], [], []
+
+    async def confirmation() -> Elicit[form]:
+        return ask_confirmation(f"Confirm the decision\nReference: {reference}", form)
+
+    @server.tool(structured_output=False)
+    async def decide(reply: Annotated[ElicitationResult[form], Resolve(confirmation)]) -> str:
+        approval = accepted_reply(reply)
+        if not explicitly_authorized(approval, reference):
+            return unauthorized_message()
+        committed.append(approval.reason)
+        return approval.reason
+
+    def answering(**content):
+        async def answer(ctx, params):
+            messages.append(params.message)
+            schemas.append(params.requested_schema)
+            return ElicitResult(action="accept", content=content)
+
+        return answer
+
+    explicit = call_text(
+        server,
+        "decide",
+        callback=answering(reason="Auditor decision", decision="accept"),
+        protocol=protocol,
+    )
+    # The pre-filled default equals the Reference line shown in the dialog.
+    displayed = messages[0].splitlines()[1]
+    assert displayed == f"Reference: {reference}"
+    assert schemas[0]["properties"]["reference"]["default"] == reference
+    assert schemas[0]["properties"]["decision"]["default"] == "decline"
+    assert explicit == "Auditor decision"
+
+    default_form = call_text(
+        server, "decide", callback=answering(reason="Auditor decision"), protocol=protocol
+    )
+    edited = call_text(
+        server,
+        "decide",
+        callback=answering(reason="Auditor decision", decision="accept", reference="0" * 32),
+        protocol=protocol,
+    )
+    assert default_form == AUDITOR_UNAUTHORIZED
+    assert edited == AUDITOR_UNAUTHORIZED
+    assert committed == ["Auditor decision"]

@@ -9,6 +9,7 @@ removed; the page text, including citation markers, is kept as the page states i
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
@@ -22,10 +23,19 @@ from drystone.mcp.reading import (
     render_report_cached_page,
 )
 from drystone.phases.loader import CatalogError, get_item_title, get_phase
-from drystone.project.models import PROJECT_LANGUAGES, resolve_project_language
+from drystone.privacy.gate import PrivacyLeakError
+from drystone.project.models import PROJECT_LANGUAGES, ProjectLanguage, resolve_project_language
 from drystone.project.store import ProjectError, load_project
 
-from .blocks import ReportBlock, ReportError, parse_blocks
+from .blocks import (
+    ReadableBlock,
+    ReadableNoteBlock,
+    ReadableTableBlock,
+    ReportBlock,
+    ReportError,
+    parse_blocks,
+)
+from .readable import readable_tables
 
 # Every filter phase_facts accepts, except the item and the page that this module drives.
 # topic is excluded: a topic page is not an item page and cannot be requested.
@@ -56,6 +66,7 @@ REPORT_SECONDS_BUDGET = 90
 ROW_CAP = 200
 MAX_ROW_OFFSET = 100_000
 _ITEM_ID = re.compile(r"\d{1,2}\.\d{1,3}")
+_LONG_READ_NOTICE = re.compile(r"\n(?:Long read: |Lectura larga: )[^\n]*\Z")
 
 _PAGE_TEMPLATE = "Page {page} of {total}"  # the fixed English header of item and index pages
 
@@ -93,7 +104,8 @@ async def item_data_blocks(
     filters: Mapping[str, object] | None = None,
     row_offset: int = 0,
     progress: Callable[[int, int], Awaitable[None]] | None = None,
-) -> tuple[ReportBlock, ...]:
+    cache: dict | None = None,
+) -> tuple[ReportBlock | ReadableBlock, ...]:
     """A title block per item, then its rows from row_offset on, at most ROW_CAP of them.
 
     Rows are counted across all the item's pages. A page is kept whole when all its rows fall
@@ -118,12 +130,13 @@ async def item_data_blocks(
     server = MCPServer("drystone-report")
     register_reading_tools(server, slug, root)
     # This cache belongs to one report reader and therefore to its saved snapshot.
-    page_cache: dict[tuple[str, str, str], dict] = {}
-    blocks: list[dict] = []
+    # Shared with the highlights of the same report: each item is computed once per report.
+    page_cache: dict[tuple[str, str, str], dict] = {} if cache is None else cache
+    parsed: list[ReportBlock | ReadableBlock] = []
     started = time.monotonic()
     for item_id in ids:
         title = get_item_title(item_id, language)
-        blocks.append({"type": "title", "text": f"{item_id} {title}"})
+        parsed.extend(parse_blocks([{"type": "title", "text": f"{item_id} {title}"}]))
         key = (item_id, language, repr(sorted(filters.items())))
         captured = page_cache.setdefault(key, {})
         first = await _page(server, item_id, 1, filters, captured)
@@ -140,8 +153,99 @@ async def item_data_blocks(
             pages.append(await _page(server, item_id, number, filters, captured))
             if progress:
                 await progress(number, first.total)
-        blocks.extend(_capped_blocks(item_id, pages, row_offset))
-    return parse_blocks(blocks)
+        if row_offset == 0:
+            # Tables describe the whole item, so a later row window does not repeat them.
+            parsed.extend(readable_blocks(item_id, captured.get("facts", {}), language))
+        parsed.extend(parse_blocks(_capped_blocks(item_id, pages, row_offset)))
+    return tuple(parsed)
+
+
+_EVIDENCE_TOKEN = re.compile(r"\[\[evidence:[^\]\n]+\]\]")
+
+
+@dataclass(frozen=True)
+class ItemRead:
+    """What one item's pages were read from: its facts and the evidence its pages cite."""
+
+    facts: Mapping[str, object]
+    citations: tuple[str, ...]
+
+
+async def read_items(
+    slug: str,
+    root: Path,
+    *,
+    items: Sequence[str],
+    filters: Mapping[str, object] | None = None,
+    cache: dict | None = None,
+) -> dict[str, ItemRead]:
+    """Read every page of each item once, as the item data does, for the report's highlights.
+
+    Nothing is written. The facts are the ones the first page read captured; the citations are
+    the evidence references the pages' footers give, each once, in page order.
+    """
+    filters = dict(filters or {})
+    unknown = sorted(set(filters) - FILTERS)
+    if unknown:
+        raise ReportError(f"unsupported filter: {', '.join(unknown)}")
+    try:
+        language = resolve_project_language(load_project(slug, base=root).language)
+    except ProjectError as exc:
+        raise ReportError("project is not available") from exc
+    server = MCPServer("drystone-report")
+    register_reading_tools(server, slug, root)
+    started = time.monotonic()
+    page_cache: dict[tuple[str, str, str], dict] = {} if cache is None else cache
+    reads: dict[str, ItemRead] = {}
+    for item_id in items:
+        key = (item_id, language, repr(sorted(filters.items())))
+        captured = page_cache.setdefault(key, {})
+        try:
+            first = await _page(server, item_id, 1, filters, captured)
+        except ReportError:
+            # An item whose page cannot be read has no facts: it gives no highlight.
+            reads[item_id] = ItemRead({}, ())
+            continue
+        if first.total > REPORT_PAGE_BUDGET:
+            raise ReportError(
+                engine_text("report.error.page_budget", language, pages=REPORT_PAGE_BUDGET)
+            )
+        pages = [first]
+        for number in range(2, first.total + 1):
+            if time.monotonic() - started > REPORT_SECONDS_BUDGET:
+                raise ReportError("the report took too long to read; narrow the scope")
+            pages.append(await _page(server, item_id, number, filters, captured))
+        cited = dict.fromkeys(
+            token for page in pages for token in _EVIDENCE_TOKEN.findall(page.footer)
+        )
+        reads[item_id] = ItemRead(captured.get("facts", {}), tuple(cited))
+    return reads
+
+
+def readable_blocks(
+    item_id: str, facts: Mapping[str, object], language: ProjectLanguage
+) -> tuple[ReadableBlock, ...]:
+    """Drystone's readable tables for one item, from the facts its page was read from.
+
+    An item with nothing to tabulate gets a note that points to its full item data.
+    """
+    try:
+        tables = readable_tables(item_id, facts, language, ROW_CAP)
+    except PrivacyLeakError:
+        tables = ()
+    if not tables:
+        return (ReadableNoteBlock(type="readable_note", item=item_id),)
+    return tuple(
+        ReadableTableBlock(
+            type="readable_table",
+            item=item_id,
+            caption=table.caption,
+            headers=table.headers,
+            rows=table.rows,
+            total=table.total,
+        )
+        for table in tables
+    )
 
 
 def _capped_blocks(item_id: str, pages: Sequence["_Page"], row_offset: int) -> list[dict]:
@@ -228,13 +332,16 @@ async def _page(
     else:
         token = _REPORT_PAGE_CAPTURE.set(captured)
         try:
+            # A report is a local deliverable and keeps names: read the item in detail mode.
             result = await server.call_tool(
-                "phase_facts", {"item_id": item_id, "page": number, **filters}
+                "phase_facts", {"item_id": item_id, "page": number, **filters, "detail": True}
             )
         finally:
             _REPORT_PAGE_CAPTURE.reset(token)
         content = result.content if hasattr(result, "content") else result[0]
         text = "".join(part.text for part in content if isinstance(part, TextContent))
+        # The long-read line is a paging hint for chat readers, not item content.
+        text = _LONG_READ_NOTICE.sub("", text)
         failed = getattr(result, "is_error", False)
     if failed or not text:
         raise ReportError(f"item {item_id} page {number} could not be read")

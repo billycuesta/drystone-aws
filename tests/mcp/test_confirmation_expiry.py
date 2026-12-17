@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from mcp.server import request_state
@@ -17,7 +18,7 @@ from drystone.project.store import create_project
 from tests.cli.snapshot_support import FakeSession
 from tests.mcp.test_capture_inventory import call_capture
 from tests.mcp.test_capture_inventory import fake_inventory as fake_inventory
-from tests.mcp.test_confirm import CONFIRMATION_PROTOCOLS, call_text, confirmation_client
+from tests.mcp.test_confirm import CONFIRMATION_PROTOCOLS, authorize, call_text, confirmation_client
 from tests.mcp.test_findings import propose
 from tests.project.test_project_store import make_project
 
@@ -48,11 +49,17 @@ def clock(monkeypatch):
     return clock
 
 
+# Derived presentation cache, rebuilt from the project on every refresh: not project state.
+DERIVED_UI_STATE = Path("mcp/ui_state.json")
+
+
 def project_tree(directory):
     # Include every logbook, project and snapshot byte, and detect new files/directories.
+    # The only exclusion is the derived UI-state cache.
     return {
         path.relative_to(directory): None if path.is_dir() else path.read_bytes()
         for path in directory.rglob("*")
+        if path.relative_to(directory) != DERIVED_UI_STATE
     }
 
 
@@ -118,8 +125,8 @@ def test_expired_confirmation_changes_nothing(
             args = {"finding_id": propose(directory, "Fixture observation")}
             if tool == "finding_edit":
 
-                async def accept(_ctx, _params):
-                    return ElicitResult(action="accept", content={})
+                async def accept(_ctx, params):
+                    return authorize(params.message)
 
                 assert "accepted" in call_text(server, "finding_accept", args, callback=accept)
                 args["title"] = "Updated observation"

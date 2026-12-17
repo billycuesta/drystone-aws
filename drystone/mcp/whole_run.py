@@ -22,6 +22,7 @@ from drystone.mcp.confirm import (
 from drystone.mcp.findings import _Acceptance, _record_accepted
 from drystone.mcp.framework import reference_for_phase
 from drystone.mcp.i18n import engine_text, review_refusal
+from drystone.mcp.phase_review import current_full_snapshot, stale_citations
 from drystone.mcp.reading import _wrapped
 from drystone.mcp.relations import prefixed
 from drystone.mcp.review_focus import (
@@ -50,6 +51,7 @@ from drystone.phases.review import (
     proposal_status,
     relation_status,
 )
+from drystone.privacy.account_aliases import resolve_citation_input
 from drystone.project.models import resolve_project_language
 from drystone.project.store import load_project, project_dir
 
@@ -330,6 +332,7 @@ def register_whole_run(server: MCPServer, slug: str, root: Path) -> None:
     ) -> str:
         """Record a cited assistant finding using the existing proposed-finding flow."""
         directory, language = context()
+        citations = [resolve_citation_input(data, directory) for data in citations]
 
         def guard(view: LogbookView) -> None:
             if phase_status(phase_id, view) is not PhaseStatus.in_progress:
@@ -352,6 +355,13 @@ def register_whole_run(server: MCPServer, slug: str, root: Path) -> None:
                 raise ValueError("outside the review focus")
 
         try:
+            notice = stale_citations(
+                read_logbook(directory),
+                [SnapshotCitation.model_validate(c) for c in citations],
+                language,
+            )
+            if notice is not None:
+                description = f"{description} {notice}"
             entry = append(
                 directory,
                 {
@@ -367,7 +377,8 @@ def register_whole_run(server: MCPServer, slug: str, root: Path) -> None:
                 },
                 guard=guard,
             )
-            return engine_text("review.run.finding_saved", language, finding=entry.finding_id)
+            saved = engine_text("review.run.finding_saved", language, finding=entry.finding_id)
+            return saved if notice is None else f"{saved}\n{notice}"
         except (ValueError, OSError) as exc:
             return review_refusal(exc, language)
 
@@ -458,6 +469,15 @@ def register_whole_run(server: MCPServer, slug: str, root: Path) -> None:
                 auditor=", ".join(auditor_items) or "—",
                 questions="" if questions else "—",
             )
+            current = current_full_snapshot(view)
+            if current is not None:
+                summary += "\n" + engine_text("review.snapshot_used", language, snapshot=current)
+                cited = [c for entry in item_proposals for c in entry.citations] + [
+                    c for state in _findings(view, phase_id) for c in state.proposal.citations
+                ]
+                notice = stale_citations(view, cited, language)
+                if notice is not None:
+                    summary += "\n" + notice
             outside = pending_outside_focus(
                 view, directory, phase_id, reference_for_phase(directory, phase_id)
             )

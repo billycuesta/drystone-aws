@@ -6,7 +6,13 @@ from drystone.core.evidence import CollectionStatus
 from drystone.mcp.server import build_server
 from drystone.phases.progress import start_phase
 from drystone.project.store import create_project
-from tests.mcp.test_reading import call_server_tool, entry, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    call_server_tool,
+    entry,
+    make_project,
+    save_full_snapshot,
+    unalias,
+)
 from tests.mcp.test_workload_inventory import data_rows, pages
 from tests.mcp.test_workload_roles import EMPTY, REGION
 
@@ -75,7 +81,7 @@ def test_6_7_cites_registry_type_and_rule_scope_separately_from_observed_coverag
     server = build_server(project.slug, base=tmp_path)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.7", **kwargs)
+        return unalias(call_server_tool(server, "phase_facts", item_id="6.7", **kwargs))
 
     report = pages(read)
     assert ("no prueba la cobertura" if es else "does not prove coverage") in report[0]
@@ -129,7 +135,7 @@ def test_6_7_pages_every_filter_of_a_large_registry_rule(tmp_path):
     server = build_server(project.slug, base=tmp_path)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.7", **kwargs)
+        return unalias(call_server_tool(server, "phase_facts", item_id="6.7", **kwargs))
 
     detail = "\n".join(pages(read, region=REGION)[1:])
     cited_rules = [

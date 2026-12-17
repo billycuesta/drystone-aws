@@ -76,7 +76,7 @@ def open_review(tmp_path, language, full, **kwargs):
     directory, name, tool, _ = open_project(tmp_path, language, full, **kwargs)
 
     def read(**filters):
-        return tool("phase_facts", item_id="7.4", **filters)
+        return tool("phase_facts", detail=True, item_id="7.4", **filters)
 
     return directory, name, tool, read
 
@@ -185,7 +185,7 @@ def test_7_4_review_declarations_only_with_safe_paged_details_and_two_findings(t
     assert all(SENTINEL not in page for page in [script, first, *rest])
     fact = "drystone.facts.key_policies:key_policies"
     for number, body in enumerate([first, *rest], 1):
-        alternate = tool("read_evidence", fact=fact, page=number)
+        alternate = tool("read_evidence", detail=True, fact=fact, page=number)
         assert [line for line in alternate.splitlines() if "drystone-untrusted" not in line] == [
             line for line in body.splitlines() if "drystone-untrusted" not in line
         ]

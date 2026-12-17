@@ -7,7 +7,7 @@ from typing import Annotated
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.resolve import Elicit, ElicitationResult, Resolve
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field
 
 from drystone.ai.safety import credential_gate
 from drystone.cli import actions
@@ -22,8 +22,11 @@ from drystone.mcp.confirm import (
     ask_confirmation,
     confirmation_reference,
     confirmation_value,
+    decision_form,
+    explicitly_authorized,
     non_acceptance_message,
     protect_confirmation,
+    unauthorized_message,
 )
 from drystone.mcp.i18n import engine_text, inventory_resource_type
 from drystone.project.models import ProjectModel, resolve_project_language
@@ -50,6 +53,15 @@ class _Decision:
 
 def _scope(project: ProjectModel) -> tuple:
     return project.account_id, project.partition, project.profile, project.regions
+
+
+def _region_reference(decision: _Decision) -> str:
+    return confirmation_reference(
+        _TOOL,
+        decision.job.model_dump_json(),
+        repr(_scope(decision.project)),
+        decision.selection,
+    )
 
 
 def region_reason_lines(result: InventoryResult, language: str) -> list[str]:
@@ -118,12 +130,7 @@ def register_region_confirmation(
     ) -> Elicit[_RegionReply] | None:
         if isinstance(decision, str) or not isinstance(decision.job.result, InventoryResult):
             return None
-        reference = confirmation_reference(
-            _TOOL,
-            decision.job.model_dump_json(),
-            repr(_scope(decision.project)),
-            decision.selection,
-        )
+        reference = _region_reference(decision)
         language = resolve_project_language(decision.project.language)
         empty = engine_text("regions.none", language)
         proposal = confirmation_value(decision.proposal or empty)
@@ -137,10 +144,12 @@ def register_region_confirmation(
                 f"{engine_text('reference', language)}: {reference}",
             )
         )
-        form = create_model(
+        form = decision_form(
             "ConfirmInventoryRegions",
-            __base__=_RegionReply,
-            __config__={"title": engine_text("regions.form", language)},
+            _RegionReply,
+            language,
+            expected_reference=reference,
+            config={"title": engine_text("regions.form", language)},
             regions=(
                 str,
                 Field(
@@ -197,8 +206,10 @@ def register_region_confirmation(
             result = decision
         else:
             response = accepted_reply(reply)
-            if response is None:
-                result = non_acceptance_message(reply)
+            if not explicitly_authorized(response, _region_reference(decision)):
+                result = (
+                    non_acceptance_message(reply) if response is None else unauthorized_message()
+                )
             else:
                 try:
                     result = save(decision, response)

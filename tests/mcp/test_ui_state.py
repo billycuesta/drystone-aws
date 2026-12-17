@@ -6,7 +6,6 @@ from stat import S_IMODE
 import pytest
 from mcp.client._memory import InMemoryTransport
 from mcp.client.client import Client
-from mcp.types import ElicitResult
 
 from drystone.ai.config import AIConfig, config_path, save_config
 from drystone.core.evidence import CollectionStatus
@@ -20,9 +19,9 @@ from drystone.mcp.server import build_server
 from drystone.phases import loader
 from drystone.phases.loader import get_phase
 from drystone.phases.progress import close_phase, record_finding, record_resolution, start_phase
-from drystone.project.store import create_project
+from drystone.project.store import create_project, load_project
 from tests.facts.test_tables import NOW, entry
-from tests.mcp.test_confirm import call_text
+from tests.mcp.test_confirm import authorize, call_text
 from tests.mcp.test_reading import call_server_tool, call_tool, save_full_snapshot
 from tests.mcp.test_scribe_extract import (
     _TURN,
@@ -377,7 +376,7 @@ def test_ui_state_projects_current_finding_lifecycle(tmp_path):
     server = build_server(directory.name, base=tmp_path)
 
     async def yes(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     assert (
         call_text(
@@ -464,7 +463,7 @@ def test_ui_state_moves_findings_to_accepted_and_keeps_rejections_separate(tmp_p
     side_file.write_text("ignored legacy content")
 
     async def answer(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = call_text(
         server,
@@ -750,6 +749,44 @@ def test_write_refuses_an_mcp_directory_symlink(tmp_path):
     assert not list(target.iterdir())
 
 
+def test_failed_build_names_the_active_phase_and_marks_partial(tmp_path, monkeypatch):
+    project = make_project(active_phase="phase-1")
+    directory = create_project(project, base=tmp_path)
+    path = directory / "mcp" / "ui_state.json"
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, "phase": {"id": "phase-7"}}), encoding="utf-8")
+
+    def broken_summary(*args, **kwargs):
+        raise RuntimeError("simulated summary failure")
+
+    monkeypatch.setattr(ui_state, "summarize_phase", broken_summary)
+    ui_state.refresh_ui_state(directory)
+
+    state = json.loads(path.read_text(encoding="utf-8"))
+    active = load_project(project.slug, base=tmp_path).active_phase
+    assert state["phase"]["id"] == active == "phase-1"
+    assert state["phase"]["title"] == loader.get_phase_title("phase-1", "en")
+    assert state["state_partial"] is True
+    assert "phase-7" not in path.read_text(encoding="utf-8")
+
+
+def test_failed_build_without_a_readable_project_removes_the_stale_state(tmp_path, monkeypatch):
+    project = make_project(active_phase="phase-1")
+    directory = create_project(project, base=tmp_path)
+    path = directory / "mcp" / "ui_state.json"
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, "phase": {"id": "phase-7"}}), encoding="utf-8")
+
+    def unreadable(*args, **kwargs):
+        raise RuntimeError("simulated project failure")
+
+    monkeypatch.setattr(ui_state, "build_ui_state", unreadable)
+    monkeypatch.setattr(ui_state, "load_project", unreadable)
+    ui_state.refresh_ui_state(directory)
+
+    assert not path.exists()
+
+
 def test_successful_phase_tools_refresh_the_file(tmp_path):
     project = make_project()
     directory = create_project(project, base=tmp_path)
@@ -764,6 +801,16 @@ def test_successful_phase_tools_refresh_the_file(tmp_path):
     assert "1.1" in call_tool(tmp_path, project.slug, "phase_status")
     state = json.loads(path.read_text(encoding="utf-8"))
     assert state["phase"]["items"][0]["state"] == "blocked"
+
+
+def test_state_phase_matches_the_project_active_phase_after_phase_start(tmp_path):
+    project = make_project()
+    directory = create_project(project, base=tmp_path)
+
+    assert "Phase started." in call_tool(tmp_path, project.slug, "phase_start", phase_id="phase-1")
+    state = json.loads((directory / "mcp" / "ui_state.json").read_text(encoding="utf-8"))
+    active = load_project(project.slug, base=tmp_path).active_phase
+    assert state["phase"]["id"] == active == "phase-1"
 
 
 @pytest.mark.parametrize(
@@ -926,11 +973,11 @@ def test_middleware_only_refreshes_successful_tool_calls(tmp_path, monkeypatch):
         async with Client(InMemoryTransport(server)) as client:
             await client.list_tools()
             assert (await client.call_tool("fail", {})).is_error
-            assert not writes
+            assert writes == [directory]
             assert not (await client.call_tool("project_status", {})).is_error
 
     asyncio.run(exercise())
-    assert writes == [directory]
+    assert writes == [directory, directory]
 
 
 @pytest.mark.parametrize("write_fails", [False, True])
@@ -956,7 +1003,8 @@ def test_extractor_refreshes_after_committing_annotations(tmp_path, monkeypatch,
     rows = (directory / "mcp" / STATE).read_text(encoding="utf-8").splitlines()
     assert json.loads(rows[-1])["status"] == "annotated"
     if write_fails:
-        assert not path.exists()
+        # The failed full build still leaves the active phase, marked partial.
+        assert json.loads(path.read_text(encoding="utf-8"))["state_partial"] is True
     else:
         assert json.loads(path.read_text(encoding="utf-8"))["last_annotations"] == {
             "turn_id": _TURN,

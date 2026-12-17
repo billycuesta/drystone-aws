@@ -20,7 +20,13 @@ from drystone.mcp.capture.jobs import (
 )
 from drystone.mcp.capture.regions import region_reason_lines, register_region_confirmation
 from drystone.mcp.capture.runner import spawn_capture
-from drystone.mcp.capture.snapshot import full_target, retry_target, retry_worthy, run_snapshot
+from drystone.mcp.capture.snapshot import (
+    full_target,
+    repeated_gaps,
+    retry_target,
+    retry_worthy,
+    run_snapshot,
+)
 from drystone.mcp.i18n import engine_text
 from drystone.mcp.reading import _evidence_type_name, _safe_text, _wrapped
 from drystone.privacy.gate import PrivacyLeakError
@@ -50,7 +56,11 @@ def _gap_field(text: str | None, account_id: str) -> str:
 
 
 def _gap_lines(
-    view: SnapshotView, account_id: str, inventory: str | None, language: str
+    view: SnapshotView,
+    account_id: str,
+    inventory: str | None,
+    language: str,
+    repeated: frozenset[tuple[str, str]],
 ) -> list[str]:
     gaps = sorted(
         (key, region, entry, source == inventory)
@@ -58,8 +68,10 @@ def _gap_lines(
         if entry.status is not CollectionStatus.collected
     )
     retryable = sum(
-        not inventory_gap and retry_worthy(entry.status, entry.error_code)
-        for _, _, entry, inventory_gap in gaps
+        not inventory_gap
+        and (key, region) not in repeated
+        and retry_worthy(entry.status, entry.error_code)
+        for key, region, entry, inventory_gap in gaps
     )
     lines = [f"Retryable failures: {retryable}", f"Current snapshot gaps ({len(gaps)}):"]
     for key, region, entry, inventory_gap in gaps[:_GAP_LIMIT]:
@@ -70,10 +82,12 @@ def _gap_lines(
             advice = "inventory gap; not part of a snapshot retry"
         elif entry.status is CollectionStatus.access_denied:
             advice = engine_text("capture.denied", language)
+        elif (key, region) in repeated:
+            advice = engine_text("capture.repeated_cause", language)
         elif retry_worthy(entry.status, entry.error_code):
-            advice = "retry may help"
+            advice = engine_text("capture.retry_may_help", language)
         else:
-            advice = "retry will not help"
+            advice = engine_text("capture.retry_will_not_help", language)
         lines.append(
             f"  {label} ({_gap_field(key, account_id)}) | {region} | "
             f"{entry.status.value} | {code} | {reason} | {advice}"
@@ -124,7 +138,9 @@ def _job_lines(job: Job, account_id: str, directory: Path, language: str) -> lis
         view = current_snapshot(directory)
         if view is not None and result.snapshot in view.snapshot_names:
             inventory = job.target.inventory if job.target else None
-            lines.extend(_gap_lines(view, account_id, inventory, language))
+            lines.extend(
+                _gap_lines(view, account_id, inventory, language, repeated_gaps(directory, view))
+            )
         else:
             lines.append("Current gap details are not available for this snapshot job.")
         if result.affected_points is not None:
@@ -313,6 +329,9 @@ def register_capture_tools(
             if job is None and not snapshots:
                 return "No capture job found."
             lines = _job_lines(job, project.account_id, directory, language) if job else []
+            if job is not None:
+                regions = ", ".join(project.regions) or engine_text("regions.none", language)
+                lines.append(engine_text("capture.confirmed_regions", language, regions=regions))
             if snapshots:
                 if job_id is not None and job is None:
                     lines.append(engine_text("capture.job_missing", language))

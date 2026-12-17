@@ -32,15 +32,31 @@ For development: `uv sync --extra dev`.
 ## Project commands
 
 ```bash
-drystone audit --new <name>      # create a project from the session
-drystone audit <project>         # open a saved project by slug
-drystone project list            # show saved projects, newest opened first
-drystone project delete <name>   # permanently delete a project by slug
+drystone audit --new <name>                                  # create a project from the session
+drystone audit <project>                                     # open a saved project by slug
+drystone project list                                        # show saved projects, newest opened first
+drystone project delete <name>                               # permanently delete a project by slug
+drystone project restart <project>                           # restart the audit from scratch, keeping the evidence
+drystone project framework <project> <framework>             # set the framework ("PCI DSS v4.0.1" or none)
+drystone project reports <project> [--latest]                # open the reports folder; --latest opens the newest report
+drystone snapshot export <project> --output <file.tar.gpg>   # encrypted evidence export (gpg password)
+drystone snapshot import <file.tar.gpg> --new <name>         # import evidence as a new project
+drystone snapshot import <file.tar.gpg> <project>            # import evidence into a saved project
 ```
+
+Evidence moves between machines as encrypted snapshot exports. The export is encrypted with a password through gpg (AES256). Only the evidence travels, not the audit state (phases, decisions or logbook): on the other machine, import it with `--new <name>` to start a project from it.
 
 Deletion shows the snapshot and logbook entry counts and requires typing the exact project slug. Close any running audit sessions first. To keep evidence snapshots, export them with `drystone snapshot export <project>` before deleting.
 
+An audit restart discards a project's whole audit work so its evidence can be analysed again from scratch. Evidence snapshots, their capture records, account aliases and the project context are kept; phases, closures, decisions, findings, questions, framework references, conversation and reports are moved to `archive/restart-<UTC time>` inside the project, never deleted. Like deletion, it shows counts first, requires typing the exact project slug and refuses while an audit session is open.
+
+The framework decides whether the automatic phase review offers a framework reference. A project created without one (`none`) can switch to a supported framework with `drystone project framework <project> "PCI DSS v4.0.1"`, as long as no framework reference is loaded; otherwise restart the audit first.
+
 Without arguments, `drystone` prints its help. The `verify`, `logs` and `ai` subcommands are also available. Projects are stored in `$XDG_DATA_HOME/drystone/projects`, or `~/.local/share/drystone/projects` when it is not set, with private permissions.
+
+**Update notice.** `drystone audit` and `drystone project list` check at most once a day whether a newer public release exists and, if so, print one line to the terminal with the command that updates it. The check sends no token, user or project data, is skipped when stderr is not a terminal, and can be disabled with `DRYSTONE_NO_UPDATE_CHECK=1`.
+
+**Opening reports.** When `report_create` makes a report, Drystone opens it in the default browser (`DRYSTONE_NO_REPORT_OPEN=1` turns that off). `drystone project reports <project>` opens the project's reports folder, and `--latest` opens the newest report.
 
 ## Development
 

@@ -165,7 +165,9 @@ def test_spanish_confirmation_refusals_are_localized(tmp_path, mode, kind, proto
     result = call_text(
         server, tool, args, callback=None if mode == "required" else answer, protocol=protocol
     )
-    if mode in {"cancel", "decline"}:
+    if mode == "cancel":
+        assert "Cancelado por el auditor" in result
+    elif mode == "decline":
         assert "Rechazado por el auditor" in result
     elif mode == "required":
         assert "requiere confirmación del auditor" in result

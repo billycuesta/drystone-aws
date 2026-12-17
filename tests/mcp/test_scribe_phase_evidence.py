@@ -16,7 +16,7 @@ from drystone.phases.progress import close_phase, reopen_phase
 from drystone.project.store import create_project
 from tests.facts.test_tables import entry
 from tests.mcp.test_confirm import call_text
-from tests.mcp.test_reading import NOW, call_tool, save_full_snapshot
+from tests.mcp.test_reading import NOW, call_tool, save_full_snapshot, unalias
 from tests.mcp.test_scribe_archive import _message, _payload
 from tests.mcp.test_scribe_extract import _archive, _backend, _state, _trusted_context
 from tests.project.test_project_store import make_project
@@ -76,7 +76,9 @@ def test_records_conclusion_two_turns_after_read_using_the_persisted_footer(audi
     assert [citation.model_dump() for citation in review.entry.citations] == [source]
     assert _state(directory)[-1]["rejections"] == []
     ((prompt, _, _),) = backend.calls
-    assert _trusted_context(prompt)["item_snapshot_citations"] == [_token(source)]
+    assert [unalias(x) for x in _trusted_context(prompt)["item_snapshot_citations"]] == [
+        _token(source)
+    ]
 
 
 def test_coverage_review_can_cite_failed_entries_but_another_item_still_needs_collection(audit):
@@ -93,7 +95,7 @@ def test_coverage_review_can_cite_failed_entries_but_another_item_still_needs_co
     )
     citations = [_source(snapshot, key) for key in failures]
     result = call_tool(directory.parent, project.slug, "phase_facts", item_id="1.7")
-    assert all(_token(source) in result.splitlines() for source in citations)
+    assert all(_token(source) in unalias(result).splitlines() for source in citations)
     _archive(
         directory, text="Review coverage.", result=result, result_tool="mcp__drystone__phase_facts"
     )

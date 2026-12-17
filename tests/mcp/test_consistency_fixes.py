@@ -15,7 +15,7 @@ from drystone.project.store import create_project
 from tests.mcp.test_capture_regions import awaiting as awaiting
 from tests.mcp.test_capture_regions import capture_project as capture_project
 from tests.mcp.test_capture_regions import fake_inventory as fake_inventory
-from tests.mcp.test_confirm import CONFIRMATION_PROTOCOLS, call_text
+from tests.mcp.test_confirm import CONFIRMATION_PROTOCOLS, authorize, call_text
 from tests.project.test_project_store import make_project
 
 
@@ -28,7 +28,7 @@ def test_scribe_does_not_duplicate_a_region_decision_already_recorded_in_this_tu
     async def respond(ctx, params):
         if outcome == "declined":
             return ElicitResult(action="decline")
-        return ElicitResult(action="accept", content={"regions": "us-east-1, us-west-2"})
+        return authorize(params.message, regions="us-east-1, us-west-2")
 
     result = call_text(server, "snapshot_regions_confirm", callback=respond)
     before = read_logbook(directory).by_type("scope_decision")

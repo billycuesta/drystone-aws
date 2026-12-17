@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import MCPServer
@@ -25,7 +25,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, TextContent
 from mcp_types import INVALID_PARAMS
 from mcp_types.methods import is_input_required
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, create_model
 
 from drystone.mcp.i18n import engine_text
 from drystone.privacy.gate import mask_for_model, model_gate
@@ -33,6 +33,11 @@ from drystone.privacy.redact import neutralize_untrusted
 
 CONFIRMATION_REQUIRED = "requires auditor confirmation"
 CONFIRMATION_DECLINED = "Declined by the auditor: nothing was executed or applied."
+CONFIRMATION_CANCELLED = "Cancelled by the auditor: nothing was executed or applied."
+CONFIRMATION_UNAUTHORIZED = (
+    "Not authorized: the answer lacked the explicit accept decision, or the reference "
+    "no longer matches the displayed action; nothing was executed or applied."
+)
 CONFIRMATION_TTL = 60 * 60
 
 ReplyT = TypeVar("ReplyT", bound=BaseModel)
@@ -103,15 +108,76 @@ def accepted_reply(result: ElicitationResult[ReplyT]) -> ReplyT | None:
     return result.data if result.action == "accept" else None
 
 
+def decision_form(
+    name: str,
+    base: type[BaseModel],
+    language: str,
+    *,
+    expected_reference: str,
+    config: dict | None = None,
+    **fields: object,
+) -> type[BaseModel]:
+    """Add the explicit decision and the displayed reference to a dialog's schema.
+
+    The decision defaults to decline and the reference is pre-filled with the reference
+    shown in the dialog, so the auditor only chooses accept. A bare accept carries no
+    decision, so it never authorizes the action.
+    """
+    return create_model(
+        name,
+        __base__=base,
+        __config__=config,
+        decision=(
+            Literal["accept", "decline"],
+            Field(default="decline", title=engine_text("closure.decision", language)),
+        ),
+        reference=(
+            str,
+            Field(default=expected_reference, title=engine_text("reference", language)),
+        ),
+        **fields,
+    )
+
+
+def explicitly_authorized(approval: BaseModel | None, expected_reference: str) -> bool:
+    """Only an explicit accept of the displayed reference authorizes the action.
+
+    The expected reference is recomputed from the current operation at authorization time.
+    """
+    reference = getattr(approval, "reference", None)
+    return (
+        approval is not None
+        and approval.decision == "accept"  # type: ignore[attr-defined]
+        and "decision" in approval.model_fields_set
+        and isinstance(reference, str)
+        and hmac.compare_digest(reference.encode(), expected_reference.encode())
+    )
+
+
 def non_acceptance_message(reply: ElicitationResult[ReplyT], *, language: str | None = None) -> str:
-    """Report explicit refusal only after the SDK resolves the current question."""
+    """Report each non-accept outcome with its own message, after the SDK resolves the question.
+
+    decline -> declined; cancel -> cancelled; no answer or unsupported action -> required.
+    """
     if reply.action in {"decline", "cancel"}:
+        key = (
+            "review.confirmation.declined"
+            if reply.action == "decline"
+            else "review.confirmation.cancelled"
+        )
         if language is not None:
-            return engine_text("review.confirmation.declined", language)
-        return CONFIRMATION_DECLINED
+            return engine_text(key, language)
+        return CONFIRMATION_DECLINED if reply.action == "decline" else CONFIRMATION_CANCELLED
     if language is not None:
         return engine_text("review.confirmation.required", language)
     return CONFIRMATION_REQUIRED
+
+
+def unauthorized_message(*, language: str | None = None) -> str:
+    """Report an accept that lacks the explicit accept decision or the displayed reference."""
+    if language is not None:
+        return engine_text("review.confirmation.unauthorized", language)
+    return CONFIRMATION_UNAUTHORIZED
 
 
 def _text(message: str) -> CallToolResult:
@@ -125,10 +191,19 @@ def protect_confirmation(
     *,
     stale: str | Callable[[], str] = CONFIRMATION_REQUIRED,
     language: Callable[[], str] | None = None,
+    unavailable: str | Callable[[], str] | None = None,
+    chained: bool = False,
 ) -> None:
-    """Normalize wire failures from the SDK, which resolves input before the tool runs."""
+    """Normalize wire failures from the SDK, which resolves input before the tool runs.
+
+    `unavailable` explains why a client that cannot show the question got no answer.
+    `chained` lets a follow-up question come after an accepted answer, such as a name
+    mismatch asked after a reference choice; each question is still answered explicitly.
+    """
 
     def required_text() -> str:
+        if unavailable is not None:
+            return unavailable() if callable(unavailable) else unavailable
         if language is None:
             return CONFIRMATION_REQUIRED
         return engine_text("review.confirmation.required", language())
@@ -156,6 +231,9 @@ def protect_confirmation(
                 # rendering; terminate rather than prompting again with newer data.
                 answers = params.get("inputResponses") or {}
                 accepted = any(answer.get("action") == "accept" for answer in answers.values())
+                if chained and accepted:
+                    # The follow-up is rendered from the accepted answer; the client answers it.
+                    return result
                 return _text(
                     (stale() if callable(stale) else stale) if accepted else CONFIRMATION_REQUIRED
                 )

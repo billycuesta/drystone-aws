@@ -10,7 +10,9 @@ from drystone.mcp.server import build_server
 from drystone.project.models import FRAMEWORKS, slugify
 from drystone.project.store import create_project, load_project
 from tests.mcp.test_confirm import (
+    AUDITOR_CANCELLED,
     AUDITOR_REFUSAL,
+    AUDITOR_UNAUTHORIZED,
     CONFIRMATION_PROTOCOLS,
     call_text,
     confirmation_client,
@@ -22,9 +24,9 @@ _SLUG = slugify(_NAME)
 _PROFILE = "northwind-readonly"
 _SECRET = "AKIAIOSFODNN7EXAMPLE"
 _IDENTITY = actions.Identity(
-    account_id="867530912345",
+    account_id="123456789012",
     partition="aws-us-gov",
-    arn=f"arn:aws-us-gov:iam::867530912345:role/{_SECRET}",
+    arn=f"arn:aws-us-gov:iam::123456789012:role/{_SECRET}",
 )
 
 
@@ -57,7 +59,7 @@ _call = call_text
 
 
 def _approval(message):
-    return {"decision": "accept", "reference": message.splitlines()[2].split(": ", 1)[1]}
+    return {"decision": "accept"}
 
 
 def test_aws_profiles_returns_only_names(pending_server):
@@ -106,16 +108,15 @@ def test_accept_creates_project_using_sts_identity_and_unblocks_same_connection(
     assert after.startswith('<drystone-untrusted nonce="')
     (confirmation,) = messages
     assert "drystone-untrusted" not in confirmation
-    assert confirmation.splitlines()[:3] == [
+    assert confirmation.splitlines()[:1] == [
+        f"Create project for AWS account {_IDENTITY.account_id} with profile {_PROFILE}?"
+    ]
+    assert confirmation.splitlines()[1:3] == [
         f"Partition: {_IDENTITY.partition}",
         f"Framework: {FRAMEWORKS[0]}",
-        f"Reference: {_approval(confirmation)['reference']}",
     ]
-    assert confirmation.splitlines()[3:6] == [
-        f"Create project for AWS account {_IDENTITY.account_id} with profile {_PROFILE}?",
-        f'Name: "{_NAME}"',
-        f"Slug: {_SLUG}",
-    ]
+    assert confirmation.splitlines()[3].startswith("Reference: ")
+    assert confirmation.splitlines()[4:6] == [f'Name: "{_NAME}"', f"Slug: {_SLUG}"]
     assert _SECRET not in confirmation + created + after + duplicate
     assert _IDENTITY.arn not in confirmation
     saved = load_project(_SLUG, base=tmp_path)
@@ -147,19 +148,18 @@ def test_creation_persists_the_project_language_default(
     )
     (message,) = messages
     if expected == "es":
-        assert message.splitlines()[:3] == [
+        assert message.splitlines()[:1] == [
+            f"¿Crear el proyecto para la cuenta de AWS {_IDENTITY.account_id} "
+            f"con el perfil {_PROFILE}?"
+        ]
+        assert message.splitlines()[1:3] == [
             f"Partición: {_IDENTITY.partition}",
             f"Marco de auditoría: {FRAMEWORKS[0]}",
-            f"Referencia: {_approval(message)['reference']}",
         ]
-        assert message.splitlines()[3:6] == [
-            f"¿Crear el proyecto para la cuenta de AWS {_IDENTITY.account_id} "
-            f"con el perfil {_PROFILE}?",
-            f'Nombre: "{_NAME}"',
-            f"Identificador: {_SLUG}",
-        ]
+        assert message.splitlines()[3].startswith("Referencia: ")
+        assert message.splitlines()[4:6] == [f'Nombre: "{_NAME}"', f"Identificador: {_SLUG}"]
     else:
-        assert message.splitlines()[3].startswith(
+        assert message.splitlines()[0].startswith(
             f"Create project for AWS account {_IDENTITY.account_id} with profile {_PROFILE}?"
         )
     assert load_project(_SLUG, base=tmp_path).language == expected
@@ -213,15 +213,15 @@ def test_creation_fails_closed_without_acceptance(
         protocol=protocol,
     )
 
-    expected = (
-        AUDITOR_REFUSAL if action in {"decline", "cancel"} else "requires auditor confirmation"
+    expected = {"decline": AUDITOR_REFUSAL, "cancel": AUDITOR_CANCELLED}.get(
+        action, "requires auditor confirmation"
     )
     assert result == expected
     assert len(messages) == (0 if action == "unsupported" else 1)
     if messages:
         assert (
             messages[0]
-            .splitlines()[3]
+            .splitlines()[0]
             .startswith("¿Crear el proyecto" if language == "es" else "Create project")
         )
     assert not (tmp_path / _SLUG).exists()
@@ -302,7 +302,7 @@ def test_creation_rejects_changed_sts_scope_on_resume(pending_server, tmp_path, 
 
     async def answer(ctx, params):
         messages.append(params.message)
-        changed = replace(_IDENTITY, account_id="123456789012")
+        changed = replace(_IDENTITY, account_id="210987654321")
         monkeypatch.setattr(actions, "resolve_identity", lambda session: changed)
         return ElicitResult(action="accept", content=_approval(params.message))
 
@@ -322,13 +322,9 @@ def test_creation_rejects_changed_sts_scope_on_resume(pending_server, tmp_path, 
 @pytest.mark.parametrize("protocol", CONFIRMATION_PROTOCOLS)
 @pytest.mark.parametrize(
     "content",
-    [
-        {},
-        {"decision": "decline", "reference": "wrong"},
-        {"decision": "accept", "reference": "wrong"},
-    ],
+    [{}, {"decision": "decline"}, {"decision": "accept", "reference": "wrong"}],
 )
-def test_creation_rejects_empty_or_unmatched_accept(pending_server, tmp_path, protocol, content):
+def test_creation_rejects_empty_or_declined_accept(pending_server, tmp_path, protocol, content):
     async def answer(ctx, params):
         return ElicitResult(action="accept", content=content)
 
@@ -340,16 +336,14 @@ def test_creation_rejects_empty_or_unmatched_accept(pending_server, tmp_path, pr
             callback=answer,
             protocol=protocol,
         )
-        == "requires auditor confirmation"
+        == AUDITOR_UNAUTHORIZED
     )
     assert not (tmp_path / _SLUG).exists()
 
 
 @pytest.mark.parametrize("language", ["en", "es"])
 @pytest.mark.parametrize("protocol", CONFIRMATION_PROTOCOLS)
-def test_creation_requires_explicit_decision_even_with_matching_reference(
-    pending_server, tmp_path, language, protocol
-):
+def test_creation_requires_explicit_decision(pending_server, tmp_path, language, protocol):
     save_config(AIConfig(language=language))
 
     async def answer(ctx, params):
@@ -358,12 +352,14 @@ def test_creation_requires_explicit_decision_even_with_matching_reference(
         assert choice["enum"] == ["accept", "decline"]
         assert choice["default"] == "decline"
         assert choice["title"] == ("Decisión" if language == "es" else "Decision")
-        assert schema["properties"]["reference"]["title"] == (
-            "Referencia" if language == "es" else "Reference"
-        )
-        return ElicitResult(
-            action="accept", content={"reference": _approval(params.message)["reference"]}
-        )
+        (shown,) = [
+            line
+            for line in params.message.splitlines()
+            if line.startswith(("Referencia: ", "Reference: "))
+        ]
+        assert schema["properties"]["reference"]["default"] == shown.split(": ", 1)[1]
+        assert schema["properties"]["decision"]["default"] == "decline"
+        return ElicitResult(action="accept", content={})
 
     assert (
         _call(
@@ -373,6 +369,6 @@ def test_creation_requires_explicit_decision_even_with_matching_reference(
             callback=answer,
             protocol=protocol,
         )
-        == "requires auditor confirmation"
+        == AUDITOR_UNAUTHORIZED
     )
     assert not (tmp_path / _SLUG).exists()

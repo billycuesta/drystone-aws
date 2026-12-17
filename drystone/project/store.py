@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from drystone.core.files import atomic_write_text
 
-from .models import ContextModel, ProjectLanguage, ProjectModel
+from .models import FRAMEWORKS, NO_FRAMEWORK, ContextModel, ProjectLanguage, ProjectModel
 
 
 class ProjectError(ValueError):
@@ -139,6 +139,15 @@ def save_language(slug: str, language: ProjectLanguage, *, base: Path | None = N
     """Change the project language without marking the audit as opened."""
     project = load_project(slug, base=base)
     updated = ProjectModel.model_validate(project.model_dump() | {"language": language})
+    save_project(slug, updated, base=base)
+
+
+def save_framework(slug: str, framework: str, *, base: Path | None = None) -> None:
+    """Change the project framework; callers refuse while framework references are loaded."""
+    if framework != NO_FRAMEWORK and framework not in FRAMEWORKS:
+        raise ProjectError("unsupported framework")
+    project = load_project(slug, base=base)
+    updated = ProjectModel.model_validate(project.model_dump() | {"framework": framework})
     save_project(slug, updated, base=base)
 
 

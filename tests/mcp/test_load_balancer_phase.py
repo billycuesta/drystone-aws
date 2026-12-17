@@ -8,8 +8,15 @@ from drystone.logbook.store import read_logbook
 from tests.facts.test_load_balancer_exposure import V2, load_balancer_fixture
 from tests.facts.test_network_paths import ENIS, GROUPS, group
 from tests.facts.test_network_paths import REGION as FIXTURE_REGION
-from tests.mcp.test_reading import call_server_tool
+from tests.mcp.test_reading import call_server_tool, unalias
 from tests.mcp.test_segmentation_phase import REGION, prepared
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts",):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 @pytest.mark.parametrize(
@@ -39,7 +46,7 @@ def test_phase_2_load_balancer_facts_and_tls_proposal(
     row["LoadBalancerArn"] = row["LoadBalancerArn"].replace(FIXTURE_REGION, REGION)
     rows["ec2/security_group_rules"].pop()
     server, directory = prepared(tmp_path, rows, language=language)
-    call_server_tool(server, "phase_start", phase_id=2)
+    read_call(server, "phase_start", phase_id=2)
     (state,) = read_logbook(directory).findings().values()
     assert state.undecided
     proposal = state.proposal
@@ -53,16 +60,16 @@ def test_phase_2_load_balancer_facts_and_tls_proposal(
         check_citation(directory, citation).status.value == "collected"
         for citation in proposal.citations
     )
-    tls = call_server_tool(server, "phase_facts", item_id="2.11", region=REGION)
+    tls = read_call(server, "phase_facts", item_id="2.11", region=REGION)
     assert summary in tls and "TLSv1.2" in tls and "example-cipher" in tls
     assert "/elbv2/load_balancers@" in tls
-    assert "listener-web" not in call_server_tool(
+    assert "listener-web" not in read_call(
         server, "phase_facts", item_id="2.11", region="us-west-2"
     )
-    entry_points = call_server_tool(server, "phase_facts", item_id="2.1")
+    entry_points = read_call(server, "phase_facts", item_id="2.1")
     assert "web.example.test" in entry_points
     result = "\n".join(
-        call_server_tool(server, "phase_facts", item_id="2.4", page=page) for page in range(1, 5)
+        read_call(server, "phase_facts", item_id="2.4", page=page) for page in range(1, 5)
     )
     assert all(
         text in result for text in (first_leg, second_leg, stopped, "listener-web", "i-b", "8080")
@@ -100,7 +107,7 @@ def test_2_4_compacts_pages_without_dropping_decisions(tmp_path):
     server, _ = prepared(tmp_path, rows, language="en")
 
     def page(number):
-        return call_server_tool(server, "phase_facts", item_id="2.4", page=number)
+        return unalias(read_call(server, "phase_facts", item_id="2.4", page=number))
 
     first = page(1)
     total = int(re.match(r"Page 1 of (\d+)\n", first)[1])
@@ -168,7 +175,7 @@ def test_2_4_compacts_pages_without_dropping_decisions(tmp_path):
 def test_2_11_listener_details_use_protocol_and_port_after_first_arn(tmp_path):
     rows = four_target_alb()
     server, _ = prepared(tmp_path, rows, language="en")
-    tls = call_server_tool(server, "phase_facts", item_id="2.11")
+    tls = read_call(server, "phase_facts", item_id="2.11")
     for listener in rows[V2][0]["Listeners"]:
         arn = listener["ListenerArn"]
         assert tls.count(arn) == 1

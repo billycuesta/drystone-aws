@@ -316,9 +316,7 @@ def build_ui_state(project_dir: Path) -> dict:
     )
 
 
-def write_ui_state(project_dir: Path) -> None:
-    """Atomically replace the project's private presentation file."""
-    state = build_ui_state(project_dir)
+def _write_state(project_dir: Path, state: dict) -> None:
     directory = project_dir / "mcp"
     directory.mkdir(mode=0o700, exist_ok=True)
     if directory.is_symlink():
@@ -326,21 +324,72 @@ def write_ui_state(project_dir: Path) -> None:
     atomic_write_text(directory / "ui_state.json", json.dumps(state) + "\n", mode=0o600)
 
 
+def write_ui_state(project_dir: Path) -> None:
+    """Atomically replace the project's private presentation file."""
+    _write_state(project_dir, build_ui_state(project_dir))
+
+
+def _partial_state(project_dir: Path) -> dict:
+    """Name only the project's active phase, marked partial, when the full build fails."""
+    project = load_project(project_dir.name, base=project_dir.parent)
+    language = resolve_project_language(project.language)
+    phase = None
+    if project.active_phase is not None:
+        # Keep the active id even when the catalog cannot title it: never show another phase.
+        title = project.active_phase
+        with suppress(CatalogError):
+            title = get_phase_title(project.active_phase, language)
+        phase = {
+            "id": project.active_phase,
+            "title": title,
+            "resolved": 0,
+            "total": 0,
+            "items": [],
+        }
+    return _mask_fields(
+        {
+            "version": 1,
+            "updated_at": datetime.now(UTC).isoformat(),
+            "project": {
+                "name": project.name,
+                "account_id": project.account_id,
+                "profile": project.profile or "",
+                "language": language,
+            },
+            "snapshot": None,
+            "phase": phase,
+            "state_partial": True,
+            "pending_turn_count": 0,
+        },
+        project.account_id,
+    )
+
+
 def refresh_ui_state(project_dir: Path) -> None:
     # Presentation is optional; a failed refresh cannot invalidate committed work.
-    with suppress(Exception):
+    try:
         write_ui_state(project_dir)
+    except Exception:
+        # Never leave an older phase on screen: fall back to the active phase, marked partial.
+        with suppress(Exception):
+            _write_state(project_dir, _partial_state(project_dir))
+            return
+        # Without the project no phase can be named, so drop the stale file instead.
+        directory = project_dir / "mcp"
+        if not directory.is_symlink():
+            with suppress(OSError):
+                (directory / "ui_state.json").unlink(missing_ok=True)
 
 
 def refresh_after_tool_call(project_dir: Path) -> ServerMiddleware:
     async def middleware(ctx: ServerRequestContext, call_next: CallNext) -> HandlerResult:
         result = await call_next(ctx)
         # MCP 2.3 serializes the tool result before returning it to middleware.
+        # Refresh after error results too: a failed call must not leave a stale phase on screen.
         if (
             ctx.method == "tools/call"
             and isinstance(result, dict)
             and result.get("resultType", "complete") == "complete"
-            and not result.get("isError", False)
         ):
             await asyncio.to_thread(refresh_ui_state, project_dir)
         return result

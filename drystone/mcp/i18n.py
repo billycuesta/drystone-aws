@@ -3,6 +3,22 @@
 from drystone.facts.labels import INVENTORY_LABELS
 
 _EN = {
+    "read.long": (
+        "Long read: {pages} pages. Narrow the read with its filters, or ask for only the page "
+        "that answers the question."
+    ),
+    "facts.names.identity_filter": (
+        "Names need detail mode: filtering by identity name is a detail request. Pass detail=true "
+        "only when the auditor asks for names."
+    ),
+    "facts.names.identity_unsupported": (
+        "Identity filters are not supported for phase 4 facts; read the detail output instead."
+    ),
+    "facts.names.requested": "Names included: detail mode was requested for this phase fact.",
+    "facts.names.withheld": (
+        "Names withheld: this answer gives classes, counts and regions only. Use detail=true "
+        "only when the auditor asks for names."
+    ),
     "review.closed": "Reopen the phase before reviewing it.",
     "review.procedure": (
         "Automatic phase review for {phase}. Pending items: {items}\n"
@@ -38,6 +54,11 @@ _EN = {
         "Warning: resource ids not found in the current full snapshot: {ids}."
     ),
     "review.confirmation.declined": "Declined by the auditor: nothing was executed or applied.",
+    "review.confirmation.cancelled": "Cancelled by the auditor: nothing was executed or applied.",
+    "review.confirmation.unauthorized": (
+        "Not authorized: the answer lacked the explicit accept decision, or the reference "
+        "no longer matches the displayed action; nothing was executed or applied."
+    ),
     "review.reason.invalid": "invalid review request",
     "review.reason.full snapshot required": "phase requires a readable full snapshot",
     "review.reason.phase is not in progress": "phase is not in progress",
@@ -183,6 +204,28 @@ _EN = {
         "{expected}. Load anyway?"
     ),
     "framework.without": "Continuing without a framework reference.",
+    "framework.no_framework": (
+        "This project has no framework, so the review continues without a normative reference. "
+        'To set one, run `drystone project framework {slug} "PCI DSS v4.0.1"`, then start the '
+        "review again."
+    ),
+    "framework.not_offered": (
+        "Framework reference dialog not shown: no reference choice was made, so no review run "
+        "was started. Start the automatic phase review again from a client that shows the dialog."
+    ),
+    "framework.confirmation_unavailable": (
+        "This client cannot show the auditor a confirmation dialog, so nothing was loaded or "
+        "started. Use a client that supports confirmation dialogs."
+    ),
+    "review.reference_not_started": (
+        "Automatic phase review not started: the framework reference dialog was cancelled. "
+        "Answer it with replace, reuse or without to start the review."
+    ),
+    "review.snapshot_used": "Evidence snapshot used: {snapshot} (the current full snapshot).",
+    "review.citation_not_current": (
+        "Notice: cites {snapshots}, which is not the current full snapshot {current}; "
+        "that data may be from another date."
+    ),
     "framework.reused": "Existing framework reference reused.",
     "framework.loaded": "Framework reference loaded.",
     "framework.error": (
@@ -246,6 +289,13 @@ _EN = {
     "transfer.export_success": "Snapshot export: {path}",
     "transfer.import_success": "Imported: {imported}; already present: {skipped}",
     "transfer.invalid_target": "Choose an existing project or --new, not both",
+    "update.available.checkout": (
+        "A newer Drystone release is available ({new}; you have {current}). "
+        "Update with: git -C {path} pull && uv tool install --editable {path} --reinstall"
+    ),
+    "update.available.release": (
+        "A newer Drystone release is available ({new}; you have {current}): {url}"
+    ),
     "transfer.invalid_project_name": "Invalid imported project name",
     "transfer.project_exists": "Project {name} already exists",
     "transfer.project_creation_failed": "Imported project could not be created",
@@ -533,12 +583,56 @@ _EN = {
     "report.snapshot": "Snapshot",
     "report.not_recorded": "not recorded",
     "report.index": "Index",
+    "report.executive_summary": "Executive summary",
     "report.findings": "Findings",
     "report.evidence": "Evidence",
     "report.limits": "Limits",
     "report.agent_comment": "Agent comment",
     "report.agent_text": "Agent text",
     "report.citations": "Cited evidence",
+    "report.full_data": "Full item data",
+    "report.sources": "Sources",
+    "report.table.yes": "Yes",
+    "report.table.no": "No",
+    "report.table.entries": "{count} entries",
+    "report.table.field": "Field",
+    "report.table.value": "Value",
+    "report.view.caption.inventory": "Identity inventory",
+    "report.view.caption.mfa": "Console users and MFA",
+    "report.view.col.user": "User",
+    "report.view.col.type": "Type",
+    "report.view.col.console": "Console",
+    "report.view.col.mfa": "MFA",
+    "report.view.col.active_keys": "Active keys",
+    "report.view.col.admin": "Admin",
+    "report.view.col.direct_policies": "Direct policies",
+    "report.view.class.person": "Person",
+    "report.view.class.service": "Service",
+    "report.view.class.third_party": "Third party",
+    "report.table.capped": "showing {shown} of {total} rows",
+    "report.view.caption.credentials": "Credential age",
+    "report.view.caption.identities": "Inactive identities",
+    "report.view.col.credential": "Credential",
+    "report.view.col.status": "Status",
+    "report.view.col.last_use": "Last use",
+    "report.view.col.age": "Age (days)",
+    "report.view.col.over": "Over threshold",
+    "report.view.col.identity": "Identity",
+    "report.view.col.console_use": "Console last use",
+    "report.view.col.key_use": "Key last use",
+    "report.view.col.unused": "Days unused",
+    "report.view.credential.password": "Password",
+    "report.view.credential.key": "Key {slot}",
+    "report.view.status.enabled": "Enabled",
+    "report.view.status.disabled": "Disabled",
+    "report.view.status.active": "Active",
+    "report.view.status.inactive": "Inactive",
+    "report.view.status.unknown": "Unknown",
+    "report.view.use.none": "No recorded use",
+    "report.view.use.not_collected": "Not collected",
+    "report.view.type.user": "User",
+    "report.view.type.role": "Role",
+    "report.readable_note": "No readable table for this item; the data is in Full item data.",
     "report.page": "Page {page} of {pages}",
     "report.notice.info": "Note",
     "report.notice.warning": "Warning",
@@ -556,6 +650,10 @@ _EN = {
     "report.finding.client_question": "Client question",
     "report.finding.not_applicable": "n/a",
     "report.tool.created": "Report created: {path}",
+    "report.tool.reopen_only": 'To open it: the Drystone panel\'s "Open last report" button, '
+    "or drystone project reports {slug} --latest.",
+    "report.tool.reopen": "Drystone opens it in the browser. To reopen it: the Drystone panel's "
+    '"Open last report" button, or drystone project reports {slug} --latest.',
     "report.tool.items": "Items: {count}",
     "report.tool.blocks": "Blocks: {counts}",
     "report.tool.warnings": "Warnings:",
@@ -580,6 +678,50 @@ _EN = {
     "report.error.page_budget": "over {pages} pages; use filters or a smaller item report",
     "report.error.time_budget": "over 90 seconds; use filters or a smaller report",
     "report.summary.remaining": "Remaining items and limits",
+    "report.summary.findings_heading": "Among the main findings:",
+    "report.summary.risk": "Risk level: {level}",
+    "report.summary.level.high": "High",
+    "report.summary.level.moderate": "Moderate",
+    "report.summary.level.low": "Low",
+    "report.summary.part.assessment": "overall assessment",
+    "report.summary.part.recommendations": "recommendations",
+    "report.summary.part.closing": "closing",
+    "report.summary.no_highlights": "No notable findings were detected.",
+    "report.highlight.active_keys": "{name} · {count} active access keys, no console",
+    "report.highlight.admin_no_mfa": "{name} · administrator without MFA",
+    "report.highlight.credential_age": (
+        "{name} · {credential} · {days} days · threshold {threshold}"
+    ),
+    "report.highlight.unused": "{name} · {days} days unused · threshold {threshold}",
+    "report.error.summary_no_highlights": (
+        "this scope has no highlights, so the executive summary has only an assessment "
+        "and a closing: no findings or recommendations"
+    ),
+    "report.error.summary_points": (
+        "the executive summary needs at least one main finding naming a highlight id; ids "
+        "of this scope: {ids}"
+    ),
+    "report.error.summary_highlight": "unknown highlight id {id}; allowed ids: {ids}",
+    "report.error.summary_repeated": (
+        "highlight {id} is used more than once in the executive summary"
+    ),
+    "report.error.summary_proposals": (
+        "a proposed finding of medium severity or higher must be named by a main finding; "
+        "highlight ids not named: {ids}"
+    ),
+    "report.error.summary_part": "the executive summary needs its {part} part",
+    "report.error.summary_risk": (
+        "the executive summary names the risk level {named}, but the risk level of this "
+        "scope is {level}; remove that wording"
+    ),
+    "report.tool.highlights": (
+        "Highlights of this scope, most severe first. Each main finding of the executive "
+        "summary names the highlight ids it rests on, in your wording."
+    ),
+    "report.tool.highlights_none": (
+        "No highlights in this scope: the executive summary has only an assessment and a closing."
+    ),
+    "report.tool.risk": "Risk level of this scope: {level}. Your text names no other level.",
     "report.counter.findings": "findings",
     "report.counter.evidence_collected": "evidence collected",
     "report.counter.evidence_not_collected": "evidence not collected or with error",
@@ -596,6 +738,16 @@ _EN = {
     "report.error.summary_scope": (
         "detail summary takes no filters or row offset; ask for detail full for item pages"
     ),
+    "report.error.filter_items": (
+        "filters apply only to items {accepted}; these items do not accept them: {items}. "
+        "The report can be created without filters."
+    ),
+    "report.error.filter_items_none": (
+        "no item accepts these filters: {items}. The report can be created without filters."
+    ),
+    "report.error.filter_phases": (
+        "no item of {phases} accepts these filters. The report can be created without filters."
+    ),
     "report.error.summary_findings": "detail summary always lists findings; keep include_findings",
     "report.error.added": "the agent can add only one item to a summary",
     "report.error.phases_scope": "give one scope: items, one phase, a list of phases or all phases",
@@ -603,15 +755,27 @@ _EN = {
     "report.error.phase_unknown": "phase is unknown or not available yet: {phase}",
     "report.error.full_phases": "several phases are summary only; detail full is for one phase",
     "report.error.phase_block": "a phase block needs several phases in the request",
+    "report.error.summary_required": (
+        "the report needs one executive summary block (free block type executive_summary) "
+        "with an assessment, main findings, recommendations and a closing"
+    ),
+    "report.error.summary_once": "a report has one executive summary block, not more",
+    "report.error.summary_placed": "the executive summary takes no item and no phase",
+    "report.error.summary_conclusion": (
+        "in a phase summary the executive summary replaces the general conclusion: "
+        "send no free paragraph without item or phase"
+    ),
     "report.error.phase_outside": "block names a phase outside the report scope: {phase}",
     "report.error.phase_and_item": "a block goes to one item or one phase, not both",
     "report.error.not_shown": "the comment names an item the summary does not show: {item}",
     "report.warning.missing_comment": "item has no agent comment: {title}",
     "report.warning.foreign_number": (
-        "agent comment contains a number not found in the item data or its citations: {number}"
+        "agent comment contains a number not found in the item data, its citations, "
+        "the report counts or the saved status: {number}"
     ),
     "report.warning.foreign_number_free": (
-        "agent text contains a number not found in the item data: {number}"
+        "agent text contains a number not found in the item data, the report counts "
+        "or the saved status: {number}"
     ),
     "data.credentials.summary": "Summary: {count} markers match the filters.",
     "data.credentials.summary_one": "Summary: 1 marker matches the filters.",
@@ -3189,6 +3353,7 @@ _EN = {
     ),
     "finding.accept": "Accept proposed finding {finding_id} (severity: {severity})?",
     "finding.declaration": "Auditor declaration",
+    "finding.reason": "Reason (optional)",
     "finding.edit": "Edit accepted finding {finding_id}? Before → After",
     "finding.field.severity": "Severity",
     "finding.field.title": "Title",
@@ -3270,6 +3435,7 @@ _EN = {
     "closure.decision": "Decision",
     "closure.close": "Close",
     "closure.keep_open": "Do not close",
+    "closure.kept_open": "Phase kept open: the auditor chose not to close it; nothing was closed.",
     "live.question": "Authorize this AWS command{warning}? [ref {reference}]: {command}",
     "live.warning": " (reads customer content)",
     "live.schema_warning_title": "Output may contain client data",
@@ -3280,6 +3446,10 @@ _EN = {
     "regions.reason.previous": "previously confirmed",
     **{f"regions.type.{key}": label.plural for key, label in INVENTORY_LABELS.items()},
     "capture.idle": "No capture is in progress.",
+    "capture.confirmed_regions": "Confirmed regions: {regions}",
+    "capture.retry_may_help": "retry may help",
+    "capture.retry_will_not_help": "retry will not help",
+    "capture.repeated_cause": "same cause on two attempts; retry will not help",
     "capture.job_missing": "No capture job found for that ID.",
     "capture.snapshots_unavailable": "No readable inventory or full snapshots.",
     "capture.inventory": "Latest inventory snapshot",
@@ -3880,6 +4050,25 @@ _EN = {
 }
 
 _ES = {
+    "read.long": (
+        "Lectura larga: {pages} páginas. Acota la lectura con sus filtros, o pide solo la página "
+        "que responde a la pregunta."
+    ),
+    "facts.names.identity_filter": (
+        "Los nombres requieren modo detalle: filtrar por identidad es una petición de detalle. "
+        "Use detail=true solo cuando el auditor pida nombres."
+    ),
+    "facts.names.identity_unsupported": (
+        "Los filtros por identidad no se admiten en los hechos de la fase 4; "
+        "lea la salida de detalle."
+    ),
+    "facts.names.requested": (
+        "Nombres incluidos: se pidió el modo detalle para este hecho de fase."
+    ),
+    "facts.names.withheld": (
+        "Nombres omitidos: esta respuesta solo da clases, recuentos y regiones. Use detail=true "
+        "solo cuando el auditor pida nombres."
+    ),
     "review.closed": "Reabra la fase antes de revisarla.",
     "review.procedure": (
         "Revisión automática de {phase}. Pending items: {items}\n"
@@ -3918,6 +4107,11 @@ _ES = {
         "Aviso: identificadores de recurso no encontrados en el snapshot completo actual: {ids}."
     ),
     "review.confirmation.declined": "Rechazado por el auditor: no se ejecutó ni aplicó nada.",
+    "review.confirmation.cancelled": "Cancelado por el auditor: no se ejecutó ni aplicó nada.",
+    "review.confirmation.unauthorized": (
+        "No autorizado: la respuesta no incluía la decisión explícita de aceptar, o la referencia "
+        "ya no coincide con la acción mostrada; no se ejecutó ni aplicó nada."
+    ),
     "review.reason.invalid": "solicitud de revisión inválida",
     "review.reason.full snapshot required": "la fase requiere un snapshot completo legible",
     "review.reason.phase is not in progress": "la fase no está en curso",
@@ -4077,6 +4271,31 @@ _ES = {
         "{expected}. ¿Cargarla igualmente?"
     ),
     "framework.without": "Se continúa sin referencia normativa.",
+    "framework.no_framework": (
+        "Este proyecto no tiene marco normativo, así que la revisión continúa sin referencia "
+        'normativa. Para definirlo, ejecuta `drystone project framework {slug} "PCI DSS v4.0.1"` '
+        "y vuelve a iniciar la revisión."
+    ),
+    "framework.not_offered": (
+        "No se mostró el diálogo de referencia normativa: no se eligió ninguna referencia, así que "
+        "no se inició ninguna revisión. Vuelva a iniciar la revisión automática desde un cliente "
+        "que muestre el diálogo."
+    ),
+    "framework.confirmation_unavailable": (
+        "Este cliente no puede mostrar al auditor un diálogo de confirmación, así que no se "
+        "cargó ni inició nada. Use un cliente que admita diálogos de confirmación."
+    ),
+    "review.reference_not_started": (
+        "Revisión automática de fase no iniciada: se canceló el diálogo de referencia normativa. "
+        "Respóndalo con replace, reuse o without para iniciar la revisión."
+    ),
+    "review.snapshot_used": (
+        "Instantánea de evidencia usada: {snapshot} (la instantánea completa vigente)."
+    ),
+    "review.citation_not_current": (
+        "Aviso: cita {snapshots}, que no es la instantánea completa vigente {current}; "
+        "ese dato puede ser de otra fecha."
+    ),
     "framework.reused": "Referencia normativa existente reutilizada.",
     "framework.loaded": "Referencia normativa cargada.",
     "framework.error": (
@@ -4148,6 +4367,13 @@ _ES = {
     "transfer.export_success": "Exportación de snapshot: {path}",
     "transfer.import_success": "Importados: {imported}; ya presentes: {skipped}",
     "transfer.invalid_target": "Elige un proyecto existente o --new, no ambos",
+    "update.available.checkout": (
+        "Hay una versión nueva de Drystone ({new}; tienes {current}). "
+        "Actualiza con: git -C {path} pull && uv tool install --editable {path} --reinstall"
+    ),
+    "update.available.release": (
+        "Hay una versión nueva de Drystone ({new}; tienes {current}): {url}"
+    ),
     "transfer.invalid_project_name": "Nombre de proyecto importado inválido",
     "transfer.project_exists": "El proyecto {name} ya existe",
     "transfer.project_creation_failed": "No se pudo crear el proyecto importado",
@@ -4452,15 +4678,59 @@ _ES = {
     "report.state": "Estado",
     "report.row_range": "Filas {start}–{end}",
     "report.date": "Fecha",
-    "report.snapshot": "Foto",
+    "report.snapshot": "Instantánea",
     "report.not_recorded": "no registrada",
     "report.index": "Índice",
+    "report.executive_summary": "Resumen ejecutivo",
     "report.findings": "Hallazgos",
     "report.evidence": "Evidencias",
     "report.limits": "Límites",
     "report.agent_comment": "Comentario del agente",
     "report.agent_text": "Texto del agente",
     "report.citations": "Evidencias citadas",
+    "report.full_data": "Datos completos",
+    "report.sources": "Fuentes",
+    "report.table.yes": "Sí",
+    "report.table.no": "No",
+    "report.table.entries": "{count} entradas",
+    "report.table.field": "Campo",
+    "report.table.value": "Valor",
+    "report.view.caption.inventory": "Inventario de identidades",
+    "report.view.caption.mfa": "Usuarios de consola y MFA",
+    "report.view.col.user": "Usuario",
+    "report.view.col.type": "Tipo",
+    "report.view.col.console": "Consola",
+    "report.view.col.mfa": "MFA",
+    "report.view.col.active_keys": "Claves activas",
+    "report.view.col.admin": "Admin",
+    "report.view.col.direct_policies": "Políticas directas",
+    "report.view.class.person": "Persona",
+    "report.view.class.service": "Servicio",
+    "report.view.class.third_party": "Tercero",
+    "report.table.capped": "mostrando {shown} de {total} filas",
+    "report.view.caption.credentials": "Antigüedad de credenciales",
+    "report.view.caption.identities": "Identidades inactivas",
+    "report.view.col.credential": "Credencial",
+    "report.view.col.status": "Estado",
+    "report.view.col.last_use": "Último uso",
+    "report.view.col.age": "Antigüedad (días)",
+    "report.view.col.over": "Supera el umbral",
+    "report.view.col.identity": "Identidad",
+    "report.view.col.console_use": "Último uso de consola",
+    "report.view.col.key_use": "Último uso de claves",
+    "report.view.col.unused": "Días sin uso",
+    "report.view.credential.password": "Contraseña",
+    "report.view.credential.key": "Clave {slot}",
+    "report.view.status.enabled": "Habilitada",
+    "report.view.status.disabled": "Deshabilitada",
+    "report.view.status.active": "Activa",
+    "report.view.status.inactive": "Inactiva",
+    "report.view.status.unknown": "Desconocido",
+    "report.view.use.none": "Sin uso registrado",
+    "report.view.use.not_collected": "No recogido",
+    "report.view.type.user": "Usuario",
+    "report.view.type.role": "Rol",
+    "report.readable_note": "Este ítem no tiene tabla legible; los datos están en Datos completos.",
     "report.page": "Página {page} de {pages}",
     "report.notice.info": "Nota",
     "report.notice.warning": "Aviso",
@@ -4479,6 +4749,10 @@ _ES = {
     "report.finding.client_question": "Pregunta al cliente",
     "report.finding.not_applicable": "n/d",
     "report.tool.created": "Informe creado: {path}",
+    "report.tool.reopen_only": "Para abrirlo: el botón «Abrir último informe» del panel de "
+    "Drystone, o drystone project reports {slug} --latest.",
+    "report.tool.reopen": "Drystone lo abre en el navegador. Para volver a abrirlo: el botón "
+    "«Abrir último informe» del panel de Drystone, o drystone project reports {slug} --latest.",
     "report.tool.items": "Ítems: {count}",
     "report.tool.blocks": "Bloques: {counts}",
     "report.tool.warnings": "Avisos:",
@@ -4508,6 +4782,51 @@ _ES = {
     "report.error.page_budget": "más de {pages} páginas; use un filtro o un informe menor",
     "report.error.time_budget": "más de 90 segundos; use un filtro o un informe menor",
     "report.summary.remaining": "Resto de ítems y límites",
+    "report.summary.findings_heading": "Entre los principales hallazgos destacan:",
+    "report.summary.risk": "Nivel de riesgo: {level}",
+    "report.summary.level.high": "Alto",
+    "report.summary.level.moderate": "Moderado",
+    "report.summary.level.low": "Bajo",
+    "report.summary.part.assessment": "valoración general",
+    "report.summary.part.recommendations": "recomendaciones",
+    "report.summary.part.closing": "cierre",
+    "report.summary.no_highlights": "No se han detectado hallazgos destacables.",
+    "report.highlight.active_keys": "{name} · {count} claves de acceso activas, sin consola",
+    "report.highlight.admin_no_mfa": "{name} · administrador sin MFA",
+    "report.highlight.credential_age": ("{name} · {credential} · {days} días · umbral {threshold}"),
+    "report.highlight.unused": "{name} · {days} días sin uso · umbral {threshold}",
+    "report.error.summary_no_highlights": (
+        "este alcance no tiene hallazgos destacados, así que el resumen ejecutivo solo "
+        "lleva valoración general y cierre, sin hallazgos ni recomendaciones"
+    ),
+    "report.error.summary_points": (
+        "el resumen ejecutivo necesita al menos un hallazgo principal que nombre un id de "
+        "hecho destacado; ids de este alcance: {ids}"
+    ),
+    "report.error.summary_highlight": (
+        "id de hecho destacado desconocido {id}; ids permitidos: {ids}"
+    ),
+    "report.error.summary_repeated": (
+        "el hecho destacado {id} aparece más de una vez en el resumen ejecutivo"
+    ),
+    "report.error.summary_proposals": (
+        "un hallazgo propuesto de severidad media o superior debe nombrarlo un hallazgo "
+        "principal; ids de hecho destacado sin nombrar: {ids}"
+    ),
+    "report.error.summary_part": "al resumen ejecutivo le falta su parte de {part}",
+    "report.error.summary_risk": (
+        "el resumen ejecutivo nombra el nivel de riesgo {named}, pero el de este alcance "
+        "es {level}; quite esa expresión"
+    ),
+    "report.tool.highlights": (
+        "Hechos destacados de este alcance, del más grave al menos. Cada hallazgo "
+        "principal del resumen nombra los ids de hecho en que se apoya, con su redacción."
+    ),
+    "report.tool.highlights_none": (
+        "No hay hechos destacados en este alcance: el resumen ejecutivo solo lleva "
+        "valoración general y cierre."
+    ),
+    "report.tool.risk": "Nivel de riesgo de este alcance: {level}. Su texto no nombra otro nivel.",
     "report.counter.findings": "hallazgos",
     "report.counter.evidence_collected": "evidencia recogida",
     "report.counter.evidence_not_collected": "evidencia no recogida o con error",
@@ -4525,6 +4844,16 @@ _ES = {
         "detail summary no admite filtros ni desplazamiento de filas; "
         "pide detail full para las páginas"
     ),
+    "report.error.filter_items": (
+        "los filtros solo se aplican a los ítems {accepted}; estos ítems no los admiten: {items}. "
+        "El informe se puede crear sin filtros."
+    ),
+    "report.error.filter_items_none": (
+        "ningún ítem admite estos filtros: {items}. El informe se puede crear sin filtros."
+    ),
+    "report.error.filter_phases": (
+        "ningún ítem de {phases} admite estos filtros. El informe se puede crear sin filtros."
+    ),
     "report.error.summary_findings": (
         "detail summary siempre lista los hallazgos; mantén include_findings"
     ),
@@ -4536,16 +4865,28 @@ _ES = {
     "report.error.phase_unknown": "fase desconocida o aún no disponible: {phase}",
     "report.error.full_phases": "varias fases solo admiten detail summary (full: una fase o ítems)",
     "report.error.phase_block": "un bloque de una fase necesita varias fases en la petición",
+    "report.error.summary_required": (
+        "el informe necesita un bloque de resumen ejecutivo (tipo executive_summary en "
+        "free_blocks) con valoración general, hallazgos principales, recomendaciones y "
+        "cierre"
+    ),
+    "report.error.summary_once": "un informe tiene un solo bloque de resumen ejecutivo",
+    "report.error.summary_placed": "el resumen ejecutivo no lleva ítem ni fase",
+    "report.error.summary_conclusion": (
+        "en un resumen de fase el resumen ejecutivo sustituye a la conclusión general: "
+        "no envíes párrafos libres sin ítem ni fase"
+    ),
     "report.error.phase_outside": "el bloque nombra una fase fuera del informe: {phase}",
     "report.error.phase_and_item": "un bloque va a un ítem o a una fase, no a ambos",
     "report.error.not_shown": "el comentario nombra un ítem que el resumen no muestra: {item}",
     "report.warning.missing_comment": "el ítem no tiene comentario del agente: {title}",
     "report.warning.foreign_number": (
-        "el comentario del agente contiene un número que no figura en los datos del ítem "
-        "ni en sus citas: {number}"
+        "el comentario del agente contiene un número que no figura en los datos del ítem, "
+        "en sus citas, en los recuentos del informe ni en el estado guardado: {number}"
     ),
     "report.warning.foreign_number_free": (
-        "el texto del agente contiene un número que no figura en los datos del ítem: {number}"
+        "el texto del agente contiene un número que no figura en los datos del ítem, en "
+        "los recuentos del informe ni en el estado guardado: {number}"
     ),
     "data.credentials.summary": "Resumen: {count} marcadores coinciden con los filtros.",
     "data.credentials.summary_one": "Resumen: 1 marcador coincide con los filtros.",
@@ -8151,6 +8492,7 @@ _ES = {
     ),
     "finding.accept": "¿Aceptar el hallazgo propuesto {finding_id} (criticidad: {severity})?",
     "finding.declaration": "Declaración del auditor",
+    "finding.reason": "Motivo (opcional)",
     "finding.edit": "¿Editar el hallazgo aceptado {finding_id}? Antes → Después",
     "finding.field.severity": "Criticidad",
     "finding.field.title": "Título",
@@ -8251,6 +8593,9 @@ _ES = {
     "closure.gap.optional": "Opcionales sin tratar",
     "closure.reference": "Referencia de progreso",
     "closure.decision": "Decisión",
+    "closure.kept_open": (
+        "Fase mantenida abierta: el auditor decidió no cerrarla; no se cerró nada."
+    ),
     "live.question": "¿Autorizar este comando de AWS{warning}? [ref {reference}]: {command}",
     "live.warning": " (lee contenido del cliente)",
     "live.schema_warning_title": "La salida puede contener datos del cliente",
@@ -8290,6 +8635,10 @@ _ES = {
     "regions.type.inventory/apigatewayv2_apis": "API HTTP de API Gateway",
     "regions.type.inventory/efs_file_systems": "sistemas de archivos de EFS",
     "capture.idle": "No hay ninguna captura en curso.",
+    "capture.confirmed_regions": "Regiones confirmadas: {regions}",
+    "capture.retry_may_help": "reintentar puede ayudar",
+    "capture.retry_will_not_help": "reintentar no ayudará",
+    "capture.repeated_cause": "misma causa en dos intentos; reintentar no ayudará",
     "capture.job_missing": "No se encontró un trabajo de captura con ese ID.",
     "capture.snapshots_unavailable": "No hay fotos de inventario o completas que se puedan leer.",
     "capture.inventory": "Última foto de inventario",

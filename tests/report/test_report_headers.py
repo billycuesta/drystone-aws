@@ -16,7 +16,13 @@ from drystone.project.models import PROJECT_LANGUAGES
 from drystone.report import ReportError, item_data_blocks, render_report
 from drystone.report import data as report_data
 from drystone.report.render import ReportHeader
-from tests.mcp.test_reading import call_server_tool, evidence_footer, untrusted_payload
+from tests.mcp.test_reading import (
+    call_server_tool,
+    evidence_footer,
+    unalias,
+    untrusted_payload,
+    without_long_read_notice,
+)
 from tests.report.test_report_data import role, saved_project
 
 LANGUAGES = pytest.mark.parametrize("language", PROJECT_LANGUAGES)
@@ -30,13 +36,17 @@ def headers_of(language, page, total):
     }
 
 
-def expected_pages(tmp_path, slug, item_id):
+def expected_pages(tmp_path, slug, item_id, **options):
     """(header, text without wrapper) per page, taken straight from phase_facts."""
     pages = []
     number, total = 1, 1
     while number <= total:
         output = call_server_tool(
-            build_server(slug, base=tmp_path), "phase_facts", item_id=item_id, page=number
+            build_server(slug, base=tmp_path),
+            "phase_facts",
+            item_id=item_id,
+            page=number,
+            **options,
         )
         head, _, rest = output.partition("\n")
         match = re.fullmatch(r"(?:Page|Página) (\d+) (?:of|de) (\d+)", head)
@@ -64,7 +74,7 @@ def test_report_text_equals_the_item_page_for_every_page(tmp_path, language, ite
     pages = [b for b in build(tmp_path, slug, items=[item_id]) if b.type == "item_data"]
     assert len(pages) == len(expected)
     for block, (head, text) in zip(pages, expected, strict=True):
-        assert block.text == text
+        assert without_long_read_notice(block.text) == text
         assert block.pages == len(expected)
         if head:
             assert head in headers_of(language, block.page, len(expected))
@@ -86,7 +96,10 @@ def test_capped_item_text_equals_the_item_page_for_the_rows_shown(tmp_path, lang
     slug = saved_project(
         tmp_path, [role(f"role-{n:03d}", f"s3:Get{n}*") for n in range(40)], language=language
     )
-    expected = expected_pages(tmp_path, slug, "5.3")
+    expected = [
+        (head, without_long_read_notice(text))
+        for head, text in expected_pages(tmp_path, slug, "5.3", detail=True)
+    ]
     originals = [text for _, text in expected]
     everything = [row for text in originals for row in row_lines(text)]
     assert len(everything) > 200
@@ -100,7 +113,7 @@ def test_capped_item_text_equals_the_item_page_for_the_rows_shown(tmp_path, lang
     assert all(b.pages == len(expected) for b in pages)
     assert [row for b in pages for row in row_lines(b.text)] == everything[:200]
     for block, text in zip(pages[:-1], originals, strict=False):
-        assert block.text == text
+        assert unalias(block.text) == text
     (limit,) = [b for b in blocks if b.type == "row_limit"]
     assert (limit.shown, limit.total, limit.start) == (200, len(everything), 1)
     document = render_report(blocks, ReportHeader("Demo", "2026-12-11", None, language))

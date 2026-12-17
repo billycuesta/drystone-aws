@@ -15,7 +15,7 @@ from tests.facts.test_network_prefix_lists import (
     use_prefix_group,
 )
 from tests.facts.test_network_routing import internet_fixture
-from tests.mcp.test_reading import call_server_tool, make_project, save_full_snapshot
+from tests.mcp.test_reading import call_server_tool, clean_read, make_project, save_full_snapshot
 
 
 @pytest.mark.parametrize(
@@ -51,14 +51,16 @@ def test_prefix_list_labels_and_citations(
     server = build_server(project.slug, base=tmp_path)
 
     def call(destination, page=1):
-        return call_server_tool(
-            server,
-            "network_path",
-            source="i-b",
-            destination=destination,
-            protocol="tcp",
-            port=88,
-            page=page,
+        return clean_read(
+            call_server_tool(
+                server,
+                "network_path",
+                source="i-b",
+                destination=destination,
+                protocol="tcp",
+                port=88,
+                page=page,
+            )
         )
 
     first = call("internet")

@@ -48,7 +48,7 @@ def start(tmp_path, language, rows, *, regions=(EAST, WEST)):
     tool("phase_start", phase_id=9)
 
     def read(**kwargs):
-        return tool("phase_facts", **{"item_id": "9.1", **kwargs})
+        return tool("phase_facts", **{"item_id": "9.1", "detail": True, **kwargs})
 
     return directory, tool, read
 
@@ -149,6 +149,21 @@ def test_9_1_lists_trails_with_scope_delivery_and_destination_class(tmp_path, la
     assert "outside the inventory" in text.lower() or "fuera del inventario" in text.lower()
     assert FOREIGN_BUCKET not in text
     assert IP not in text and EMAIL not in text and PRIVATE not in text
+
+
+@pytest.mark.parametrize("language", ["en", "es"])
+@pytest.mark.parametrize("multi, expected", [(True, 1), (False, 0)])
+def test_9_1_organization_trail_counts_as_multi_region_only_by_its_property(
+    tmp_path, language, multi, expected
+):
+    rows = full_rows()
+    rows[2] = saved(PROPERTIES, EAST, [properties(MAIN, EAST, multi=multi, org=True)], ACTION)
+    _, _, read = start(tmp_path, language, rows)
+    text = read()
+    label = "Multi-region" if language == "en" else "Multirregión"
+    assert f"{label}: {expected} |" in text
+    assert ("Organization (apart): 1" if language == "en" else "Organización (aparte): 1") in text
+    assert "organization" in text.lower() or "organización" in text.lower()
 
 
 @pytest.mark.parametrize("language", ["en", "es"])

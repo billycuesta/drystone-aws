@@ -27,6 +27,7 @@ from tests.mcp.test_ecs_workload_roles import (
 from tests.mcp.test_reading import (
     NOW,
     call_server_tool,
+    clean_read,
     entry,
     identity_user,
     make_project,
@@ -155,7 +156,9 @@ def test_6_4_pages_cited_grants_and_distinguishes_limits(tmp_path, language):
     script = call_server_tool(server, "phase_start", phase_id=6)
 
     def read(**kwargs):
-        return call_server_tool(server, "phase_facts", item_id="6.4", **kwargs)
+        return clean_read(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.4", **kwargs)
+        )
 
     report = pages(read)
     first, detail = report[0], "\n".join(report[1:])
@@ -208,7 +211,11 @@ def test_6_4_declares_legacy_snapshot_without_iam_or_linked_inventory(tmp_path):
     directory = create_project(project, base=tmp_path)
     save_full_snapshot(directory, project, [functions(REGION, function(REGION, "full-only"))])
     server = build_server(project.slug, base=tmp_path)
-    report = pages(lambda **args: call_server_tool(server, "phase_facts", item_id="6.4", **args))
+    report = pages(
+        lambda **args: clean_read(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.4", **args)
+        )
+    )
     assert "No inventory is linked to the current full snapshot." in report[0]
     assert "IAM authorization details unavailable" in report[0]
     assert all("full-only" not in page and "cannot change" not in page for page in report)
@@ -279,7 +286,11 @@ def test_6_4_uses_concrete_service_targets_and_reports_unread_repository_policy(
         inventory_snapshot=linked,
     )
     server = build_server(project.slug, base=tmp_path)
-    report = pages(lambda **args: call_server_tool(server, "phase_facts", item_id="6.4", **args))
+    report = pages(
+        lambda **args: clean_read(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.4", **args)
+        )
+    )
     detail = "\n".join(report[1:])
     grants = data_rows(detail, "Observed grant")
     assert len(grants) == 4
@@ -344,7 +355,11 @@ def test_6_4_keeps_unresolved_saved_policy_layers_out_of_grants(tmp_path):
         inventory_snapshot=linked,
     )
     server = build_server(project.slug, base=tmp_path)
-    report = pages(lambda **args: call_server_tool(server, "phase_facts", item_id="6.4", **args))
+    report = pages(
+        lambda **args: clean_read(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.4", **args)
+        )
+    )
     detail = "\n".join(report[1:])
     assert "Identities with observed grants: 0" in report[0]
     assert "Permissions boundaries" in report[0] and "SCP" in report[0]
@@ -414,7 +429,11 @@ def test_6_4_repository_deny_can_invalidate_an_identity_allow(tmp_path):
         ],
     )
     server = build_server(project.slug, base=tmp_path)
-    report = pages(lambda **args: call_server_tool(server, "phase_facts", item_id="6.4", **args))
+    report = pages(
+        lambda **args: clean_read(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.4", **args)
+        )
+    )
     detail = "\n".join(report[1:])
     assert not data_rows(detail, "Observed grant")
     (denied,) = data_rows(detail, "Restricted in saved policies")
@@ -477,7 +496,9 @@ def test_6_4_checks_execute_command_on_the_observed_task_and_its_cluster(tmp_pat
     )
     server = build_server(project.slug, base=tmp_path)
     report = pages(
-        lambda **args: call_server_tool(server, "phase_facts", item_id="6.4", **args),
+        lambda **args: clean_read(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.4", **args)
+        ),
         region=REGION,
         resources=[running["taskArn"]],
     )
@@ -520,7 +541,9 @@ def test_6_4_declares_layer_publication_scope_for_a_function_without_saved_layer
     server = build_server(project.slug, base=tmp_path)
     script = call_server_tool(server, "phase_start", phase_id=6)
     report = pages(
-        lambda **args: call_server_tool(server, "phase_facts", item_id="6.4", **args),
+        lambda **args: clean_read(
+            call_server_tool(server, "phase_facts", detail=True, item_id="6.4", **args)
+        ),
         identity="user/publisher",
         resources=["bare"],
     )

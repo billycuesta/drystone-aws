@@ -17,14 +17,18 @@ from tests.mcp.test_permissions_limits import AWS, ORG, SCPS, boundary, org
 from tests.mcp.test_privilege_change import authorization, boundary_entry, governance_chain, inline
 from tests.mcp.test_reading import (
     AUTH,
-    call_server_tool,
     entry,
     evidence_footer,
     identity_role,
     identity_user,
     make_project,
     save_full_snapshot,
+    unalias,
     untrusted_payload,
+    without_long_read_notice,
+)
+from tests.mcp.test_reading import (
+    call_server_tool as _raw_call_server_tool,
 )
 
 POINT = "5.10"
@@ -43,6 +47,11 @@ SECRETS = "secretsmanager/secrets"
 SECRET_POLICIES = "secretsmanager/resource_policies"
 KEY = "example-key"
 BUCKET_POLICIES = "s3/bucket_policies"
+
+
+def call_server_tool(server, name, **arguments):
+    """Reply as the auditor reads it: own-account alias resolved and long-read notice dropped."""
+    return without_long_read_notice(unalias(_raw_call_server_tool(server, name, **arguments)))
 
 
 def allow(action, **fields):
@@ -175,10 +184,10 @@ def _pages(call, tool, **args):
     assert "Page out of range" in call(tool, page=page, **args)
 
 
-def _fact(call):
+def _fact(call, detail=False):
     chunks = [
         chunk
-        for body, _ in _pages(call, "phase_facts", item_id=POINT)
+        for body, _ in _pages(call, "phase_facts", item_id=POINT, detail=detail)
         for chunk in re.split(r"\nFact data_access_permissions \(part \d+\):\n", body)[1:]
     ]
     return json.loads("".join(chunks))
@@ -197,7 +206,7 @@ def test_data_access_item_summary_filters_and_localization(tmp_path, language, t
         "state": "pending",
         "title": title,
     }
-    pages = list(_pages(call, "phase_facts", item_id=POINT))
+    pages = list(_pages(call, "phase_facts", item_id=POINT, detail=True))
     first, _ = pages[0]
     assert "Permissions summary" in first
     assert "data store reads=2, decryption=2, secret reads=2" in first
@@ -209,22 +218,30 @@ def test_data_access_item_summary_filters_and_localization(tmp_path, language, t
     assert not any(line.startswith("5.10") and "finding" in line for line in started.splitlines())
 
     filtered = call(
-        "phase_facts", item_id=POINT, identity="user/direct", policy="DataReview", family=DECRYPTION
+        "phase_facts",
+        item_id=POINT,
+        detail=True,
+        identity="user/direct",
+        policy="DataReview",
+        family=DECRYPTION,
     )
     assert '"decryption":' in filtered and '"secret reads":' not in filtered
     assert '"resource_declarations"' not in filtered
     assert "No matching rows" in call(
-        "phase_facts", item_id=POINT, identity="member", family=DECRYPTION
+        "phase_facts", item_id=POINT, detail=True, identity="member", family=DECRYPTION
     )
     for arg in ("family", "policy", "identity"):
-        assert f"Unknown {arg}" in call("phase_facts", item_id=POINT, **{arg: "typo"})
+        assert f"Unknown {arg}" in call("phase_facts", item_id=POINT, detail=True, **{arg: "typo"})
 
 
 def test_saved_declarations_are_cited_separately_and_coverage_is_bounded(tmp_path):
     directory, snapshot, call = _setup(tmp_path, "en")
     call("phase_start", phase_id="phase-5")
-    fact = _fact(call)
-    via_read = json.loads("".join(body for body, _ in _pages(call, "read_evidence", fact=FACT)))
+    fact = _fact(call, detail=True)
+    via_read = json.loads(
+        "".join(body for body, _ in _pages(call, "read_evidence", fact=FACT, detail=True))
+    )
+    via_read.pop("name_disclosure", None)
     assert via_read == fact
     assert "findings" not in fact
     assigned = {row["identity"]: row for row in fact["assignments"]}
@@ -355,7 +372,7 @@ def test_metadata_and_dynamodb_context_with_complete_or_partial_coverage(tmp_pat
         )
     _, snapshot, call = _setup(tmp_path, "en", evidence=False, extra_entries=rows)
     call("phase_start", phase_id="phase-5")
-    fact = _fact(call)
+    fact = _fact(call, detail=True)
     assert {family: row["status"] for family, row in fact["family_coverage"].items()} == {
         SECRET_READS: "partial" if gap == "ssm" else "complete",
         STORES: "partial" if gap in {"dynamodb", "rds"} else "complete",
@@ -401,7 +418,10 @@ def test_metadata_and_dynamodb_context_with_complete_or_partial_coverage(tmp_pat
         row["source"] == f"[[evidence:{snapshot}/{dynamo}@{REGION}]]" and "identity" not in row
         for row in policies.values()
     )
-    via_read = json.loads("".join(body for body, _ in _pages(call, "read_evidence", fact=FACT)))
+    via_read = json.loads(
+        "".join(body for body, _ in _pages(call, "read_evidence", fact=FACT, detail=True))
+    )
+    via_read.pop("name_disclosure", None)
     assert via_read == fact
 
 
@@ -451,7 +471,7 @@ def test_bucket_policy_citations_and_s3_coverage(tmp_path, denied):
         tmp_path, "en", extra_entries=(entry(BUCKET_POLICIES, "global", rows),)
     )
     call("phase_start", phase_id="phase-5")
-    fact = _fact(call)
+    fact = _fact(call, detail=True)
     declarations = {
         row["resource"]: row for row in fact["resource_declarations"]["s3_bucket_policies"]
     }

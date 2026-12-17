@@ -252,8 +252,17 @@ def test_conduct_guides_summary_and_detail_modes_for_phases():
     assert 'Pass one phase as phase="phase-7"' in conduct
     assert "several as phases=[" in conduct
     assert "every one with all_phases=true" in conduct
-    assert "With several or all phases, add one general conclusion with no phase" in conduct
-    assert "one conclusion per phase, written as a paragraph with its phase id" in conduct
+    assert "The executive summary is the conclusion of every summary" in conduct
+    assert "Send no paragraph with neither item nor phase in a summary" in conduct
+    assert "may each phase carry its own conclusion, written as a paragraph with its phase id" in (
+        conduct
+    )
+    assert "add one general conclusion" not in conduct
+    assert "introductory paragraph" not in conduct
+    assert "Word each finding as a general category of what its highlights show" in conduct
+    assert "Drystone keeps those ids" in conduct
+    assert "Drystone adds" not in conduct
+    assert "Keep the identity" not in conduct
     assert (
         "Drystone decides which items are relevant (a finding of medium severity or higher)"
         in conduct
@@ -312,3 +321,18 @@ def test_conduct_keeps_summaries_and_spanish_terms_consistent():
     assert "evidencia guardada" in conduct
     assert "bibliotecas" in conduct
     assert "Do not mix English prose into Spanish answers" in conduct
+
+
+def test_conduct_states_the_closing_rule_and_the_proposal_rule():
+    conduct = " ".join(_CONDUCT.read_text(encoding="utf-8").split())
+
+    assert "The closing gives the overall risk judgement and how the recommended measures" in (
+        conduct
+    )
+    assert "It never says that the report is a draft or that it is not a compliance verdict" in (
+        conduct
+    )
+    assert "En términos generales, se considera que el entorno presenta un nivel de riesgo" in (
+        conduct
+    )
+    assert "must be named by one main finding" in conduct

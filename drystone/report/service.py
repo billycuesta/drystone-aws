@@ -23,6 +23,7 @@ from drystone.brand import sanitize_text
 from drystone.logbook.models import SnapshotCollected
 from drystone.logbook.store import read_logbook
 from drystone.mcp.i18n import engine_text
+from drystone.mcp.reading import FILTER_ITEMS_BY_NAME
 from drystone.phases.loader import CatalogError, get_phase, get_phase_title, list_phases
 from drystone.phases.models import Phase
 from drystone.privacy.account_aliases import mask_tool_accounts
@@ -30,23 +31,46 @@ from drystone.privacy.redact import Redactor
 from drystone.project.models import resolve_project_language
 from drystone.project.store import ProjectError, load_project, project_dir
 
+from . import store
 from .blocks import (
     EvidenceBlock,
+    ExecutiveSummaryBlock,
+    ExecutiveSummaryRequest,
     FindingsBlock,
     ItemDataBlock,
     LimitsBlock,
     NoticeBlock,
     ParagraphBlock,
+    ReadableNoteBlock,
+    ReadableTableBlock,
     ReportBlock,
     ReportError,
     RowLimitBlock,
+    SummaryFindingLine,
     TitleBlock,
     parse_blocks,
+    parse_summary_request,
 )
-from .comments import FOREIGN_FREE, free_block_warnings, missing_comment_warnings, validate_comments
-from .data import FILTERS, item_data_blocks
-from .findings import findings_block
+from .comments import (
+    FOREIGN_COMMENT,
+    FOREIGN_FREE,
+    free_block_warnings,
+    missing_comment_warnings,
+    validate_comments,
+)
+from .data import FILTERS, _resolve_items, item_data_blocks, read_items, readable_blocks
+from .findings import finding_rows, findings_block
+from .highlights import (
+    Highlight,
+    finding_highlights,
+    item_highlights,
+    named_risk_levels,
+    ordered,
+    rank,
+    risk_level,
+)
 from .render import ReportHeader, render_report
+from .status_counts import status_text
 from .store import REPORTS_FOLDER, store_report
 from .summary import REMAINING, Selection, flatten, layout, phase_items, select, summary_sections
 
@@ -76,7 +100,7 @@ _PHASE = re.compile(r"phase-\d{1,3}", re.ASCII)
 _FILE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.html")
 _PHASE_KEY = "phase:"  # section key of one phase title and conclusion
 _MISSING = "item has no agent comment: "
-_FOREIGN = "agent comment contains a number not found in the item data or its citations: "
+_FOREIGN = FOREIGN_COMMENT
 
 
 @dataclass(frozen=True)
@@ -129,7 +153,23 @@ async def create_report(
     masker = Redactor()
     own = project.account_id
     _check_request(items, filters, free_blocks, language)
+    entry = _summary_entry(free_blocks, language)
+    cache: dict = {}  # item pages, read once for the highlights and the item data of this report
     _check_safe_scope(json.dumps(filters, ensure_ascii=False), directory, own, language)
+    highlights = await scope_highlights(
+        slug,
+        root,
+        items=items,
+        phase=phase,
+        phases=phases,
+        all_phases=all_phases,
+        filters=filters,
+        include_findings=include_findings,
+        include_proposals=include_proposals,
+        include_unconfirmed=include_unconfirmed,
+        cache=cache,
+    )
+    summary = _executive_summary(entry, highlights, language)
     heading = parse_blocks([{"type": "paragraph", "text": title}])[0]
     if detail not in DETAILS:
         raise ReportError(engine_text("report.error.detail", language))
@@ -139,6 +179,9 @@ async def create_report(
         "include_unconfirmed": include_unconfirmed,
     }
     listed = _phase_scope(items, phase, phases, all_phases, language)
+    _check_filter_items(
+        items, listed if listed is not None else ((phase,) if phase else ()), filters, language
+    )
     several = listed is not None and len(listed) > 1
     if listed is not None and not several:
         phase = listed[0]
@@ -167,12 +210,17 @@ async def create_report(
             filters=filters,
             row_offset=row_offset,
             progress=progress,
+            cache=cache,
         )
         sections = _sections(data)
         ids = list(sections)
         added = None
         findings = _findings(slug, root, ids, flags) if include_findings else None
-    intro_free, item_free = _free(free_blocks, ids, listed if several else (), language)
+    rest = [entry for entry in free_blocks if not _is_summary(entry)]
+    intro_free, item_free = _free(rest, ids, listed if several else (), language)
+    if summary_mode and any(isinstance(block, ParagraphBlock) for block in intro_free):
+        raise ReportError(engine_text("report.error.summary_conclusion", language))
+    intro_free = [summary, *intro_free]
     item_comments = _comments(comments, ids)
 
     blocks: list[ReportBlock] = [heading, *intro_free]
@@ -193,9 +241,16 @@ async def create_report(
         if key.startswith(_PHASE_KEY)
         for block in group
     )
+    # The figures the highlights state (days, thresholds, counts) are known numbers too.
+    known = "\n".join(
+        [
+            status_text(directory, _scope_phases(listed, ids), project.regions),
+            *(highlight.text for highlight in highlights),
+        ]
+    )
     warnings = (
-        *validate_comments(final, slug, root),
-        *free_block_warnings(final, free[1:], whole=conclusions),
+        *validate_comments(final, slug, root, known=known),
+        *free_block_warnings(final, free[1:], whole=conclusions, known=known),
         *missing_comment_warnings(final),
     )
     snapshot_id = current_snapshot_id(directory)
@@ -251,6 +306,7 @@ async def create_report(
         "flags": flags,
         "content_hash": content_hash(data, findings),
         "masked": mask_accounts,
+        "summary": _summary_record(summary),
     }
 
     def mask(text: str) -> str:
@@ -275,6 +331,7 @@ async def create_report(
         _fail_if_present(own, document, json.dumps(sidecar, ensure_ascii=False), stem, *shown)
     path = store_report(slug, document, stem=stem, base=root)
     _write_sidecar(path, sidecar)
+    store.open_new_report(path.absolute())
     counts: dict[str, int] = {}
     for block in final:
         counts[block.type] = counts.get(block.type, 0) + 1
@@ -530,7 +587,10 @@ def _sections(data: Sequence[ReportBlock]) -> dict[str, list[ReportBlock]]:
     for block in data:
         if isinstance(block, TitleBlock):
             pending = block
-        elif isinstance(block, (ItemDataBlock, RowLimitBlock)):
+        elif isinstance(
+            block,
+            (ItemDataBlock, RowLimitBlock, ReadableTableBlock, ReadableNoteBlock),
+        ):
             if pending is not None:
                 sections[block.item] = [pending]
                 pending = None
@@ -569,6 +629,178 @@ def _free(free_blocks, ids, phases: Sequence[str], language: str):
         else:
             raise ReportError(f"block names an item outside the report scope: {str(item)[:40]}")
     return intro, placed
+
+
+def _is_summary(entry: Mapping[str, Any]) -> bool:
+    raw = entry.get("block")
+    return isinstance(raw, Mapping) and raw.get("type") == "executive_summary"
+
+
+def _summary_entry(free_blocks: Sequence[Mapping[str, Any]], language: str) -> Mapping[str, Any]:
+    """The one executive summary every report starts with; a missing or repeated one rejects."""
+    entries = [entry for entry in free_blocks if _is_summary(entry)]
+    if not entries:
+        raise ReportError(engine_text("report.error.summary_required", language))
+    if len(entries) > 1:
+        raise ReportError(engine_text("report.error.summary_once", language))
+    if entries[0].get("item") is not None or entries[0].get("phase") is not None:
+        raise ReportError(engine_text("report.error.summary_placed", language))
+    return entries[0]
+
+
+def _executive_summary(
+    entry: Mapping[str, Any], highlights: Sequence[Highlight], language: str
+) -> ExecutiveSummaryBlock:
+    """The four parts of the executive summary, checked against the scope's highlights.
+
+    The risk level is the scope's own: a part that names another level is rejected. Each main
+    finding names the highlights it rests on: ids of this scope, each used once. With no
+    highlights only the assessment and the closing are sent, and Drystone shows its sentence.
+    """
+    allowed = ", ".join(highlight.id for highlight in highlights)[:300]
+    try:
+        request = parse_summary_request(entry["block"])
+    except ReportError as exc:
+        raise ReportError(f"{exc}; highlight ids of this scope: {allowed}") from exc
+    level = risk_level(highlights)
+    _check_risk_names(request, level, language)
+    if not highlights:
+        if request.findings or request.recommendations is not None:
+            raise ReportError(engine_text("report.error.summary_no_highlights", language))
+        return ExecutiveSummaryBlock(
+            type="executive_summary",
+            assessment=_summary_part(request.assessment, "assessment", language),
+            closing=_summary_part(request.closing, "closing", language),
+            risk=level,
+            empty=True,
+        )
+    if not request.findings:
+        raise ReportError(engine_text("report.error.summary_points", language, ids=allowed))
+    assessment = _summary_part(request.assessment, "assessment", language)
+    recommendations = _summary_part(request.recommendations, "recommendations", language)
+    closing = _summary_part(request.closing, "closing", language)
+    by_id = {highlight.id: highlight for highlight in highlights}
+    used: set[str] = set()
+    findings = []
+    for finding in request.findings:
+        for highlight in finding.highlights:
+            if highlight not in by_id:
+                text = highlight[:40]
+                raise ReportError(
+                    engine_text("report.error.summary_highlight", language, id=text, ids=allowed)
+                )
+            if highlight in used:
+                raise ReportError(
+                    engine_text("report.error.summary_repeated", language, id=highlight[:40])
+                )
+            used.add(highlight)
+        findings.append(SummaryFindingLine(text=finding.text, highlights=finding.highlights))
+    missing = [
+        highlight.id
+        for highlight in highlights
+        if highlight.proposal
+        and rank(highlight.severity) >= rank("medium")
+        and highlight.id not in used
+    ]
+    if missing:
+        ids_text = ", ".join(missing)[:300]
+        raise ReportError(engine_text("report.error.summary_proposals", language, ids=ids_text))
+    return ExecutiveSummaryBlock(
+        type="executive_summary",
+        assessment=assessment,
+        findings=tuple(findings),
+        recommendations=recommendations,
+        closing=closing,
+        risk=level,
+    )
+
+
+def _summary_part(text: str | None, part: str, language: str) -> str:
+    if text is None:
+        name = engine_text(f"report.summary.part.{part}", language)
+        raise ReportError(engine_text("report.error.summary_part", language, part=name))
+    return text
+
+
+def _check_risk_names(request: ExecutiveSummaryRequest, level: str, language: str) -> None:
+    """A part naming a risk level other than the scope's is rejected, whatever its wording."""
+    texts = [
+        request.assessment,
+        *(finding.text for finding in request.findings),
+        request.recommendations,
+        request.closing,
+    ]
+    for text in texts:
+        for named in sorted(named_risk_levels(text or "")):
+            if named != level:
+                raise ReportError(
+                    engine_text(
+                        "report.error.summary_risk",
+                        language,
+                        named=engine_text(f"report.summary.level.{named}", language),
+                        level=engine_text(f"report.summary.level.{level}", language),
+                    )
+                )
+
+
+def _summary_record(summary: ExecutiveSummaryBlock) -> dict[str, Any]:
+    """What the sidecar keeps of the summary: its risk level and each finding's highlight ids."""
+    return {
+        "risk": summary.risk,
+        "findings": [list(finding.highlights) for finding in summary.findings],
+    }
+
+
+async def scope_highlights(
+    slug: str,
+    root: Path,
+    *,
+    items: Sequence[str] | None = None,
+    phase: str | None = None,
+    phases: Sequence[str] | None = None,
+    all_phases: bool = False,
+    filters: Mapping[str, object] | None = None,
+    include_findings: bool = True,
+    include_proposals: bool = False,
+    include_unconfirmed: bool = False,
+    cache: dict | None = None,
+) -> tuple[Highlight, ...]:
+    """The highlights of a report scope, most severe first. Reads each item page once.
+
+    The scope is the same as report_create's: the items, one phase, several phases or all phases
+    (every item of those phases). Items without a readable view contribute only their findings.
+    """
+    _, directory, language = _project(slug, root)
+    filters = dict(filters or {})
+    listed = _phase_scope(items, phase, phases, all_phases, language)
+    _check_filter_items(
+        items, listed if listed is not None else ((phase,) if phase else ()), filters, language
+    )
+    if listed is not None:
+        ids = [item.id for phase_id in listed for item in _phase(phase_id).items]
+    else:
+        ids = _resolve_items(items, phase)
+    ids = list(dict.fromkeys(ids))
+    reads = await read_items(slug, root, items=ids, filters=filters, cache=cache)
+    found: list[Highlight] = []
+    for item_id in ids:
+        read = reads[item_id]
+        tables = [
+            block
+            for block in readable_blocks(item_id, read.facts, language)
+            if isinstance(block, ReadableTableBlock)
+        ]
+        found.extend(item_highlights(item_id, tables, read.facts, read.citations, language))
+    if include_findings:
+        rows = finding_rows(
+            read_logbook(directory),
+            language,
+            items=ids,
+            include_proposals=include_proposals,
+            include_unconfirmed=include_unconfirmed,
+        )
+        found.extend(finding_highlights(rows))
+    return ordered(found)
 
 
 def _comments(comments, ids) -> dict[str, list[ReportBlock]]:
@@ -614,6 +846,36 @@ def _check_safe_scope(
             raise ReportError(engine_text("report.error.unsafe_scope", language))
     except (CredentialLeakError, ValueError) as exc:
         raise ReportError(engine_text("report.error.unsafe_scope", language)) from exc
+
+
+def _check_filter_items(
+    items: Sequence[str] | None,
+    phase_ids: Sequence[str],
+    filters: Mapping[str, object],
+    language: str,
+) -> None:
+    """Refuse filters the scope cannot take, before anything is read or written.
+
+    An item scope is refused when any listed item does not accept every filter given. A phase
+    scope is refused only when no item of its phases accepts them all.
+    """
+    given = {name for name, value in filters.items() if value is not None and value is not False}
+    allowed = [FILTER_ITEMS_BY_NAME[name] for name in given if name in FILTER_ITEMS_BY_NAME]
+    if not allowed:
+        return
+    common = frozenset.intersection(*allowed)
+    accepted = sorted(common)
+    if items is not None:
+        refused = sorted({item for item in items if item not in common})
+        if refused:
+            key = "report.error.filter_items" if accepted else "report.error.filter_items_none"
+            text = ", ".join(refused)[:80]
+            raise ReportError(engine_text(key, language, items=text, accepted=", ".join(accepted)))
+        return
+    scope = [item.id for phase_id in phase_ids for item in _phase(phase_id).items]
+    if not any(item in common for item in scope):
+        text = ", ".join(phase_ids)[:80]
+        raise ReportError(engine_text("report.error.filter_phases", language, phases=text))
 
 
 def _check_request(items, filters, free_blocks, language: str) -> None:
@@ -709,7 +971,9 @@ def _reject_credentials(heading, intro, per_item, comments) -> None:
     for group in (*per_item.values(), *comments.values()):
         blocks.extend(group)
     for block in blocks:
-        for text in _texts(block.model_dump(mode="json", exclude={"citations"})):
+        exclude = {"citations": True, "findings": {"__all__": {"highlights": True}}}
+        dumped = block.model_dump(mode="json", exclude=exclude)
+        for text in _texts(dumped):
             credential_gate(text)
 
 
@@ -808,6 +1072,18 @@ def _added_valid(value: object) -> bool:
         and len(value) <= 9
         and all(isinstance(i, str) and bool(_ITEM.fullmatch(i)) for i in value)
     )
+
+
+def _scope_phases(listed: Sequence[str] | None, ids: Sequence[str]) -> tuple[Phase, ...]:
+    """The phases the report covers: the requested phases, or the phases of the items shown."""
+    if listed is not None:
+        return tuple(get_phase(phase_id) for phase_id in listed)
+    wanted = set(ids)
+    owners = []
+    for info in list_phases():
+        if info.available and any(item.id in wanted for item in get_phase(info.id).items):
+            owners.append(get_phase(info.id))
+    return tuple(owners)
 
 
 def _catalog_size() -> int:

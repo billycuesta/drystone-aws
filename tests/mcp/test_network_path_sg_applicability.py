@@ -6,7 +6,14 @@ from drystone.mcp.server import build_server
 from drystone.project.store import create_project
 from tests.facts.test_network_paths import ENIS, GROUPS, REGION, entry
 from tests.facts.test_network_routing import internet_fixture
-from tests.mcp.test_reading import call_server_tool, make_project, save_full_snapshot
+from tests.mcp.test_reading import call_server_tool, make_project, save_full_snapshot, unalias
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts",):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 @pytest.mark.parametrize(
@@ -36,7 +43,7 @@ def test_mcp_explains_sg_exemption(tmp_path, language, verdict, layer, reason):
         directory, project, tuple(entry(key, value) for key, value in rows.items())
     )
 
-    output = call_server_tool(
+    output = read_call(
         build_server(project.slug, base=tmp_path),
         "network_path",
         source="internet",
@@ -79,7 +86,7 @@ def test_mcp_explains_nat_destination_block(tmp_path, language, verdict, layer, 
         directory, project, tuple(entry(key, value) for key, value in rows.items())
     )
 
-    output = call_server_tool(
+    output = read_call(
         build_server(project.slug, base=tmp_path),
         "network_path",
         source="internet",

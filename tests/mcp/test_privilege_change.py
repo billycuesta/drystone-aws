@@ -24,7 +24,9 @@ from tests.mcp.test_reading import (
     evidence_footer,
     identity_role,
     identity_user,
+    unalias,
     untrusted_payload,
+    without_long_read_notice,
 )
 
 FACT = "drystone.facts.iam.privilege_change:privilege_change"
@@ -66,9 +68,10 @@ def tokens(sources):
 
 def read_point(base, slug, sources, *, status_only=None):
     def page(number):
-        text = call_tool(base, slug, "phase_facts", item_id="5.4", page=number)
+        raw = call_tool(base, slug, "phase_facts", item_id="5.4", page=number, detail=True)
+        assert len(raw) <= 4096
+        text = without_long_read_notice(unalias(raw))
         assert "Item 5.4 | Evidence status and facts" in text, text
-        assert len(text) <= 4096
         return evidence_footer(text)
 
     first = page(1)
@@ -318,15 +321,18 @@ def assert_grant_unconfirmed(fact):
 def read_saved_fact(base, slug, sources):
     parts, page, total = [], 1, 1
     while page <= total:
-        text = call_tool(base, slug, "read_evidence", fact=FACT, page=page)
-        assert len(text) <= 4096
+        raw = call_tool(base, slug, "read_evidence", fact=FACT, page=page, detail=True)
+        assert len(raw) <= 4096
+        text = without_long_read_notice(unalias(raw))
         payload, *footer = evidence_footer(text)
         header, block = payload.split("\n", 1)
         total = int(header.rsplit(" ", 1)[1])
         assert set(footer) == tokens(sources)
         parts.append(untrusted_payload(block))
         page += 1
-    return json.loads("".join(parts))
+    fact = json.loads("".join(parts))
+    fact.pop("name_disclosure", None)
+    return fact
 
 
 def test_scoped_restrictions_are_independently_cited_alongside_group_grant(tmp_path):

@@ -15,7 +15,7 @@ from drystone.logbook.citations import (
     _read_regular,
     read_snapshot_entry,
 )
-from drystone.logbook.models import ItemReviewed, LiveRead
+from drystone.logbook.models import ItemReviewed, LiveRead, SnapshotCollected
 from drystone.logbook.store import LogbookView, _apply, read_logbook
 from drystone.mcp.scribe.privacy import live_citation_token, safe_snapshot_citation
 from drystone.project.models import ProjectModel
@@ -141,6 +141,53 @@ def _identity_from_saved_run(
     return None
 
 
+@dataclass(frozen=True)
+class CollectingIdentity:
+    arn: str
+    account_id: str
+    token: str
+
+
+def collecting_identity(
+    directory: Path, project: ProjectModel, *, logbook: LogbookView | None = None
+) -> CollectingIdentity | None:
+    """Read the caller that collected the latest full snapshot, from its sealed manifest.
+
+    Unlike resolve_audit_identity, this does not require a logbook treatment of 1.1.
+    """
+    view = read_logbook(directory) if logbook is None else logbook
+    latest = next(
+        (
+            row.entry
+            for row in reversed(view.current)
+            if not row.retracted
+            and isinstance(row.entry, SnapshotCollected)
+            and row.entry.kind == "full"
+        ),
+        None,
+    )
+    if latest is None:
+        return None
+    try:
+        raw = _read_regular(
+            directory, ("snapshots", latest.snapshot, "manifest.json"), max_bytes=65536
+        )
+        manifest = SnapshotManifest.model_validate_json(raw)
+    except (OSError, ValueError, RecursionError):
+        return None
+    arn = manifest.collected_by
+    if (
+        not _caller_in_project(arn, project)
+        or manifest.account_id != project.account_id
+        or manifest.partition != project.partition
+    ):
+        return None
+    token = safe_snapshot_citation(latest.snapshot, MANIFEST_KEY, "global")
+    if not token:
+        return None
+    return CollectingIdentity(arn, manifest.account_id, token)
+
+
 def resolve_audit_identity(
     directory: Path,
     project: ProjectModel,
@@ -156,17 +203,16 @@ def resolve_audit_identity(
         entries = [entry for entry in view.entries if entry.seq < before_seq]
         rows, _ = _apply(entries, [entry.seq for entry in entries])
     current = tuple(row.entry for row in rows if not row.retracted)
-    point = next(
-        (
-            entry
-            for entry in reversed(current)
-            if isinstance(entry, ItemReviewed)
-            and entry.item_id == "1.1"
-            and entry.phase_id == "phase-1"
-        ),
-        None,
+    # A later non-evidence treatment of 1.1 must not hide the identity the manifest verified.
+    points = (
+        entry
+        for entry in reversed(current)
+        if isinstance(entry, ItemReviewed)
+        and entry.item_id == "1.1"
+        and entry.phase_id == "phase-1"
+        and entry.basis == "evidence"
     )
-    if point is not None and point.basis == "evidence":
+    for point in points:
         if identity := _identity_from_point(directory, project, point):
             return identity
     for entry in reversed(current):

@@ -16,6 +16,9 @@ from drystone.report import (
 )
 from tests.report.test_report_data import role, saved_project
 
+# Drystone's own readable table and note blocks: never part of a request, so not replayed.
+READABLE_TYPES = ("readable_table", "readable_note")
+
 
 def lead_id(tmp_path, slug):
     entry = append(
@@ -35,7 +38,7 @@ def audit(tmp_path):
     slug = saved_project(tmp_path, [role("operator", "s3:Get*", "iam:PassRole")])
     token = sorted(current_snapshot_citations(project_dir(slug, base=tmp_path)))[0]
     data = asyncio.run(item_data_blocks(slug, tmp_path, items=["5.3"]))
-    return slug, token, [b.model_dump() for b in data]
+    return slug, token, [b.model_dump() for b in data if b.type not in READABLE_TYPES]
 
 
 def comment(text="The operator role can pass roles.", *citations):
@@ -100,6 +103,30 @@ def test_comment_without_citations_is_rejected(tmp_path, audit):
     slug, _, data = audit
     with pytest.raises(ReportError, match="cite"):
         check(tmp_path, slug, data, comment("Operator can pass roles."))
+
+
+def test_status_counts_of_the_report_are_accepted(tmp_path, audit):
+    slug, token, data = audit
+    counters = {
+        "type": "counters",
+        "items": [
+            {"key": "findings", "count": 4321},
+            {"key": "evidence_not_collected", "count": 77},
+        ],
+    }
+    text = "Findings: 4321; evidence not collected: 77."
+    assert check(tmp_path, slug, [*data, counters], comment(text, token)) == ()
+
+
+def test_status_count_does_not_excuse_a_foreign_number(tmp_path, audit):
+    slug, token, data = audit
+    counters = {"type": "counters", "items": [{"key": "findings", "count": 4321}]}
+    warnings = check(
+        tmp_path, slug, [*data, counters], comment("Findings: 4321; roles 987654.", token)
+    )
+    assert len(warnings) == 1
+    assert "987654" in warnings[0]
+    assert "report counts" in warnings[0]
 
 
 def test_foreign_number_warns_but_does_not_reject(tmp_path, audit):

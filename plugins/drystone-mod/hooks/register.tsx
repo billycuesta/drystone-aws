@@ -6,6 +6,8 @@ import type {
 import { projectLanguage, strings, type ModStrings } from './i18n'
 
 const STATE_FILE = 'mcp/ui_state.json'
+const REPORTS_FOLDER = 'reports'
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const MAX_STATE_BYTES = 64 * 1024
 const POLL_MS = 3000
 const TOAST_MS = 8000
@@ -23,6 +25,8 @@ type StatusUiState = UiState & {
   phase: MarkedPhase | null
   phases?: BrowsePhase[]
   phasesWithLaterEvidence?: string[]
+  // Set when the presentation file could not be fully built and names only the active phase.
+  partial?: boolean
 }
 type ModelFallback = { sessionId: string; original: string; fallback: string; category?: string }
 type ParsedUiState = StatusUiState & { annotations: Annotations | null; modelFallback?: ModelFallback }
@@ -288,9 +292,37 @@ function phaseLine(state: StatusUiState, copy: ModStrings, pending?: string): st
   return [
     phase ? `${copy.phase(phaseNumber(phase.id))} · ${phase.title}` : copy.noPhase,
     statusLine(phase, copy), otherMarksLine(state, copy),
-    phase && copy.requiredProgress(phase.resolved, phase.total), pending,
+    phase && !state.partial && copy.requiredProgress(phase.resolved, phase.total), pending,
     snapshot && copy.snapshot(snapshot.date, snapshot.gaps),
   ].filter(Boolean).join(' · ')
+}
+
+// Only listing: the report files are not read. Any failure means no button.
+async function hasReports($: EngineInterface, projectDir: string): Promise<boolean> {
+  try {
+    const entries = await $.fs.list(`${projectDir}/${REPORTS_FOLDER}`)
+    return Array.isArray(entries) &&
+      entries.some(entry => entry.kind === 'file' && entry.name.endsWith('.html'))
+  } catch {
+    return false
+  }
+}
+
+// The argument vector goes to the process API as it is: no shell, nothing interpolated.
+// The same projects folder the panel listed is passed explicitly, so both read one place.
+async function openLastReport($: EngineInterface, copy: ModStrings): Promise<void> {
+  const slug = await $.env.get('DRYSTONE_PROJECT').catch(() => undefined)
+  const projectsDir = await $.env.get('DRYSTONE_PROJECTS_DIR').catch(() => undefined)
+  if (slug === undefined || slug.length > 64 || !SLUG_PATTERN.test(slug) ||
+      projectsDir === undefined || !projectsDir.startsWith('/')) {
+    $.ui.toast(copy.openReportFailed, { timeoutMs: TOAST_MS })
+    return
+  }
+  const result = await $.process.run(
+    ['drystone', 'project', 'reports', slug, '--latest', '--projects-dir', projectsDir],
+    { timeoutMs: 15000 },
+  ).catch(() => undefined)
+  if (result?.exitCode !== 0) $.ui.toast(copy.openReportFailed, { timeoutMs: TOAST_MS })
 }
 
 async function readState($: EngineInterface, cwd?: string): Promise<ParsedUiState | undefined> {
@@ -298,6 +330,9 @@ async function readState($: EngineInterface, cwd?: string): Promise<ParsedUiStat
     const projectsDir = await $.env.get('DRYSTONE_PROJECTS_DIR').catch(() => undefined)
     const slug = await $.env.get('DRYSTONE_PROJECT').catch(() => undefined)
     let statePath: string
+    let projectDir: string
+    // Set only when the host names the projects folder; the button needs it.
+    let projectsRoot: string | undefined
     if (projectsDir !== undefined && slug !== undefined) {
       if (!projectsDir.startsWith('/') || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 64) return undefined
       const root = await $.fs.stat(projectsDir, { resolve: true })
@@ -306,12 +341,15 @@ async function readState($: EngineInterface, cwd?: string): Promise<ParsedUiStat
       const project = await $.fs.stat(`${projectsDir.replace(/\/$/, '')}/${slug}`, { resolve: true })
       if (project.kind !== 'dir' || project.isLink || project.realPath !== projectPath) return undefined
       statePath = `${projectPath}/${STATE_FILE}`
+      projectDir = projectPath
+      projectsRoot = projectsDir
       const state = await $.fs.stat(`${projectsDir.replace(/\/$/, '')}/${slug}/${STATE_FILE}`, { resolve: true })
       if (state.kind !== 'file' || state.realPath !== statePath) return undefined
     } else {
       const root = cwd ?? await $.session.cwd()
       if (!root) return undefined
-      statePath = `${root.replace(/\/$/, '')}/${STATE_FILE}`
+      projectDir = root.replace(/\/$/, '')
+      statePath = `${projectDir}/${STATE_FILE}`
     }
     const raw = await $.fs.read(statePath, { length: MAX_STATE_BYTES })
     const state = record(JSON.parse(raw))
@@ -327,6 +365,7 @@ async function readState($: EngineInterface, cwd?: string): Promise<ParsedUiStat
     return {
       project: { name, accountId, language: projectLanguage(project?.language) },
       phase, phases: parsePhases(state.phases), snapshot: parseSnapshot(state.snapshot),
+      partial: state.state_partial === true,
       phasesWithLaterEvidence: rows(state.phases_with_later_evidence, 9, row => {
         const id = text(row)
         return id && /^phase-[1-9]\d*$/.test(id) ? id : undefined
@@ -343,6 +382,7 @@ async function readState($: EngineInterface, cwd?: string): Promise<ParsedUiStat
       annotations: parseAnnotations(state.last_annotations, state.last_item_refusals),
       modelFallback: parseModelFallback(state.model_fallback, state.model_fallback_session_id),
       pendingTurnCount: count(state.pending_turn_count) ?? 0,
+      reportsAvailable: projectsRoot !== undefined && await hasReports($, projectDir),
     }
   } catch {
     return undefined
@@ -701,12 +741,13 @@ export const register: Register = on => {
     const copy = strings(language)
     const noticeLines = [
       ...bandRefusals(state.phase),
+      ...(state.partial ? [copy.statePartial] : []),
       ...(state.pendingTurnCount > 0 ? [copy.pendingTurns(state.pendingTurnCount)] : []),
       ...(notice?.split('\n') ?? []),
       ...(modelNotice ? [modelNotice] : []),
     ]
     const rowsForState = maxRows - noticeLines.length
-    const pending = bandPending(state.phase, copy)
+    const pending = state.partial ? undefined : bandPending(state.phase, copy)
     const summary = phaseLine(state, copy, pending)
     // The terminal shows $.ui.status as a pinned engine notification with an icon.
     const lines = noticeLines.slice(0, maxRows).map((line, index) => (
@@ -794,6 +835,11 @@ export const register: Register = on => {
         {modelNotice && <Text bold wrap="wrap">{modelNotice}</Text>}
         {status && <Text>{status}</Text>}
         {otherMarks && <Text>{otherMarks}</Text>}
+        {state.reportsAvailable === true && (
+          <Button key="open-last-report" label={copy.openLastReport} plain onPress={() => {
+            void openLastReport($, copy)
+          }} />
+        )}
         {limits && <Text>{limits}</Text>}
         {reference && <Text>{reference}</Text>}
         {questions && <Text>{questions}</Text>}

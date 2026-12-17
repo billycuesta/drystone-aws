@@ -70,6 +70,7 @@ class EntryType(StrEnum):
     discrepancy = "discrepancy"
     image_reading = "image_reading"
     amendment = "amendment"
+    audit_restarted = "audit_restarted"
 
 
 class Entry(BaseModel):
@@ -512,6 +513,8 @@ class Finding(Judgement):
     related_finding_ids: tuple[str, ...] = ()
     severity_change_condition: str
     confirmation_query: str | None = None
+    # Optional auditor reason for accepting the finding; absent in older logbooks.
+    reason: str | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def validate_statement(self) -> Finding:
@@ -799,9 +802,17 @@ class Amendment(Judgement):
         return self
 
 
+class AuditRestarted(Entry):
+    """Marks an audit restart; the archived work sits in the named folder of the project."""
+
+    type: Literal[EntryType.audit_restarted]
+    archive: str = Field(pattern=r"^restart-[0-9]{8}T[0-9]{12}Z$")
+
+
 LogEntry = Annotated[
     ProjectCreated
     | SnapshotCollected
+    | AuditRestarted
     | PhaseStarted
     | PhaseClosed
     | PhaseReopened

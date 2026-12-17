@@ -282,7 +282,7 @@ def _read_fact(tool, directory, sources, *, name="phase_facts", item=POINT, labe
     seen_footer, seen_inline = set(), set()
     iam = {_token(sources, key) for key in (AUTH, MANAGED, ORG, SCPS) if key in sources}
     while page <= total:
-        output = tool(name, page=page, **selector)
+        output = tool(name, page=page, detail=True, **selector)
         assert len(output) <= 4096
         payload, *footer = evidence_footer(output)
         header, block = payload.split("\n", 1)
@@ -322,7 +322,9 @@ def _read_fact(tool, directory, sources, *, name="phase_facts", item=POINT, labe
         citation = SnapshotCitation(snapshot=origin, key=key, region=region)
         assert (origin, read_snapshot_entry(directory, citation)) == sources[key], token
     assert "Page out of range" in tool(name, page=page, **selector)
-    return json.loads("".join(parts)), "\n".join(bodies), inline_starts
+    fact = json.loads("".join(parts))
+    fact.pop("name_disclosure", None)  # Only the read_evidence notice, not part of the fact.
+    return fact, "\n".join(bodies), inline_starts
 
 
 def _statement(declaration):

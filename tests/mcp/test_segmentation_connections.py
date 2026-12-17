@@ -1,7 +1,14 @@
 import pytest
 
-from tests.mcp.test_reading import call_server_tool
+from tests.mcp.test_reading import call_server_tool, unalias
 from tests.mcp.test_segmentation_phase import prepared
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts",):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 @pytest.mark.parametrize(
@@ -35,10 +42,10 @@ def test_connections_summary_and_private_link_permissions(tmp_path, language, su
         "ec2/vpcs": [{"VpcId": "vpc-one"}],
     }
     server, _ = prepared(tmp_path, rows, language=language)
-    assert "Phase started." in call_server_tool(server, "phase_start", phase_id=3)
-    first = call_server_tool(server, "phase_facts", item_id="3.8", vpc="vpc-one")
+    assert "Phase started." in read_call(server, "phase_start", phase_id=3)
+    first = read_call(server, "phase_facts", item_id="3.8", vpc="vpc-one")
     assert summary in first and "PrivateLink" in first and "[[evidence:" in first
-    details = call_server_tool(server, "phase_facts", item_id="3.8", page=2, vpc="vpc-one")
+    details = read_call(server, "phase_facts", item_id="3.8", page=2, vpc="vpc-one")
     assert all(
         value in details
         for value in (
@@ -49,7 +56,7 @@ def test_connections_summary_and_private_link_permissions(tmp_path, language, su
             "[[evidence:",
         )
     )
-    excluded = call_server_tool(server, "phase_facts", item_id="3.8", vpc="vpc-other", page=2)
+    excluded = read_call(server, "phase_facts", item_id="3.8", vpc="vpc-other", page=2)
     assert "vpce-svc-one" not in excluded
 
 
@@ -67,14 +74,12 @@ def test_principals_are_paged_with_citations_and_no_row_loss(tmp_path):
         ],
     }
     server, _ = prepared(tmp_path, rows, language="en")
-    call_server_tool(server, "phase_start", phase_id=3)
+    read_call(server, "phase_start", phase_id=3)
     opts = {"item_id": "3.8", "region": "us-east-1"}
-    first = call_server_tool(server, "phase_facts", **opts)
+    first = read_call(server, "phase_facts", **opts)
     total = int(first.splitlines()[0].rsplit(" ", 1)[-1])
     assert total > 2 and "Details start on page 2" in first
-    details = [
-        call_server_tool(server, "phase_facts", **opts, page=page) for page in range(2, total + 1)
-    ]
+    details = [read_call(server, "phase_facts", **opts, page=page) for page in range(2, total + 1)]
     assert all(
         len(page) <= 4096 and "/ec2/vpc_endpoint_service_configurations@us-east-1]]" in page
         for page in details

@@ -9,7 +9,7 @@ from drystone.logbook.store import read_logbook
 from drystone.mcp.server import build_server
 from drystone.project.store import create_project
 from tests.mcp.test_data_store_inventory import EAST, WEST, regions, saved
-from tests.mcp.test_reading import NOW, call_server_tool, make_project, save_full_snapshot
+from tests.mcp.test_reading import NOW, call_server_tool, make_project, save_full_snapshot, unalias
 from tests.mcp.test_workload_inventory import data_rows, pages
 
 ACCOUNT, EXTERNAL_ACCOUNT = "000000000000", "111111111111"
@@ -88,10 +88,10 @@ def open_project(tmp_path, language, full, *, enabled=(EAST,), legacy=False):
     server = build_server(project.slug, base=tmp_path)
 
     def tool(name, **kwargs):
-        return call_server_tool(server, name, **kwargs)
+        return unalias(call_server_tool(server, name, **kwargs), ACCOUNT)
 
     def read(**kwargs):
-        return tool("phase_facts", item_id="7.3", **kwargs)
+        return tool("phase_facts", detail=True, item_id="7.3", **kwargs)
 
     tool("phase_start", phase_id="phase-1")
     return directory, name, tool, read

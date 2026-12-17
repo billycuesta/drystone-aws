@@ -5,12 +5,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from mcp.types import ElicitResult
 
 from drystone.core.evidence import CollectionStatus
 from drystone.phases.progress import record_resolution
 from drystone.project.store import create_project
 from tests.facts.test_tables import entry
+from tests.mcp.test_confirm import authorize
 from tests.mcp.test_live import run_tool
 from tests.mcp.test_reading import call_tool, save_full_snapshot
 from tests.mcp.test_report_tools import create, reports
@@ -103,7 +103,7 @@ def test_saved_project_privacy_through_tools_live_and_report(
     )
 
     async def approve(_ctx, _params):
-        return ElicitResult(action="accept", content={})
+        return authorize(_params.message)
 
     live = run_tool(
         build_server(project.slug, base=tmp_path),

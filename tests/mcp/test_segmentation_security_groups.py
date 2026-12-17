@@ -20,10 +20,17 @@ from tests.facts.test_segmentation_security_groups import (
     rule,
 )
 from tests.facts.test_tables import NOW, entry
-from tests.mcp.test_reading import call_server_tool, save_full_snapshot
+from tests.mcp.test_reading import call_server_tool, save_full_snapshot, unalias
 from tests.mcp.test_segmentation_phase import topology
 from tests.mcp.test_workload_roles import save_inventory
 from tests.project.test_project_store import make_project
+
+
+def read_call(server, name, **kwargs):
+    """Call a tool; facts in detail mode, and the own-account alias read back as the account id."""
+    if name in ("phase_facts",):
+        kwargs.setdefault("detail", True)
+    return unalias(call_server_tool(server, name, **kwargs))
 
 
 @pytest.mark.parametrize(
@@ -70,22 +77,22 @@ def test_security_group_details_are_cited_safe_and_only_proposed(
     )
     start_phase(directory, "phase-1")
     server = build_server(project.slug, base=tmp_path)
-    call_server_tool(server, "phase_start", phase_id="phase-3")
+    read_call(server, "phase_start", phase_id="phase-3")
     for item in ("3.3", "3.4", "3.6"):
-        first = call_server_tool(server, "phase_facts", item_id=item)
-        details = call_server_tool(server, "phase_facts", item_id=item, page=2)
+        first = read_call(server, "phase_facts", item_id=item)
+        details = read_call(server, "phase_facts", item_id=item, page=2)
         assert summary in first and "[[evidence:" in first
         assert "sg-app" in details and "sg-decoy" not in details
         assert linked in details and "[[evidence:" in details
         model_gate(details)
         assert credential not in details and "/Users/example/private.txt" not in details
-    ingress = call_server_tool(server, "phase_facts", item_id="3.3", page=2)
+    ingress = read_call(server, "phase_facts", item_id="3.3", page=2)
     assert all(value in ingress for value in ("eni-app", "i-app", "review me", description))
     payload, boundary, footer = ingress.partition("\n[[evidence:")
     assert forged not in payload and forged in boundary + footer
-    outbound = call_server_tool(server, "phase_facts", item_id="3.4", page=2)
+    outbound = read_call(server, "phase_facts", item_id="3.4", page=2)
     assert egress in outbound and "sg-unused" in outbound
-    filtered = call_server_tool(server, "phase_facts", item_id="3.4", vpc="vpc-other", page=2)
+    filtered = read_call(server, "phase_facts", item_id="3.4", vpc="vpc-other", page=2)
     assert "sg-app" not in filtered
 
     log = read_logbook(directory)

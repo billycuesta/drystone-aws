@@ -56,10 +56,10 @@ def test_proposal_decisions_require_auditor_confirmation(tmp_path):
     start_phase(directory, "phase-1")
     server = build_server(project.slug, base=tmp_path)
 
-    async def decline_reference(ctx, params):
-        return ElicitResult(action="cancel")
+    async def without_reference(ctx, params):
+        return ElicitResult(action="accept", content={"decision": "without"})
 
-    call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=decline_reference)
+    call_text(server, "automatic_phase_review", {"phase_id": "phase-1"}, callback=without_reference)
     for item in ("1.1", "1.2"):
         call_text(
             server,

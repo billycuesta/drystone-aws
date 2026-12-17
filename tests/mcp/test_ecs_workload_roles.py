@@ -5,7 +5,14 @@ import pytest
 from drystone.core.evidence import CollectionStatus
 from drystone.logbook.citations import SnapshotCitation, read_snapshot_entry
 from drystone.project.store import create_project
-from tests.mcp.test_reading import NOW, call_tool, entry, make_project, save_full_snapshot
+from tests.mcp.test_reading import (
+    NOW,
+    call_tool,
+    clean_read,
+    entry,
+    make_project,
+    save_full_snapshot,
+)
 from tests.mcp.test_workload_roles import (
     AUTH,
     DENIED,
@@ -535,13 +542,17 @@ def test_5_9_reads_saved_ecs_roles_and_declares_missing_definition_coverage(tmp_
         ],
     )
     assert "Phase started." in call_tool(tmp_path, project.slug, "phase_start", phase_id="phase-5")
-    first = call_tool(tmp_path, project.slug, "phase_facts", item_id="5.9", page=1)
+    first = clean_read(
+        call_tool(tmp_path, project.slug, "phase_facts", item_id="5.9", page=1, detail=True)
+    )
     assert "ECS task roles" in first
     assert "not_collected" in first
     assert "[[evidence:" in first
     total = int(first.splitlines()[0].rsplit(" ", 1)[1])
     pages = [
-        call_tool(tmp_path, project.slug, "phase_facts", item_id="5.9", page=n)
+        clean_read(
+            call_tool(tmp_path, project.slug, "phase_facts", item_id="5.9", page=n, detail=True)
+        )
         for n in range(2, total + 1)
     ]
     assert any(BASE in page and ref in page and "[[evidence:" in page for page in pages)

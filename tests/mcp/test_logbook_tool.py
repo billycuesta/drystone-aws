@@ -1,15 +1,14 @@
 from pathlib import Path
 
 import pytest
-from mcp.types import ElicitResult
 
 from drystone.logbook.store import append, read_logbook
 from drystone.mcp.findings import propose_finding
 from drystone.mcp.scribe.extract import extract_pending
 from drystone.mcp.server import build_server
 from drystone.project.store import create_project
-from tests.mcp.test_confirm import call_text
-from tests.mcp.test_reading import call_tool, untrusted_payload
+from tests.mcp.test_confirm import authorize, call_text
+from tests.mcp.test_reading import call_tool, unalias, untrusted_payload
 from tests.mcp.test_scribe_extract import _archive, _backend, _live_source, _state
 from tests.project.test_project_store import make_project
 
@@ -215,19 +214,22 @@ def test_logbook_and_phase_status_display_citable_live_sources(tmp_path):
 
     account = _body(directory, item_id="1.2")
     history, proposals = account.split("Proposed findings:\n")
-    assert "item_reviewed evidence 1.2" in history and evidence_token in history
-    assert "H-1 Observation backed by the read" in proposals and evidence_token in proposals
+    assert "item_reviewed evidence 1.2" in history and evidence_token in unalias(history)
+    assert "H-1 Observation backed by the read" in proposals and evidence_token in unalias(
+        proposals
+    )
     assert failure_token not in account
     network = _body(directory, item_id="1.5")
     assert "item_reviewed limitation 1.5" in network and failure_token in network
     phase_log = _body(directory)
     for outcome, token in (("success", evidence_token), ("failed", failure_token)):
-        assert f"live_read {outcome} - -\n  Source: {token}" in phase_log
+        assert f"live_read {outcome} - -\n  Source: {token}" in unalias(phase_log)
 
     status = untrusted_payload(call_tool(tmp_path, directory.name, "phase_status"))
     account_status = status.split("\n1.2 |", 1)[1].split("\n1.3 |", 1)[0]
     network_status = status.split("\n1.5 |", 1)[1].split("\n1.6 |", 1)[0]
-    assert "reviewed | evidence" in account_status and f"Source: {evidence_token}" in account_status
+    assert "reviewed | evidence" in unalias(account_status)
+    assert f"Source: {evidence_token}" in unalias(account_status)
     assert "blocked | limitation" in network_status and failure_token in network_status
 
 
@@ -257,7 +259,7 @@ def test_read_shows_acceptance_with_h_id_and_basis_instead_of_a_pending_proposal
     server = build_server(directory.name, base=tmp_path)
 
     async def answer(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     result = call_text(
         server,
@@ -291,7 +293,7 @@ def test_logbook_renders_scoped_finding_lifecycle(tmp_path):
     server = build_server(directory.name, base=tmp_path)
 
     async def yes(ctx, params):
-        return ElicitResult(action="accept", content={})
+        return authorize(params.message)
 
     assert (
         call_text(

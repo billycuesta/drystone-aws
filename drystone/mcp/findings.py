@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.resolve import Elicit, ElicitationResult, Resolve
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from drystone.ai.safety import credential_gate
 from drystone.logbook.citations import ArtefactCitation, Citation, check_citation
@@ -27,14 +27,18 @@ from drystone.mcp.confirm import (
     confirmation_block,
     confirmation_reference,
     confirmation_value,
+    decision_form,
+    explicitly_authorized,
     non_acceptance_message,
     protect_confirmation,
+    unauthorized_message,
 )
 from drystone.mcp.framework import reference_for_phase
 from drystone.mcp.i18n import engine_text, review_refusal
 from drystone.mcp.review_focus import focus_for_run, within_focus
 from drystone.phases.models import CatalogError
 from drystone.phases.progress import ProgressError, record_finding
+from drystone.privacy.account_aliases import resolve_citation_input
 from drystone.project.models import ProjectLanguage, resolve_project_language
 from drystone.project.store import load_project, project_dir
 
@@ -46,6 +50,7 @@ _INVALID_CITATION = "citation does not exist or is invalid"
 _CITATION_REFUSALS = frozenset({_INVALID_CITATION, "finding requires collected evidence"})
 _EXTERNAL_ONLY = "External references alone cannot support an accepted finding"
 _RequestedBasis = Literal["evidence", "auditor_declaration", "external_reference"]
+_REASON_LIMIT = 500
 
 
 @dataclass(frozen=True)
@@ -59,7 +64,7 @@ class _Acceptance:
 
 
 class _AcceptFinding(BaseModel):
-    """The form's accept action is the decision; no extra data is needed."""
+    """Base of the accept dialog; the decision and reference fields are added per dialog."""
 
 
 @dataclass(frozen=True)
@@ -88,6 +93,7 @@ def propose_finding(
     depends_on: Iterable[str] = (),
 ) -> str:
     """Append a proposed finding and return its project-local H-id."""
+    citations = tuple(resolve_citation_input(c, project_dir) for c in citations)
     entry = append(
         project_dir,
         {
@@ -136,7 +142,7 @@ def _focus_refusal(directory: Path, acceptance: _Acceptance) -> str | None:
         return review_refusal(exc, acceptance.language)
 
 
-def _record_accepted(directory: Path, acceptance: _Acceptance) -> str:
+def _record_accepted(directory: Path, acceptance: _Acceptance, reason: str | None = None) -> str:
     proposal = acceptance.proposal
     record_finding(
         directory,
@@ -164,11 +170,30 @@ def _record_accepted(directory: Path, acceptance: _Acceptance) -> str:
             "recommendation": "",
             "status": "open",
             "severity_change_condition": "",
+            "reason": reason,
         },
         origin="agent_proposed",
         expected_proposal=proposal,
     )
     return f"{proposal.finding_id} accepted"
+
+
+def _acceptance_reference(acceptance: _Acceptance) -> str:
+    return confirmation_reference(
+        "finding_accept",
+        acceptance.proposal.model_dump_json(),
+        acceptance.basis,
+        acceptance.statement or "",
+        acceptance.basis_entry_id,
+    )
+
+
+def _decision_reason(approval: _AcceptFinding, safe_field: Callable[[str], str]) -> str | None:
+    """Mask and bound the optional auditor reason; a blank reason is stored as absent."""
+    text = approval.reason.strip()
+    if not text:
+        return None
+    return safe_field(text)[:_REASON_LIMIT]
 
 
 def register_confirmation_tools(
@@ -229,13 +254,7 @@ def register_confirmation_tools(
         if isinstance(acceptance, str):
             return None
         proposal = acceptance.proposal
-        reference = confirmation_reference(
-            "finding_accept",
-            proposal.model_dump_json(),
-            acceptance.basis,
-            acceptance.statement or "",
-            acceptance.basis_entry_id,
-        )
+        reference = _acceptance_reference(acceptance)
         language = acceptance.language
         title = confirmation_block(
             engine_text("finding.field.title", language),
@@ -253,7 +272,15 @@ def register_confirmation_tools(
         if acceptance.statement is not None:
             declaration = confirmation_value(safe_field(acceptance.statement))
             message += f"\n{engine_text('finding.declaration', language)}: {declaration}"
-        return ask_confirmation(message, _AcceptFinding)
+        reason = Field(default="", title=engine_text("finding.reason", language))
+        form = decision_form(
+            "AcceptFinding",
+            _AcceptFinding,
+            language,
+            expected_reference=reference,
+            reason=(str, reason),
+        )
+        return ask_confirmation(message, form)
 
     @server.tool(structured_output=False)
     def finding_accept(
@@ -267,13 +294,17 @@ def register_confirmation_tools(
         approval = accepted_reply(reply)
         if isinstance(acceptance, str):
             result = acceptance
-        elif approval is None:
-            result = non_acceptance_message(reply)
+        elif not explicitly_authorized(approval, _acceptance_reference(acceptance)):
+            result = non_acceptance_message(reply) if approval is None else unauthorized_message()
         elif (refusal := _focus_refusal(project_dir(slug, base=root), acceptance)) is not None:
             result = refusal
         else:
             try:
-                result = _record_accepted(project_dir(slug, base=root), acceptance)
+                result = _record_accepted(
+                    project_dir(slug, base=root),
+                    acceptance,
+                    _decision_reason(approval, safe_field),
+                )
             except ProgressError as exc:
                 result = safe_field(str(exc))
             except CatalogError:

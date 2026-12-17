@@ -23,6 +23,7 @@ const en = {
     not_started: 'Not started', in_progress: 'In progress', closed: 'Closed',
   } satisfies Record<NonNullable<Phase['status']>, string>,
   laterEvidence: 'with later evidence',
+  statePartial: 'State partially unavailable',
   needsFullSnapshot: 'needs a full snapshot',
   phasesNeedSnapshot: (from: number, to: number) => `Phases ${from} to ${to} need a full snapshot`,
   phaseNeedsSnapshot: (number: number) => `Phase ${number} needs a full snapshot`,
@@ -80,6 +81,8 @@ const en = {
   optional: 'Optional',
   optionalSuffix: ' · optional',
   noSession: 'No Drystone session',
+  openLastReport: 'Open last report',
+  openReportFailed: 'Could not open the last report.',
 }
 
 export type ModStrings = typeof en
@@ -105,6 +108,7 @@ const es: ModStrings = {
   },
   phaseStatus: { not_started: 'Sin iniciar', in_progress: 'En curso', closed: 'Cerrada' },
   laterEvidence: 'con evidencia posterior',
+  statePartial: 'Estado parcialmente no disponible',
   needsFullSnapshot: 'necesita un snapshot completo',
   phasesNeedSnapshot: (from: number, to: number) =>
     `Las fases ${from} a ${to} necesitan un snapshot completo`,
@@ -163,6 +167,8 @@ const es: ModStrings = {
   optional: 'Opcional',
   optionalSuffix: ' · opcional',
   noSession: 'No hay sesión de Drystone',
+  openLastReport: 'Abrir último informe',
+  openReportFailed: 'No se pudo abrir el último informe.',
 }
 
 export function projectLanguage(value: unknown): ProjectLanguage {

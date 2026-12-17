@@ -238,7 +238,7 @@ def test_total_free_text_is_capped_before_rendering(audit, monkeypatch):
         raise AssertionError("rendered")
 
     monkeypatch.setattr(service, "render_report", boom)
-    blocks = [{"block": {"type": "paragraph", "text": "a" * 3900}} for _ in range(100)]
+    blocks = [{"block": {"type": "paragraph", "text": "a" * 3900}} for _ in range(99)]
     out = create(root, slug, title="T", items=["5.3"], free_blocks=blocks)
     assert files(root, slug) == []
     assert ("too large" if language == "en" else "demasiado grande") in out

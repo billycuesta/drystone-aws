@@ -12,7 +12,7 @@ from drystone.mcp.server import build_server
 from drystone.project.models import FRAMEWORKS, NO_FRAMEWORK
 from drystone.project.store import create_project, load_project, save_project
 from tests.facts.test_tables import NOW, entry
-from tests.mcp.test_confirm import call_text
+from tests.mcp.test_confirm import authorize, call_text
 from tests.mcp.test_reading import (
     AUTH,
     REPORT,
@@ -649,7 +649,7 @@ def test_framework_change_does_not_rewrite_decided_proposal(tmp_path, dispositio
     if disposition == "accepted":
 
         async def accept(ctx, params):
-            return ElicitResult(action="accept", content={})
+            return authorize(params.message)
 
         result = call_text(server, "finding_accept", {"finding_id": finding_id}, callback=accept)
         assert "accepted" in result

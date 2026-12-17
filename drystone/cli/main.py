@@ -29,7 +29,7 @@ from drystone.audit.integrity import (
     LIVE_READ_TEMP,
     verify_snapshot,
 )
-from drystone.cli import actions
+from drystone.cli import actions, update_check
 from drystone.cli.actions import ORIGIN_FLAG_ADVICE, ORIGIN_WARNING, has_origin_anchor
 from drystone.cli.style import sanitize_text
 from drystone.collect import drystone_commit, drystone_version
@@ -43,19 +43,37 @@ from drystone.core.runlog import (
 )
 from drystone.crash.bundle import crash_directory
 from drystone.crash.redact import neutralize_untrusted
-from drystone.project.models import PROJECT_LANGUAGES
+from drystone.project.models import FRAMEWORKS, NO_FRAMEWORK, PROJECT_LANGUAGES
 from drystone.project.store import ProjectError, save_language
 
 EXIT_OK = 0
 EXIT_ERROR = 1
 
 
+_EPILOG = """\
+commands:
+  create an audit        drystone audit --new <name>
+  open an audit          drystone audit <project>
+  list projects          drystone project list
+  open reports           drystone project reports <project> [--latest]
+  delete a project       drystone project delete <name>
+  set a framework        drystone project framework <project> <framework>
+  restart an audit       drystone project restart <project>
+  export evidence        drystone snapshot export <project> --output <file.tar.gpg>
+  import evidence        drystone snapshot import <file.tar.gpg> --new <name>
+  import into a project  drystone snapshot import <file.tar.gpg> <project>
+
+Snapshot export is encrypted with a password through gpg (AES256). Only the
+evidence travels: not the audit state (phases, decisions or logbook).
+"""
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="drystone",
         description="Collect and verify AWS evidence snapshots.",
-        epilog="Open a saved audit with `drystone audit <project>` or create one with "
-        "`drystone audit --new <name>`.",
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--version", action="version", version=f"drystone {drystone_version()}")
     parser.add_argument("--no-color", action="store_true", help="disable colored output")
@@ -100,9 +118,28 @@ def build_parser() -> argparse.ArgumentParser:
     project_commands.add_parser("list", help="list saved projects")
     delete = project_commands.add_parser("delete", help="permanently delete a saved project")
     delete.add_argument("slug", metavar="name", help="saved project slug")
+    reports = project_commands.add_parser(
+        "reports", help="open a saved project's reports folder in the default app"
+    )
+    reports.add_argument("slug", metavar="project", help="saved project slug")
+    reports.add_argument("--latest", action="store_true", help="open the newest report instead")
+    reports.add_argument("--projects-dir", type=Path, help="override the saved projects directory")
     language = project_commands.add_parser("language", help="set a saved project's language")
     language.add_argument("slug", help="saved project slug")
     language.add_argument("language", choices=PROJECT_LANGUAGES)
+    restart = project_commands.add_parser(
+        "restart", help="archive a project's audit work and keep its evidence"
+    )
+    restart.add_argument("slug", metavar="project", help="saved project slug")
+    framework_setting = project_commands.add_parser(
+        "framework", help="set a saved project's framework"
+    )
+    framework_setting.add_argument("slug", metavar="project", help="saved project slug")
+    framework_setting.add_argument(
+        "framework",
+        choices=(*FRAMEWORKS, NO_FRAMEWORK),
+        help="supported framework, or none (no framework references)",
+    )
     framework = commands.add_parser("framework", help="inspect framework reference format")
     framework_commands = framework.add_subparsers(dest="framework_command", required=True)
     framework_commands.add_parser(
@@ -110,15 +147,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     snapshot = commands.add_parser("snapshot", help="export or import encrypted evidence snapshots")
     transfer_commands = snapshot.add_subparsers(dest="snapshot_command", required=True)
-    export_parser = transfer_commands.add_parser("export")
-    export_parser.add_argument("project")
-    export_parser.add_argument("--snapshot")
-    export_parser.add_argument("--output", type=Path)
-    import_parser = transfer_commands.add_parser("import")
-    import_parser.add_argument("file", type=Path)
+    export_parser = transfer_commands.add_parser(
+        "export", help="export an encrypted evidence snapshot (gpg password)"
+    )
+    export_parser.add_argument("project", help="saved project slug to export from")
+    export_parser.add_argument(
+        "--snapshot",
+        help="full snapshot to export; omit for the most recent finished full snapshot "
+        "(by capture time), with its inventory and complement snapshots",
+    )
+    export_parser.add_argument(
+        "--output",
+        type=Path,
+        help="encrypted file to write; defaults to <project>-<last exported snapshot>.tar.gpg",
+    )
+    import_parser = transfer_commands.add_parser(
+        "import", help="import an encrypted evidence snapshot (gpg password)"
+    )
+    import_parser.add_argument("file", type=Path, help="encrypted snapshot file to import")
     import_target = import_parser.add_mutually_exclusive_group(required=True)
-    import_target.add_argument("project", nargs="?")
-    import_target.add_argument("--new", metavar="NAME")
+    import_target.add_argument("project", nargs="?", help="existing saved project slug")
+    import_target.add_argument(
+        "--new", metavar="NAME", help="create a new project with this name from the snapshot"
+    )
     hook = commands.add_parser("hook", help="run a Claude Code audit hook")
     hooks = hook.add_subparsers(dest="hook_command", required=True)
     hooks.add_parser("stop", help="archive the latest turn from a Stop payload")
@@ -198,6 +249,7 @@ def main(
             elif args.command == "audit":
                 from drystone.mcp.launcher import launch_audit
 
+                update_check.notify_if_outdated(err, _update_notice_language(args.slug))
                 try:
                     if args.new is None:
                         launch_audit(args.slug)
@@ -251,12 +303,25 @@ def main(
                 print(message, file=out)
                 exit_code = EXIT_OK
             elif args.command == "project":
-                from drystone.cli.projects import delete_project, print_projects
+                from drystone.cli.projects import (
+                    delete_project,
+                    open_reports,
+                    print_projects,
+                    restart_project,
+                    set_framework,
+                )
 
                 if args.project_command == "list":
+                    update_check.notify_if_outdated(err, _update_notice_language(None))
                     print_projects(out)
                 elif args.project_command == "delete":
                     delete_project(args.slug, sys.stdin, out)
+                elif args.project_command == "reports":
+                    open_reports(args.slug, args.latest, out, args.projects_dir)
+                elif args.project_command == "restart":
+                    restart_project(args.slug, sys.stdin, out)
+                elif args.project_command == "framework":
+                    set_framework(args.slug, args.framework, out)
                 else:
                     try:
                         save_language(args.slug, args.language)
@@ -303,6 +368,20 @@ def main(
             exit_code = EXIT_ERROR
         runlog.run_end(exit_code=exit_code, duration_ms=monotonic_ms_since(run_started))
         return exit_code
+
+
+def _update_notice_language(slug: str | None) -> str:
+    """Project language for the update notice; the global default when none applies."""
+    from drystone.project.models import resolve_project_language
+    from drystone.project.store import load_project
+
+    language = resolve_project_language()
+    if slug is not None:
+        try:
+            language = resolve_project_language(load_project(slug).language)
+        except Exception:  # noqa: BLE001 - a notice language must not fail the command
+            pass
+    return language
 
 
 def _system_exit_code(exc: SystemExit) -> int:
