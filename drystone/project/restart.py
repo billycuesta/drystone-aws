@@ -49,6 +49,7 @@ class RestartPlan:
     archived_entries: int
     reports: int
     kept_lines: tuple[bytes, ...]
+    kept_scope_decisions: int
 
 
 def archive_name(now: datetime) -> str:
@@ -70,12 +71,14 @@ def plan(directory: Path) -> RestartPlan:
     lines = [line for line in path.read_bytes().split(b"\n") if line] if path.exists() else []
     if len(lines) != len(view.entries):
         raise RestartError("logbook lines do not match its entries")
-    # Capture records (inventory, full, complement) are the only kept entries.
-    kept = tuple(
-        line
-        for line, entry in zip(lines, view.entries, strict=True)
-        if entry.type == EntryType.snapshot_collected
-    )
+    kept: list[bytes] = []
+    kept_scope_decisions = 0
+    for line, entry in zip(lines, view.entries, strict=True):
+        if entry.type == EntryType.scope_decision:
+            kept_scope_decisions += 1
+            kept.append(line)
+        elif entry.type == EntryType.snapshot_collected:
+            kept.append(line)
     reports_folder = directory / report_store.REPORTS_FOLDER
     if reports_folder.is_symlink():
         raise RestartError("reports folder must not be a symlink")
@@ -84,7 +87,7 @@ def plan(directory: Path) -> RestartPlan:
         reports = sum(
             1 for item in reports_folder.glob("*.html") if item.is_file() and not item.is_symlink()
         )
-    return RestartPlan(len(view.entries) - len(kept), reports, kept)
+    return RestartPlan(len(view.entries) - len(kept), reports, tuple(kept), kept_scope_decisions)
 
 
 def perform(directory: Path, *, slug: str, base: Path, name: str) -> Path:
@@ -107,12 +110,14 @@ def perform(directory: Path, *, slug: str, base: Path, name: str) -> Path:
     target.mkdir(mode=0o700)
 
     moved: list[str] = []
+    writing_logbook = False
     try:
         for child in sorted(directory.iterdir()):
             if child.name in KEPT_NAMES or child.name == ARCHIVE_FOLDER:
                 continue
             child.rename(target / child.name)
             moved.append(child.name)
+        writing_logbook = True
         if restart_plan.kept_lines:
             text = b"\n".join(restart_plan.kept_lines).decode("utf-8") + "\n"
             atomic_write_text(directory / LOGBOOK_FILE, text, mode=0o600)
@@ -125,7 +130,13 @@ def perform(directory: Path, *, slug: str, base: Path, name: str) -> Path:
     except Exception as exc:
         # project.json is only replaced by save_project, which is atomic: if it failed, the
         # original file is still in place and needs no restoring.
-        _rollback(directory, target, moved, archive if archive_created else None)
+        _rollback(
+            directory,
+            target,
+            moved,
+            archive if archive_created else None,
+            writing_logbook=writing_logbook,
+        )
         if isinstance(exc, RestartError):
             raise
         raise RestartError(f"audit restart failed: {exc}") from exc
@@ -137,9 +148,13 @@ def _rollback(
     target: Path,
     moved: list[str],
     created_archive: Path | None,
+    *,
+    writing_logbook: bool,
 ) -> None:
     try:
-        (directory / LOGBOOK_FILE).unlink(missing_ok=True)
+        # If a move failed, the live logbook may still be the original.
+        if writing_logbook:
+            (directory / LOGBOOK_FILE).unlink(missing_ok=True)
         for name in reversed(moved):
             (target / name).rename(directory / name)
         target.rmdir()

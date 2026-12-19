@@ -160,7 +160,7 @@ _Spanish UI_: Pregunta al cliente
 _Avoid_: Verified evidence, verified answer.
 
 **Scope decision**:
-An explicit decision by the auditor about what the audit includes or excludes, recorded with its source. A suggestion or possibility does not change scope.
+An explicit decision by the auditor about what the audit includes or excludes, recorded with its source. A suggestion or possibility does not change scope. It includes the regions in scope, which the auditor confirms; inventory evidence can only warn about resources outside them.
 _Spanish UI_: Decisión de alcance
 _Avoid_: Potential exclusion as a synonym.
 
@@ -206,6 +206,11 @@ A self-contained HTML document the auditor requests for one item, several items 
 _Spanish UI_: Informe a petición
 _Avoid_: Export, phase report.
 
+**Diagram**:
+A visual view the auditor asks the assistant for, about whatever they are looking at or any other subject. Each element cites evidence or is marked as an inference or an auditor statement; Drystone checks the citations before drawing it. It is neither a finding nor a report, and it goes stale when the evidence it cites changes.
+_Spanish UI_: Diagrama
+_Avoid_: Map, graph, scheme as synonyms.
+
 **Report block**:
 One unit of an on-demand report from a closed set (executive summary, title, paragraph, readable table, full item data, findings list, notice, evidence list, limits). The auditor's request decides which blocks appear and in what order; the style is fixed.
 _Spanish UI_: Bloque de informe
@@ -239,7 +244,7 @@ _Avoid_: Raw dump, appendix.
 ### Regulatory frameworks
 
 **Framework reference**:
-An excerpt of a regulatory framework's controls that the auditor provides for one phase of a project, optionally with a review focus, so the assistant can consult it and relate the phase to it. It is reference material, never evidence about the client.
+An excerpt of a regulatory framework's controls for one phase of a project, either a bundled reference or one the auditor provides, optionally with a review focus, so the assistant can consult it and relate the phase to it. It is reference material, never evidence about the client.
 _Spanish UI_: Referencia normativa
 _Avoid_: Evidence, control catalog.
 
@@ -257,6 +262,11 @@ _Avoid_: Control on its own (it means something else in AWS), requirement, item.
 The auditor's own wording of a framework control for one kind of environment, such as AWS, that keeps the control's number and framework requirement and says what to check and how, without reproducing the framework's text. A framework reference holds either framework controls or adapted controls.
 _Spanish UI_: Control adaptado
 _Avoid_: Paraphrase, translated control, interpretation.
+
+**Bundled reference**:
+A framework reference of adapted controls that ships with the Drystone installation for a supported framework, one per phase. The automatic phase review proposes it by default for the project's framework; the auditor can use it or provide another reference.
+_Spanish UI_: Referencia incluida
+_Avoid_: Default framework, built-in controls, template.
 
 **Review focus**:
 The evidence types, and optionally the specific resources, to which the auditor limits an automatic phase review, for all framework controls or for one. It bounds how deep the assistant goes; it does not change the audit's scope.

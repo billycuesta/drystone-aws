@@ -23,6 +23,7 @@ from drystone.mcp.capture import register_capture_tools
 from drystone.mcp.closure import register_phase_reopen
 from drystone.mcp.confirm import CONFIRMATION_TTL, explain_confirmation_expiry
 from drystone.mcp.creation import CREATION_TOOLS, register_creation_tools
+from drystone.mcp.diagram_tools import register_diagram_tools
 from drystone.mcp.findings import register_confirmation_tools, register_finding_edit
 from drystone.mcp.framework import register_framework_tools
 from drystone.mcp.i18n import engine_text
@@ -263,6 +264,7 @@ def build_server(
     register_reading_tools(server, slug, root)
     register_network_path(server, slug, root)
     register_report_tools(server, slug, root)
+    register_diagram_tools(server, slug, root)
     register_phase_reopen(server, slug, root)
     register_phase_review(server, slug, root, framework_workflow)
     register_whole_run(server, slug, root)

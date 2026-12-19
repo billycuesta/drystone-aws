@@ -61,22 +61,72 @@ def _is_default(key: str, resource: Mapping[str, Any], default_vpcs: set[str]) -
     if key == "inventory/ec2_vpcs":
         return resource.get("IsDefault") is True
     if key == "inventory/ec2_subnets":
-        return vpc_id in default_vpcs and resource.get("DefaultForAz") is True
+        return (
+            isinstance(vpc_id, str)
+            and vpc_id in default_vpcs
+            and resource.get("DefaultForAz") is True
+        )
     if key == "inventory/ec2_security_groups":
         return resource.get("GroupName") == "default"
     if key == "inventory/ec2_network_acls":
         return resource.get("IsDefault") is True
     if key == "inventory/ec2_route_tables":
-        return any(
+        associations = resource.get("Associations")
+        return isinstance(associations, (list, tuple)) and any(
             isinstance(association, Mapping) and association.get("Main") is True
-            for association in resource.get("Associations", ())
+            for association in associations
         )
     if key == "inventory/ec2_internet_gateways":
-        return bool(resource.get("Attachments")) and all(
-            isinstance(attachment, Mapping) and attachment.get("VpcId") in default_vpcs
-            for attachment in resource["Attachments"]
+        attachments = resource.get("Attachments")
+        return (
+            isinstance(attachments, (list, tuple))
+            and bool(attachments)
+            and all(
+                isinstance(attachment, Mapping)
+                and isinstance(attachment.get("VpcId"), str)
+                and attachment["VpcId"] in default_vpcs
+                for attachment in attachments
+            )
         )
     return False
+
+
+def _default_vpcs(vpcs: Iterable[Mapping[str, Any]]) -> set[str]:
+    return {
+        vpc["VpcId"]
+        for vpc in vpcs
+        if vpc.get("IsDefault") is True and isinstance(vpc.get("VpcId"), str)
+    }
+
+
+def observed_outside_region_counts(
+    entries: Iterable[EvidenceEntry], scope: Iterable[str]
+) -> dict[str, int]:
+    """Count positive observations outside scope, excluding known default network objects."""
+    excluded = {*scope, "global"}
+    by_region: dict[str, dict[str, tuple[int, tuple[Mapping[str, Any], ...]]]] = {}
+    for entry in entries:
+        if entry.region in excluded or entry.key == "inventory/regions":
+            continue
+        try:
+            count, resources = _inventory(entry)
+        except ValueError:
+            continue  # Malformed evidence cannot establish a positive observation.
+        if count:
+            by_region.setdefault(entry.region, {})[entry.key] = count, resources
+
+    totals = {}
+    for region, types in sorted(by_region.items()):
+        default_vpcs = _default_vpcs(types.get("inventory/ec2_vpcs", (0, ()))[1])
+        total = sum(
+            sum(not _is_default(key, row, default_vpcs) for row in resources)
+            if resources
+            else count
+            for key, (count, resources) in types.items()
+        )
+        if total:
+            totals[region] = total
+    return totals
 
 
 def propose_inventory(
@@ -131,12 +181,7 @@ def propose_inventory(
 
     active: set[str] = set()
     for region, types in by_region.items():
-        vpcs = types.get("inventory/ec2_vpcs", ())
-        default_vpcs = {
-            vpc["VpcId"]
-            for vpc in vpcs
-            if vpc.get("IsDefault") is True and isinstance(vpc.get("VpcId"), str)
-        }
+        default_vpcs = _default_vpcs(types.get("inventory/ec2_vpcs", ()))
         for key, resources in types.items():
             if any(not _is_default(key, resource, default_vpcs) for resource in resources):
                 active.add(region)
@@ -146,11 +191,7 @@ def propose_inventory(
 
     non_default_counts = {region: {} for region in sorted(enabled)}
     for region, types in by_region.items():
-        default_vpcs = {
-            vpc["VpcId"]
-            for vpc in types.get("inventory/ec2_vpcs", ())
-            if vpc.get("IsDefault") is True and isinstance(vpc.get("VpcId"), str)
-        }
+        default_vpcs = _default_vpcs(types.get("inventory/ec2_vpcs", ()))
         for key, count in counts[region].items():
             if count is None:
                 non_default_counts[region][key] = None

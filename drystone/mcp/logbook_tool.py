@@ -14,6 +14,7 @@ from drystone.logbook.models import (
     Amendment,
     AuditRestarted,
     ClientRequest,
+    DiagramCreated,
     Discrepancy,
     EntryType,
     Finding,
@@ -262,6 +263,10 @@ def _entry_line(
             action = " (retracted)" if entry.retracted else ""
             text = f"target #{target.entry.seq}{action}: {entry.reason}"
             details = _amendment_details(entry, original)
+        case DiagramCreated():
+            text = f"{entry.subject} ({entry.diagram_type}): diagrams/{entry.file_name}"
+            if full:
+                details.append(_HistoryLine(f"Evidence fingerprint: {entry.evidence_fingerprint}"))
         case Discrepancy():
             text = f"target {entry.target_id}" if entry.target_id is not None else ""
             details = [
@@ -465,7 +470,10 @@ def register_logbook_tool(server: MCPServer, slug: str, root: Path) -> None:
                 (entry, target, item)
                 for entry, target, phase, item in history
                 if not isinstance(entry, ProposedFinding)
-                and (phase == selected or (phase is None and isinstance(entry, ScopeDecision)))
+                and (
+                    phase == selected
+                    or (phase is None and isinstance(entry, (ScopeDecision, DiagramCreated)))
+                )
                 and (item_id is None or item == item_id)
             ]
             proposals = [

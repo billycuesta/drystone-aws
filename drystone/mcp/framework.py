@@ -2,13 +2,14 @@
 
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.resolve import Elicit, ElicitationResult, Resolve
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, Field, StrictInt, create_model
 
 from drystone.core.files import atomic_write_text
 from drystone.logbook.store import append, read_logbook
@@ -35,6 +36,10 @@ from drystone.project.store import load_project, project_dir
 MAX_BYTES = 2 * 1024 * 1024
 # Prepared value when the reference dialog was not shown: no choice was made, so never "without".
 NOT_OFFERED = "not_offered"
+# Bundled references ship next to the installed package, as the launcher's plugins folder does.
+FRAMEWORKS_DIR = Path(__file__).resolve().parents[2] / "frameworks"
+# Supported project frameworks (casefolded names) and the folder of their bundled references.
+BUNDLED_FOLDERS = {"pci dss v4.0.1": "pci-dss-4.0.1-aws"}
 
 
 def _focus_schema() -> dict:
@@ -242,8 +247,31 @@ class _Selection(BaseModel):
     path: str = Field(default="", title="JSON file path")
 
 
+_PROJECT_VERSION = re.compile(r"(.+?)\s+[vV]?(\d[\w.\-]*)")
+_QUALIFIER = re.compile(r"\s*\(.*\)\s*$")
+
+
+def _name(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _version(text: str) -> str:
+    bare = _QUALIFIER.sub("", text).strip()
+    if bare[:1] in ("v", "V"):
+        bare = bare[1:]
+    return bare.strip().casefold()
+
+
 def _matches_project(data: dict, framework: str) -> bool:
-    return framework in {data["framework"], f"{data['framework']} {data['version']}"}
+    if framework in {data["framework"], f"{data['framework']} {data['version']}"}:
+        return True
+    # Project frameworks read "<name> v<version>"; references carry name and version apart.
+    project = _PROJECT_VERSION.fullmatch(framework.strip())
+    if project is None:
+        return False
+    return _name(data["framework"]) == _name(project[1]) and _version(data["version"]) == _version(
+        project[2]
+    )
 
 
 def not_offered(selection: object) -> bool:
@@ -300,6 +328,44 @@ def reference_for_phase(directory: Path, phase_id: str) -> tuple[dict, str] | No
         return None
 
 
+def _file_digest(path: Path) -> str | None:
+    """SHA-256 of a readable, non-empty file within the size limit; None otherwise."""
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(MAX_BYTES + 1)
+    except OSError:
+        return None
+    if not raw or len(raw) > MAX_BYTES:
+        return None
+    return hashlib.sha256(raw).hexdigest()
+
+
+def bundled_path(framework: str, phase_id: str) -> Path | None:
+    """The bundled reference file of a phase for a supported project framework, if shipped."""
+    folder = BUNDLED_FOLDERS.get(_name(framework))
+    if folder is None:
+        return None
+    path = FRAMEWORKS_DIR / folder / f"{phase_id}.json"
+    if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+        return None
+    return path
+
+
+def _bundled_changed(path: Path, framework: str) -> bool:
+    """The phase's reference was loaded from the bundled file, which has since changed."""
+    bundled = bundled_path(framework, path.stem)
+    if bundled is None or path.is_symlink() or path.parent.is_symlink():
+        return False
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(stored, dict) or stored.get("origin") != "bundled":
+        return False
+    current = _file_digest(bundled)
+    return current is not None and current != stored.get("source_hash")
+
+
 def register_framework_tools(server: MCPServer, slug: str, root: Path) -> tuple:
 
     def language() -> str:
@@ -328,17 +394,38 @@ def register_framework_tools(server: MCPServer, slug: str, root: Path) -> tuple:
     async def choose(phase_id: str | StrictInt) -> Elicit[_Selection] | None:
         if run_open(phase_id):
             return None
-        existing = location(phase_id).exists()
+        path = location(phase_id)
+        lang = language()
         message = engine_text(
             "framework.dialog",
-            language(),
+            lang,
             schema=dialog_schema(),
-            focus_rule=engine_text("framework.focus_rule", language()),
+            focus_rule=engine_text("framework.focus_rule", lang),
             existing=engine_text(
-                "framework.existing" if existing else "framework.missing", language()
+                "framework.existing" if path.exists() else "framework.missing", lang
             ),
         )
-        return ask_confirmation(message, _Selection)
+        framework = load_project(slug, base=root).framework
+        bundled = bundled_path(framework, path.stem)
+        if bundled is None:
+            return ask_confirmation(message, _Selection)
+        # With a bundled reference the dialog proposes it: reuse once loaded, else replace.
+        loaded = reference_for_phase(path.parent.parent, path.stem) is not None
+        # Model-bound text may not carry absolute paths: name the file relative to the install.
+        shown = bundled.relative_to(FRAMEWORKS_DIR.parent).as_posix()
+        message += "\n" + engine_text("framework.bundled", lang, path=shown)
+        if _bundled_changed(path, framework):
+            message += "\n" + engine_text("framework.bundled_changed", lang)
+        selection = create_model(
+            "_BundledSelection",
+            __base__=_Selection,
+            decision=(
+                Literal["reuse", "replace", "without"],
+                Field(default="reuse" if loaded else "replace", title="Decision"),
+            ),
+            path=(str, Field(default=str(bundled), title="JSON file path")),
+        )
+        return ask_confirmation(message, selection)
 
     def prepare(
         phase_id: str | StrictInt,
@@ -364,7 +451,14 @@ def register_framework_tools(server: MCPServer, slug: str, root: Path) -> tuple:
                 return ReferenceError("reference", "replace")
             return "reuse"
         try:
-            source = Path(reply.path).expanduser()
+            if reply.path.strip():
+                source = Path(reply.path).expanduser()
+            else:
+                # An empty path under replace loads the phase's bundled reference, if shipped.
+                bundled = bundled_path(load_project(slug, base=root).framework, path.stem)
+                if bundled is None:
+                    raise ReferenceError("file", "unreadable")
+                source = bundled
             if source.is_symlink() or not source.is_file():
                 raise ReferenceError("file", "unreadable")
             with source.open("rb") as handle:
@@ -443,7 +537,16 @@ def register_framework_tools(server: MCPServer, slug: str, root: Path) -> tuple:
                 reason=engine_text("framework.reason.unreadable", lang),
             )
         loaded = datetime.now(UTC)
-        payload = {"reference": data, "source_hash": digest, "loaded_at": loaded.isoformat()}
+        bundled = bundled_path(project.framework, path.stem)
+        origin = (
+            "bundled" if bundled is not None and _file_digest(bundled) == digest else "provided"
+        )
+        payload = {
+            "reference": data,
+            "source_hash": digest,
+            "origin": origin,
+            "loaded_at": loaded.isoformat(),
+        }
         previous = path.read_bytes() if path.exists() else None
         try:
             path.parent.mkdir(mode=0o700, exist_ok=True)

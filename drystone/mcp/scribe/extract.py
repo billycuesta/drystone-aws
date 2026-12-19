@@ -81,6 +81,11 @@ leave both out if unrelated to a known phase. Corrections normally inherit the t
   information), not as a verified claim. Use not_applicable with reason when the item does not
   apply, and limitation with reason when the auditor explicitly records a gap in coverage or the
   same-turn conclusion to an explicit treatment request documents the gap as a limitation.
+  For region scope (1.3), the auditor's confirmed regions are an auditor_declaration, not an
+  evidence review. When the auditor says to close or accepts that conclusion, record it as
+  auditor_declaration with the confirmed regions in conclusion. Do not copy inventory citations
+  or record a limitation for missing reads outside scope. If the auditor has not confirmed the
+  regions, ask for that confirmation rather than recording a treatment.
   Mere discussion is not item_addressed, nor is an unsolicited proposal that the auditor has
   not accepted.
 - proposed_finding: phase_id, item_id, title, description, severity (critical/high/medium/low/info),

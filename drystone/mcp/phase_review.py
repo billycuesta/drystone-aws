@@ -1,5 +1,6 @@
-"""Evidence-only automatic phase review; durable proposals awaiting auditor decisions."""
+"""Automatic phase review from saved sources; proposals await auditor decisions."""
 
+import re
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -8,7 +9,7 @@ from mcp.server.mcpserver.resolve import Elicit, ElicitationResult, Resolve
 from pydantic import BaseModel, Field
 
 from drystone.logbook.citations import SnapshotCitation, check_citation
-from drystone.logbook.models import ItemProposed
+from drystone.logbook.models import ItemBasis, ItemProposed, SnapshotCollected
 from drystone.logbook.store import LogbookView, append, has_item_evidence, read_logbook
 from drystone.mcp.confirm import (
     accepted_reply,
@@ -20,7 +21,7 @@ from drystone.mcp.confirm import (
 )
 from drystone.mcp.framework import NOT_OFFERED, reference_for_phase
 from drystone.mcp.i18n import engine_text, review_refusal
-from drystone.mcp.reading import _wrapped
+from drystone.mcp.reading import _wrapped, recorded_region_scope
 from drystone.mcp.review_focus import (
     focus_for_run,
     has_focus,
@@ -62,10 +63,28 @@ def current_full_snapshot(view: LogbookView) -> str | None:
     return None if entry is None else entry.snapshot
 
 
+def current_snapshot_names(view: LogbookView) -> frozenset[str]:
+    """Captures a review may cite as current: the newest full capture and its direct complements."""
+    full = current_full_snapshot(view)
+    if full is None:
+        return frozenset()
+    complements = (
+        entry.snapshot
+        for entry in view.entries
+        if isinstance(entry, SnapshotCollected)
+        and entry.kind == "complement"
+        and entry.parent == full
+    )
+    return frozenset((full, *complements))
+
+
 def stale_citations(view: LogbookView, citations, language: str) -> str | None:
-    """Return a notice when citations name a snapshot other than the current full one."""
+    """Return a notice when citations name a capture outside the current full snapshot's set."""
     current = current_full_snapshot(view)
-    stale = sorted({citation.snapshot for citation in citations if citation.snapshot != current})
+    allowed = current_snapshot_names(view)
+    stale = sorted(
+        {citation.snapshot for citation in citations if citation.snapshot not in allowed}
+    )
     if current is None or not stale:
         return None
     return engine_text(
@@ -259,14 +278,27 @@ def register_phase_review(
     def review_item_propose(
         phase_id: str,
         item_id: str,
-        basis: Literal["evidence", "limitation", "not_applicable"],
+        basis: ItemBasis,
         conclusion: str | None = None,
         reason: str | None = None,
         citations: list[dict] | None = None,
     ) -> str:
-        """Save one evidence-based item treatment proposal immediately; never address the item."""
+        """Save an item proposal. For 1.3, name the scope decision ID in the reason."""
         directory, language = context()
+        region_item = (phase_id, item_id) == ("phase-1", "1.3")
+        if basis == "auditor_declaration" and not region_item:
+            raise ValueError("auditor declaration proposals are only supported for region scope")
         citations = [resolve_citation_input(c, directory) for c in citations or ()] or citations
+
+        def region_decision(view: LogbookView) -> tuple[str, ...]:
+            decision = recorded_region_scope(view)
+            if decision is None or decision[0].id not in re.findall(
+                r"\b[0-9a-f]{32}\b", reason or ""
+            ):
+                raise ValueError("auditor declaration proposal requires a scope decision reason")
+            if citations:
+                raise ValueError("an auditor declaration proposal cannot claim evidence")
+            return decision[1]
 
         def guard(view: LogbookView) -> None:
             phase = get_phase(phase_id)
@@ -286,7 +318,12 @@ def register_phase_review(
             focus = focus_for_run(view, phase_id, reference_for_phase(directory, phase_id))
             if not item_in_focus(next(i for i in phase.items if i.id == item_id), focus):
                 raise ValueError("outside the review focus")
-            if basis == "evidence":
+            if basis == "auditor_declaration":
+                if region_decision(view) != confirmed_regions:
+                    raise ValueError("proposal changed")
+            elif region_item and recorded_region_scope(view) is not None:
+                raise ValueError("region scope must use the auditor declaration basis")
+            elif basis == "evidence":
                 checks = [
                     (
                         SnapshotCitation.model_validate(c),
@@ -306,8 +343,14 @@ def register_phase_review(
                 raise ValueError("a limitation or not applicable proposal cannot claim evidence")
 
         try:
+            view = read_logbook(directory)
+            confirmed_regions = region_decision(view) if basis == "auditor_declaration" else ()
+            if confirmed_regions:
+                conclusion = engine_text(
+                    "region_scope.conclusion", language, regions=", ".join(confirmed_regions)
+                )
             notice = stale_citations(
-                read_logbook(directory),
+                view,
                 [SnapshotCitation.model_validate(c) for c in citations or ()],
                 language,
             )

@@ -24,6 +24,7 @@ from drystone.mcp.i18n import engine_text, review_refusal
 from drystone.mcp.reading import _wrapped
 from drystone.mcp.review_focus import (
     focus_of,
+    outside_focus,
     relation_citations,
     require_open_run,
     run_data,
@@ -37,6 +38,37 @@ from drystone.project.store import load_project, project_dir
 
 class _Decision(BaseModel):
     decision: Literal["Confirm", "Cancel"] = Field(title="Auditor decision / Decisión del auditor")
+
+
+class RelationOutsideFocus(ValueError):
+    """One relation cites evidence outside its control's focus; only that relation is refused."""
+
+    def __init__(self, requirement: str, outside: tuple[str, ...], focus: tuple[str, ...]):
+        super().__init__("outside the review focus")
+        self.requirement = requirement
+        self.outside = outside
+        self.focus = focus
+
+
+def check_relation_focus(
+    directory: Path, framework: str, requirement_id: str, focus, cited: tuple
+) -> None:
+    if not within_focus(directory, focus, cited):
+        raise RelationOutsideFocus(
+            prefixed(framework, requirement_id),
+            outside_focus(focus, cited),
+            tuple(sorted((focus or {}).get("evidence", ()))),
+        )
+
+
+def focus_refusal(exc: RelationOutsideFocus, language: str) -> str:
+    return engine_text(
+        "review.relation.outside_focus",
+        language,
+        requirement=exc.requirement,
+        outside=", ".join(exc.outside) or "—",
+        focus=", ".join(exc.focus) or "—",
+    )
 
 
 def prefixed(framework: str, requirement_id: str) -> str:
@@ -123,8 +155,13 @@ def register_relation_tools(server: MCPServer, slug: str, root: Path) -> None:
                 ):
                     raise ValueError("finding must be proposed or accepted in this phase")
                 cited = relation_citations(view, phase_id, item_ids or (), finding_ids or ())
-                if not within_focus(directory, focus_of(ref, requirement_id), cited):
-                    raise ValueError("outside the review focus")
+                check_relation_focus(
+                    directory,
+                    ref["framework"],
+                    requirement_id,
+                    focus_of(ref, requirement_id),
+                    cited,
+                )
                 if state == "contradicted" and not finding_ids:
                     raise ValueError(
                         "contradicted relation requires a proposed or accepted finding"
@@ -180,6 +217,8 @@ def register_relation_tools(server: MCPServer, slug: str, root: Path) -> None:
                     requirement=prefixed(entry.framework, entry.requirement_id),
                 ),
             )
+        except RelationOutsideFocus as exc:
+            return focus_refusal(exc, language)
         except (ValueError, OSError) as exc:
             refusal = review_refusal(exc, language)
             if str(exc) == "unknown framework control id in loaded reference":
@@ -297,8 +336,15 @@ def register_relation_tools(server: MCPServer, slug: str, root: Path) -> None:
                 cited = relation_citations(
                     view, proposal.phase_id, proposal.item_ids, proposal.finding_ids
                 )
-                if not within_focus(directory, focus_of(data, proposal.requirement_id), cited):
-                    raise ValueError("outside the review focus")
+                check_relation_focus(
+                    directory,
+                    proposal.framework,
+                    proposal.requirement_id,
+                    focus_of(data, proposal.requirement_id),
+                    cited,
+                )
+            except RelationOutsideFocus as exc:
+                return focus_refusal(exc, language)
             except ValueError as exc:
                 return review_refusal(exc, language)
         try:

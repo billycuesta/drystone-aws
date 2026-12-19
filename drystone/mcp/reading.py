@@ -43,6 +43,7 @@ from drystone.collect.aws.inspector_coverage import STATUS_KEY as INSPECTOR_STAT
 from drystone.collect.aws.inspector_findings import FINDINGS_KEY as VULNERABILITIES_KEY
 from drystone.collect.aws.inventory import REGIONAL_TYPES as KMS_ACTIVITY_INVENTORY
 from drystone.core.evidence import EvidenceEntry, SnapshotManifest
+from drystone.core.patterns import AWS_REGION
 from drystone.facts import alert_chain, detection, log_sources
 from drystone.facts import key_inventory as kms_inventory
 from drystone.facts import key_policies as kms_policy
@@ -117,6 +118,7 @@ from drystone.facts.instance_access import FACT as INSTANCE_ACCESS_FACT
 from drystone.facts.instance_access import KEY_PAIRS, MANAGED, OLD_KEY_DAYS, instance_access
 from drystone.facts.instance_metadata import FACT as INSTANCE_METADATA_FACT
 from drystone.facts.instance_metadata import instance_metadata
+from drystone.facts.inventory import observed_outside_region_counts
 from drystone.facts.known_vulnerabilities import CATEGORY as VULNERABILITIES_CATEGORY
 from drystone.facts.known_vulnerabilities import EXPOSED as EXPOSED_VULNERABILITY
 from drystone.facts.known_vulnerabilities import (
@@ -225,6 +227,7 @@ from drystone.logbook.models import (
     LogbookError,
     PhaseClosed,
     ProposedFinding,
+    ScopeDecision,
     SnapshotCollected,
 )
 from drystone.logbook.store import LogbookView, append, append_proposals, read_logbook
@@ -10820,6 +10823,61 @@ def _propose_alert_chain_gaps(directory, project):
             )
 
 
+def recorded_region_scope(view: LogbookView) -> tuple[ScopeDecision, tuple[str, ...]] | None:
+    """Find the latest active region-confirmation decision, not a generic scope note."""
+    for current in reversed(view.by_type("scope_decision")):
+        entry = current.entry
+        if current.retracted or not isinstance(entry, ScopeDecision) or entry.origin != "auditor":
+            continue
+        # The region dialog saves this format before writing the full snapshot.
+        prefix = "Confirmed regions: "
+        if entry.text.startswith(prefix):
+            names, suffix, _ = entry.text.removeprefix(prefix).partition(". Added: ")
+            regions = tuple(names.split(", "))
+            if suffix and all(AWS_REGION.fullmatch(region) for region in regions):
+                return entry, regions
+    return None
+
+
+def region_scope_guidance(view: LogbookView, language: str) -> tuple[str, ...]:
+    if (scope := recorded_region_scope(view)) is None:
+        return (engine_text("region_scope.confirm", language),)
+    decision, regions = scope
+    reason = engine_text("region_scope.reason", language, decision=decision.id)
+    return (
+        engine_text("region_scope.conclusion", language, regions=", ".join(regions)),
+        engine_text("region_scope.propose", language, reason=reason),
+    )
+
+
+def _region_scope_pages(directory, item, project, page, logbook):
+    language = resolve_project_language(project.language)
+    rows = [_FactRow(line) for line in region_scope_guidance(logbook, language)]
+    if (scope := recorded_region_scope(logbook)) is not None:
+        _, confirmed = scope
+        _, sources = current_account_inventory_sources(
+            directory,
+            account_id=project.account_id,
+            partition=project.partition,
+            global_keys=(),
+            regional_keys=tuple(ref.key for ref in item.evidence if ref.key != "inventory/regions"),
+        )
+        counts = observed_outside_region_counts(
+            (source.entry for source in sources.values() if source.entry is not None), confirmed
+        )
+        if counts:
+            rows.append(_FactRow(engine_text("region_scope.question", language)))
+            rows.extend(
+                _FactRow(engine_text("region_scope.outside", language, region=region, count=count))
+                for region, count in counts.items()
+            )
+    heading = f"{item.id} | {get_item_title(item.id, language)}"
+    pages = _pack_item_facts(item, rows, heading=heading)
+    return _render_item_page(
+        item, pages, page, project.account_id, heading=heading, language=language
+    )
+
+
 def _inventory_item_pages(item, view, project, page, *, region, resource_type):
     """Keep inventory counts and coverage independently citable and bounded."""
     language = resolve_project_language(project.language)
@@ -10880,11 +10938,15 @@ def _inventory_item_pages(item, view, project, page, *, region, resource_type):
             "uncollected entries are unknown, not zero. ",
             "las entradas no recogidas son desconocidas, no cero. ",
         )
-        + text("Coverage gaps: ", "Brechas de cobertura: ")
         + (
-            ", ".join(f"{key}@{place}: {status}" for key, place, status in limits)
-            if limits
-            else text("none recorded.", "ninguna registrada.")
+            text("Coverage gaps: ", "Brechas de cobertura: ")
+            + (
+                ", ".join(f"{key}@{place}: {status}" for key, place, status in limits)
+                if limits
+                else text("none recorded.", "ninguna registrada.")
+            )
+            if item.id != "1.3"
+            else ""
         )
     )
     # The complete coverage index can itself span pages; detail starts after it.
@@ -12830,7 +12892,12 @@ def _last_closure_line(closure: PhaseClosed) -> str:
 
 
 def _phase_script(
-    directory: Path, phase: Phase, account_id: str, *, resume_in: ProjectLanguage | None = None
+    directory: Path,
+    phase: Phase,
+    account_id: str,
+    *,
+    resume_in: ProjectLanguage | None = None,
+    localize_region_item: bool = True,
 ) -> str:
     view = read_logbook(directory)
     summary = summarize_phase(phase.id, view, directory)
@@ -12844,7 +12911,15 @@ def _phase_script(
     localized = namespace is not None
     language = audit_language(directory) if localized else "en"
 
+    scope_language = audit_language(directory) if phase.id == "phase-1" else language
+
     def script_field(field, label, value, *, item=None):
+        if item == "1.3" and localize_region_item and scope_language == "es":
+            return engine_text(
+                f"segmentation.script.{field}",
+                "es",
+                value=engine_text(f"region_scope.script.{field}", "es", fallback=value),
+            )
         if not localized:
             return f"{label}: {value}"
         key = f"{namespace}.script.{item}.{field}" if item else f"{namespace}.{field}"
@@ -12916,7 +12991,11 @@ def _phase_script(
                 script_field("why", "Why it matters", item.why_it_matters, item=item.id),
             )
         )
-        if phase.id == "phase-4" and item.background:
+        if item.id == "1.3":
+            lines.append(script_field("background", "Background", item.background, item=item.id))
+            if not result.entry_id:
+                lines.extend(region_scope_guidance(view, scope_language))
+        elif phase.id == "phase-4" and item.background:
             lines.append(f"Background: {item.background}")
         elif localized and item.background:
             if item.id == "3.12":
@@ -13446,7 +13525,9 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             if selected is None:
                 return _phase_output("No active phase.")
             return _phase_output(
-                _phase_script(directory, get_phase(selected), project.account_id),
+                _phase_script(
+                    directory, get_phase(selected), project.account_id, localize_region_item=False
+                ),
                 account_id=project.account_id,
             )
         except CatalogError as exc:
@@ -13617,7 +13698,9 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
         filter 5.10 signals by secret reads, decryption, or data store reads. Combine
         filters to narrow the results; filtered pages start at 1.
         Other items without tables return catalog facts and evidence status starting at 1.
-        For 1.3, 1.4 and 1.9, start at page 1 for inventory coverage and limits;
+        For 1.3, start at page 1 for the auditor's region scope and any outside-scope counts.
+        Request inventory detail only to answer an auditor question about particular resources.
+        For 1.4 and 1.9, start at page 1 for inventory coverage and limits;
         filter detail by exact region and/or inventory resource_type (without inventory/).
         For phase 2, start at page 1 for the summary; filter by exact confirmed region or global.
         Item 2.12 also accepts us-east-1 for ACM evidence collected for CloudFront.
@@ -14498,6 +14581,10 @@ def register_reading_tools(server: MCPServer, slug: str, root: Path) -> None:
             if item_id is not None and item is None:
                 return _phase_output("Unknown item.", source=source)
             directory = project_dir(slug, base=root)
+            if item is not None and item.id == "1.3" and region is None and resource_type is None:
+                logbook = read_logbook(directory)
+                if not detail or recorded_region_scope(logbook) is not None:
+                    return _region_scope_pages(directory, item, project, page, logbook)
             _COMPUTE_SCOPE_ROW.set(None)
             if phase.id == "phase-2":
                 snapshot = (

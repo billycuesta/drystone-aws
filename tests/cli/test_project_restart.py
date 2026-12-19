@@ -60,6 +60,37 @@ def test_restart_prints_counts_archives_work_and_hints_framework(monkeypatch):
     assert not (directory / "reports").exists()
 
 
+@pytest.mark.parametrize(
+    ("decision_count", "language", "summary"),
+    [
+        (0, None, "scope decisions kept: 0; logbook entries archived: 1"),
+        (2, None, "scope decisions kept: 2; logbook entries archived: 1"),
+        (
+            2,
+            "es",
+            "decisiones de alcance conservadas: 2; entradas del diario de auditoría archivadas: 1",
+        ),
+    ],
+)
+def test_restart_summary_counts_scope_decisions(monkeypatch, decision_count, language, summary):
+    directory = worked_project(language=language)
+    for _ in range(decision_count):
+        append(
+            directory,
+            {
+                "type": "scope_decision",
+                "text": "Confirmed regions: us-east-1.",
+                "origin": "auditor",
+                "confirmed_by_auditor": True,
+            },
+        )
+
+    code, out, err = run_cli(monkeypatch, "project", "restart", "acme", reply="acme\n")
+
+    assert code == 0 and not err
+    assert summary in out
+
+
 def test_restart_without_framework_none_has_no_hint(monkeypatch):
     worked_project(framework="PCI DSS v4.0.1")
 

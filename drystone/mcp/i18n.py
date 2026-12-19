@@ -19,13 +19,43 @@ _EN = {
         "Names withheld: this answer gives classes, counts and regions only. Use detail=true "
         "only when the auditor asks for names."
     ),
+    "region_scope.script.question": "{fallback}",
+    "region_scope.script.why": "{fallback}",
+    "region_scope.script.background": "{fallback}",
+    "region_scope.confirm": (
+        "No auditor region scope decision is recorded. Ask the auditor to confirm which "
+        "regions are in scope. Do not propose a limitation for missing out-of-scope evidence."
+    ),
+    "region_scope.conclusion": "The auditor confirmed these regions in scope: {regions}.",
+    "region_scope.reason": "Auditor's region scope decision {decision}",
+    "region_scope.propose": (
+        "Propose 1.3 as reviewed with review_item_propose, basis auditor_declaration, "
+        "reason: {reason}. Do not cite inventory as the basis. Ask the auditor only to accept "
+        "the proposal, not to confirm the regions again."
+    ),
+    "review.reason.region scope must use the auditor declaration basis": (
+        "region scope must use the auditor declaration basis"
+    ),
+    "region_scope.outside": "{region}: {count} observed non-default resources outside scope.",
+    "region_scope.question": (
+        "Possible finding in 1.3: is the activity outside the confirmed regions expected? "
+        "Raise it separately; it does not block the region confirmation."
+    ),
+    "review.reason.auditor declaration proposal requires a scope decision reason": (
+        "name the auditor's recorded region scope decision by its logbook ID in the reason"
+    ),
+    "review.reason.an auditor declaration proposal cannot claim evidence": (
+        "an auditor declaration proposal cannot claim evidence"
+    ),
     "review.closed": "Reopen the phase before reviewing it.",
     "review.procedure": (
         "Automatic phase review for {phase}. Pending items: {items}\n"
         "Use only captured evidence; never call AWS. Skip items addressed by the auditor. "
         "Save each treatment immediately with review_item_propose and cite collected snapshot "
         "evidence for evidence-based conclusions. For what AWS cannot show, leave an open "
-        "question as a limitation, not an invented answer. Every treatment is an assistant "
+        "question as a limitation, not an invented answer. Exception: for 1.3, read phase_facts "
+        "for the auditor's region scope and do not propose a coverage limitation. "
+        "Every treatment is an assistant "
         "proposal until the auditor confirms it. Never give a compliance verdict. Write in "
         "the project language; cite framework controls by prefixed id only, and do not "
         "treat a framework reference as client evidence. Do not claim a framework reference "
@@ -35,6 +65,11 @@ _EN = {
     "review.confirmation.required": "requires auditor confirmation",
     "review.item.stale": "Proposal changed; request the decision again",
     "review.relation.stale": "Relation changed; request the decision again",
+    "review.relation.outside_focus": (
+        "Relation {requirement} was refused, not the whole review: its citations are outside "
+        "the review focus. Evidence outside the focus: {outside}. Review focus of this control: "
+        "{focus}. Relate other items, or leave this control unreviewed with review_annex_record."
+    ),
     "review.reason.outside the review focus": "outside the review focus",
     "review.reason.a proposed finding lacks cited collected evidence": (
         "a proposed finding lacks cited collected evidence; accept it with finding_accept"
@@ -199,6 +234,11 @@ _EN = {
     "review.run.none_open": "No review run is open for this phase.",
     "framework.existing": "A reference is already loaded; reuse or replace it.",
     "framework.missing": "No reference is loaded.",
+    "framework.bundled": "Bundled reference for this phase: {path}",
+    "framework.bundled_changed": (
+        "The bundled reference changed since it was loaded for this phase: reuse keeps the "
+        "loaded copy; replace loads the new one."
+    ),
     "framework.mismatch": (
         "Framework reference {framework} version {version} differs from project framework "
         "{expected}. Load anyway?"
@@ -649,6 +689,51 @@ _EN = {
     "report.finding.lead": "Lead",
     "report.finding.client_question": "Client question",
     "report.finding.not_applicable": "n/a",
+    "diagram.context": "Active phase: {phase}\nActive item: {item}",
+    "diagram.context_unset": "not set",
+    "diagram.context_failed": "The diagram context is unavailable.",
+    "diagram.created": "Diagram created: {path}",
+    "diagram.list_empty": "No saved diagrams.",
+    "diagram.list_header": "Saved diagrams ({count}):",
+    "diagram.list_current": "current",
+    "diagram.list_stale": "stale",
+    "diagram.list_failed": "The diagram list is unavailable.",
+    "diagram.project": "Diagram refused: the project is unavailable.",
+    "diagram.type": "Diagram refused: select a supported native Archify diagram type.",
+    "diagram.install": (
+        "Diagram unavailable. Install Archify, Node.js and Chrome or Chromium. "
+        "Set DRYSTONE_ARCHIFY to the Archify CLI and ARCHIFY_CHROME to the browser if needed."
+    ),
+    "diagram.repair": "Archify refused the diagram. Repair the candidate and try again.",
+    "diagram.failed": "Diagram could not be created safely; no diagram was saved.",
+    "diagram.refused": "Diagram refused. Repair these elements; no diagram was saved:",
+    "diagram.shape": "expected a native Archify element or element list",
+    "diagram.duplicate": "element id is duplicated",
+    "diagram.unknown_field": "unknown top-level field for this diagram type",
+    "diagram.missing_id": "no element with that id",
+    "diagram.boundary_kind": (
+        "use only region or security-group boundaries; draw VPCs and subnets as components "
+        "inside the region boundary"
+    ),
+    "diagram.boundary_region": "a region boundary must name the cited AWS region",
+    "diagram.boundary_group": "the citation does not identify the labeled security group",
+    "diagram.boundary_group_ambiguous": "citations identify different security groups; use one id",
+    "diagram.boundary_members": "the cited evidence does not show all boundary members",
+    "diagram.uncited": "missing snapshot citation",
+    "diagram.citation_shape": "expected a snapshot citation",
+    "diagram.unavailable": "evidence is missing, uncollected or not in the current snapshot",
+    "diagram.unsupported": "element is not shown in the cited evidence",
+    "diagram.citation": "citation {index}: {reason}",
+    "diagram.marking": "use inference or auditor_statement instead of citations",
+    "diagram.marking_label": "a marked element needs a visible label",
+    "diagram.links": "remove links, brand assets and repository sources",
+    "diagram.external_url": (
+        "remove links, brand assets and repository sources that contain URLs; "
+        "URL schemes and protocol-relative references are not allowed in any field"
+    ),
+    "diagram.legend": "Evidence status",
+    "diagram.inference": "Inference (not verified)",
+    "diagram.auditor_statement": "Auditor statement (not verified)",
     "report.tool.created": "Report created: {path}",
     "report.tool.reopen_only": 'To open it: the Drystone panel\'s "Open last report" button, '
     "or drystone project reports {slug} --latest.",
@@ -4050,6 +4135,43 @@ _EN = {
 }
 
 _ES = {
+    "region_scope.script.question": "¿Qué regiones de AWS confirma el auditor en el alcance?",
+    "region_scope.script.why": (
+        "Las regiones confirmadas delimitan la auditoría. Los recursos en una región no "
+        "declarada pueden indicar un alcance mal definido o actividad sin controlar."
+    ),
+    "region_scope.script.background": (
+        "Use la decisión de alcance registrada por el auditor o pídale que confirme las regiones "
+        "si no consta. El inventario solo señala recursos observados fuera de alcance, por "
+        "región, como pregunta separada o posible hallazgo; no bloquea este punto. Revise los "
+        "tipos de recursos fuera de alcance solo si el auditor lo solicita."
+    ),
+    "region_scope.confirm": (
+        "No consta una decisión del auditor sobre el alcance regional. Pídale que confirme "
+        "qué regiones están en alcance. No proponga una limitación por falta de evidencia "
+        "fuera de alcance."
+    ),
+    "region_scope.conclusion": "El auditor confirmó estas regiones en alcance: {regions}.",
+    "region_scope.reason": "Decisión del auditor sobre el alcance regional {decision}",
+    "region_scope.propose": (
+        "Proponga el punto 1.3 como revisado mediante review_item_propose, con base "
+        "auditor_declaration y motivo: {reason}. No cite el inventario como base. Pida al "
+        "auditor solo que acepte la propuesta, no que vuelva a confirmar las regiones."
+    ),
+    "review.reason.region scope must use the auditor declaration basis": (
+        "el alcance regional debe tratarse como declaración del auditor"
+    ),
+    "region_scope.outside": "{region}: {count} recursos no predeterminados fuera de alcance.",
+    "region_scope.question": (
+        "Posible hallazgo en 1.3: ¿se esperaba la actividad fuera de las regiones confirmadas? "
+        "Plantéelo por separado; no bloquea la confirmación de las regiones."
+    ),
+    "review.reason.auditor declaration proposal requires a scope decision reason": (
+        "indique en el motivo el ID del registro de la decisión de alcance regional del auditor"
+    ),
+    "review.reason.an auditor declaration proposal cannot claim evidence": (
+        "una propuesta basada en una declaración del auditor no puede alegar evidencia"
+    ),
     "read.long": (
         "Lectura larga: {pages} páginas. Acota la lectura con sus filtros, o pide solo la página "
         "que responde a la pregunta."
@@ -4076,7 +4198,9 @@ _ES = {
         "Omita los puntos tratados por el auditor. "
         "Guarde cada tratamiento inmediatamente mediante review_item_propose y cite evidencia "
         "del snapshot para conclusiones basadas en evidencia. Para lo que AWS no puede mostrar, "
-        "deje una pregunta abierta como limitación, sin inventar respuestas. Cada tratamiento "
+        "deje una pregunta abierta como limitación, sin inventar respuestas. Excepción: para "
+        "el punto 1.3, consulte el alcance regional del auditor mediante phase_facts y no "
+        "proponga una limitación de cobertura. Cada tratamiento "
         "es una propuesta del asistente hasta que lo confirme el auditor. No emita un veredicto "
         "de cumplimiento. Escriba en el idioma del proyecto; cite controles normativos solo "
         "por identificador con prefijo y nunca trate la referencia normativa como evidencia "
@@ -4086,6 +4210,12 @@ _ES = {
     "review.confirmation.required": "requiere confirmación del auditor",
     "review.item.stale": "La propuesta cambió; solicite la decisión de nuevo",
     "review.relation.stale": "La relación cambió; solicite la decisión de nuevo",
+    "review.relation.outside_focus": (
+        "Se rechazó la relación {requirement}, no toda la revisión: sus citas están fuera del "
+        "enfoque de revisión. Evidencia fuera del enfoque: {outside}. Enfoque de revisión de "
+        "este control: {focus}. Relacione otros puntos, o deje este control sin revisar con "
+        "review_annex_record."
+    ),
     "review.reason.outside the review focus": "fuera del enfoque de revisión",
     "review.reason.a proposed finding lacks cited collected evidence": (
         "un hallazgo propuesto no cita evidencia recogida; acéptelo con finding_accept"
@@ -4266,6 +4396,11 @@ _ES = {
     "review.run.none_open": "No hay ejecución de revisión abierta para esta fase.",
     "framework.existing": "Ya hay una referencia cargada; puede reutilizarla o sustituirla.",
     "framework.missing": "No hay referencia cargada.",
+    "framework.bundled": "Referencia incluida para esta fase: {path}",
+    "framework.bundled_changed": (
+        "La referencia incluida cambió desde que se cargó para esta fase: reuse mantiene la "
+        "copia cargada; replace carga la nueva."
+    ),
     "framework.mismatch": (
         "La referencia normativa {framework} versión {version} difiere del marco del proyecto "
         "{expected}. ¿Cargarla igualmente?"
@@ -4748,6 +4883,54 @@ _ES = {
     "report.finding.lead": "Pista",
     "report.finding.client_question": "Pregunta al cliente",
     "report.finding.not_applicable": "n/d",
+    "diagram.context": "Fase activa: {phase}\nÍtem activo: {item}",
+    "diagram.context_unset": "sin definir",
+    "diagram.context_failed": "El contexto del diagrama no está disponible.",
+    "diagram.created": "Diagrama creado: {path}",
+    "diagram.list_empty": "No hay diagramas guardados.",
+    "diagram.list_header": "Diagramas guardados ({count}):",
+    "diagram.list_current": "vigente",
+    "diagram.list_stale": "desactualizado",
+    "diagram.list_failed": "La lista de diagramas no está disponible.",
+    "diagram.project": "Diagrama rechazado: el proyecto no está disponible.",
+    "diagram.type": "Diagrama rechazado: selecciona un tipo de diagrama nativo de Archify.",
+    "diagram.install": (
+        "Diagrama no disponible. Instala Archify, Node.js y Chrome o Chromium. "
+        "Si hace falta, indica el ejecutable de Archify en DRYSTONE_ARCHIFY y el del "
+        "navegador en ARCHIFY_CHROME."
+    ),
+    "diagram.repair": "Archify rechazó el diagrama. Corrige el candidato y vuelve a intentarlo.",
+    "diagram.failed": "No se pudo crear el diagrama con seguridad; no se guardó ningún diagrama.",
+    "diagram.refused": "Diagrama rechazado. Corrige estos elementos; no se guardó ningún diagrama:",
+    "diagram.shape": "se esperaba un elemento o una lista de elementos de Archify",
+    "diagram.duplicate": "el identificador del elemento está duplicado",
+    "diagram.unknown_field": "campo de nivel superior desconocido para este tipo de diagrama",
+    "diagram.missing_id": "no hay ningún elemento con ese identificador",
+    "diagram.boundary_kind": (
+        "usa solo límites de región o de grupo de seguridad; dibuja las VPC y las subredes "
+        "como componentes dentro del límite de la región"
+    ),
+    "diagram.boundary_region": "un límite de región debe nombrar la región de AWS citada",
+    "diagram.boundary_group": "la cita no identifica el grupo de seguridad indicado",
+    "diagram.boundary_group_ambiguous": (
+        "las citas identifican distintos grupos de seguridad; usa un solo identificador"
+    ),
+    "diagram.boundary_members": "la evidencia citada no muestra todos los miembros del límite",
+    "diagram.uncited": "falta una cita de instantánea",
+    "diagram.citation_shape": "se esperaba una cita de instantánea",
+    "diagram.unavailable": "la evidencia falta, no se recopiló o no está en la instantánea actual",
+    "diagram.unsupported": "el elemento no aparece en la evidencia citada",
+    "diagram.citation": "cita {index}: {reason}",
+    "diagram.marking": "usa inference o auditor_statement en lugar de citas",
+    "diagram.marking_label": "un elemento marcado necesita una etiqueta visible",
+    "diagram.links": "elimina los enlaces, las marcas gráficas y las referencias al repositorio",
+    "diagram.external_url": (
+        "elimina los enlaces, las marcas gráficas y las referencias al repositorio con URL; "
+        "no se permiten esquemas de URL ni referencias relativas al protocolo en ningún campo"
+    ),
+    "diagram.legend": "Estado de la evidencia",
+    "diagram.inference": "Inferencia (no verificada)",
+    "diagram.auditor_statement": "Declaración del auditor (no verificada)",
     "report.tool.created": "Informe creado: {path}",
     "report.tool.reopen_only": "Para abrirlo: el botón «Abrir último informe» del panel de "
     "Drystone, o drystone project reports {slug} --latest.",

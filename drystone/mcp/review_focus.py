@@ -229,6 +229,23 @@ def missing_resources(directory: Path, data: Mapping[str, Any], snapshot_view) -
     return tuple(sorted(wanted - seen))
 
 
+def outside_focus(
+    focus: Mapping[str, Any] | None, citations: tuple[Citation, ...]
+) -> tuple[str, ...]:
+    """Evidence types named by citations that the focus does not list, sorted; none if no focus."""
+    if not focus:
+        return ()
+    return tuple(
+        sorted(
+            {
+                citation.key
+                for citation in citations
+                if isinstance(citation, SnapshotCitation) and citation.key not in focus["evidence"]
+            }
+        )
+    )
+
+
 def within_focus(
     directory: Path, focus: Mapping[str, Any] | None, citations: tuple[Citation, ...]
 ) -> bool:

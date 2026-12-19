@@ -21,7 +21,7 @@ from pydantic import (
 from drystone.audit.s3_destination_archive import bucket_name, bucket_region
 from drystone.facts.attack_paths import PathLink
 
-from .citations import Citation
+from .citations import Citation, SnapshotCitation
 
 
 class LogbookError(ValueError):
@@ -71,6 +71,7 @@ class EntryType(StrEnum):
     image_reading = "image_reading"
     amendment = "amendment"
     audit_restarted = "audit_restarted"
+    diagram_created = "diagram_created"
 
 
 class Entry(BaseModel):
@@ -279,7 +280,7 @@ class ItemProposed(Entry):
     type: Literal[EntryType.item_proposed]
     phase_id: str
     item_id: str
-    basis: Literal["evidence", "limitation", "not_applicable"]
+    basis: ItemBasis
     conclusion: str | None = None
     reason: str | None = None
     citations: tuple[Citation, ...] = ()
@@ -291,6 +292,8 @@ class ItemProposed(Entry):
             raise ValueError("evidence proposal requires a conclusion")
         if self.basis in {"limitation", "not_applicable"} and not (self.reason or "").strip():
             raise ValueError("limitation or not applicable proposal requires a reason")
+        if self.basis == "auditor_declaration" and not (self.reason or "").strip():
+            raise ValueError("auditor declaration proposal requires a scope decision reason")
         return self
 
 
@@ -809,10 +812,22 @@ class AuditRestarted(Entry):
     archive: str = Field(pattern=r"^restart-[0-9]{8}T[0-9]{12}Z$")
 
 
+class DiagramCreated(Entry):
+    """Published diagram, not a finding or an item decision."""
+
+    type: Literal[EntryType.diagram_created]
+    subject: str = Field(min_length=1)
+    diagram_type: str = Field(min_length=1)
+    file_name: str = Field(pattern=r"^diagram-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.html$")
+    citations: tuple[SnapshotCitation, ...]
+    evidence_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 LogEntry = Annotated[
     ProjectCreated
     | SnapshotCollected
     | AuditRestarted
+    | DiagramCreated
     | PhaseStarted
     | PhaseClosed
     | PhaseReopened

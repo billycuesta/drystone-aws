@@ -61,13 +61,14 @@ _EN = {
     "framework_failed": "Could not safely change the framework; nothing was changed.",
     "restart_metadata": "Could not read the saved project metadata; nothing was changed.",
     "restart_counts": (
-        "Audit restart — snapshots kept: {snapshots}; logbook entries archived: {entries}; "
-        "reports archived: {reports}."
+        "Audit restart — snapshots kept: {snapshots}; scope decisions kept: {scope_decisions}; "
+        "logbook entries archived: {entries}; reports archived: {reports}."
     ),
     "restart_keep": (
-        "Kept: evidence snapshots, account aliases, project context and project metadata "
-        "(active phase and item cleared). Archived inside the project: the logbook, the "
-        "conversation and session state, framework references and reports."
+        "Kept: evidence snapshots, capture records, scope decisions, account aliases, project "
+        "context and project metadata (active phase and item cleared). Archived inside the "
+        "project: the full previous logbook, conversation and session state, framework "
+        "references and reports."
     ),
     "restart_confirm": "Type the project slug exactly ({slug}) to confirm the audit restart: ",
     "restart_aborted": "Audit restart aborted; nothing was changed.",
@@ -120,14 +121,15 @@ _ES = {
         "No se pudieron leer los metadatos del proyecto guardado; no se cambió nada."
     ),
     "restart_counts": (
-        "Reinicio de la auditoría — capturas conservadas: {snapshots}; entradas del diario de "
-        "auditoría archivadas: {entries}; informes archivados: {reports}."
+        "Reinicio de la auditoría — capturas conservadas: {snapshots}; decisiones de alcance "
+        "conservadas: {scope_decisions}; entradas del diario de auditoría archivadas: {entries}; "
+        "informes archivados: {reports}."
     ),
     "restart_keep": (
-        "Se conservan: capturas de evidencia, alias de cuentas, contexto del proyecto y "
-        "metadatos del proyecto (fase y punto activos se borran). Se archivan dentro del "
-        "proyecto: el diario de auditoría, el estado de conversación y sesión, las referencias "
-        "normativas y los informes."
+        "Se conservan: capturas de evidencia, registros de captura, decisiones de alcance, "
+        "alias de cuentas, contexto del proyecto y metadatos del proyecto (fase y punto activos "
+        "se borran). Se archivan dentro del proyecto: el diario de auditoría anterior completo, "
+        "el estado de conversación y sesión, las referencias normativas y los informes."
     ),
     "restart_confirm": (
         "Escribe el identificador exacto del proyecto ({slug}) para confirmar el reinicio de "
@@ -306,6 +308,7 @@ def restart_project(slug: str, stdin: TextIO, out: TextIO) -> None:
                     "restart_counts",
                     language,
                     snapshots=_snapshot_count(directory),
+                    scope_decisions=restart_plan.kept_scope_decisions,
                     entries=restart_plan.archived_entries,
                     reports=restart_plan.reports,
                 ),

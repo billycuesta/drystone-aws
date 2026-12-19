@@ -1,6 +1,6 @@
 [project]
 name = "drystone"
-version = "0.2.0"
+version = "0.2.1"
 description = "AWS evidence collection, custody, and AI assistance"
 requires-python = ">=3.11"
 license = "Apache-2.0"

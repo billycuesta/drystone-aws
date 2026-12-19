@@ -84,6 +84,38 @@ def test_failure_before_the_switch_leaves_the_project_exactly_as_before(
     assert not (directory / "archive").exists()
 
 
+@pytest.mark.parametrize("seam", ["move_logbook", "save_project"])
+def test_restart_failure_restores_project_with_scope_decision(tmp_path, monkeypatch, seam):
+    directory = worked_project(tmp_path)
+    append(
+        directory,
+        {
+            "type": "scope_decision",
+            "text": "Confirmed regions: us-east-1.",
+            "origin": "auditor",
+            "confirmed_by_auditor": True,
+        },
+    )
+    before = state(directory)
+
+    if seam == "move_logbook":
+        real_rename = Path.rename
+
+        def failing_rename(self, target):
+            if self == directory / "logbook.jsonl":
+                raise OSError("injected logbook move failure")
+            return real_rename(self, target)
+
+        monkeypatch.setattr(Path, "rename", failing_rename)
+    else:
+        monkeypatch.setattr(restart_module, "save_project", _raise_oserror)
+
+    with pytest.raises(RestartError, match="injected"):
+        perform(directory, slug="acme", base=tmp_path, name=ARCHIVE)
+
+    assert state(directory) == before
+
+
 def test_failure_after_the_switch_is_impossible_to_report_as_unchanged(tmp_path, monkeypatch):
     """The switch is the last write: once project.json is saved, the restart is complete."""
     directory = worked_project(tmp_path)

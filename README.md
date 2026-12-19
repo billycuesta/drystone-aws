@@ -58,6 +58,17 @@ Without arguments, `drystone` prints its help. The `verify`, `logs` and `ai` sub
 
 **Opening reports.** When `report_create` makes a report, Drystone opens it in the default browser (`DRYSTONE_NO_REPORT_OPEN=1` turns that off). `drystone project reports <project>` opens the project's reports folder, and `--latest` opens the newest report.
 
+## Diagrams on request
+
+Ask the assistant for a diagram during an audit, for example, “Draw this.” It starts with the
+active phase and item by default, but you can ask for any other subject. Drystone uses only saved
+evidence and saves the diagram as standalone HTML in the project's `diagrams/` folder. Diagrams
+are separate from reports and are archived on audit restart.
+
+Diagrams require the optional Archify CLI, which needs Node.js and Chrome or Chromium. Install them
+separately; the rest of Drystone works without them. If Archify is not found automatically, set
+`DRYSTONE_ARCHIFY` to the path to its CLI before starting the audit.
+
 ## Development
 
 ```bash

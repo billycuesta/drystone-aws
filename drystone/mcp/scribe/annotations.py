@@ -42,6 +42,7 @@ from .context import (
     current_snapshot_citations,
     live_read_citations,
 )
+from .language import audit_language
 from .privacy import (
     SNAPSHOT_ALIAS,
     citation_token,
@@ -280,6 +281,22 @@ def clean(
     item = (
         (annotation.phase_id, annotation.item_id) if isinstance(annotation, ItemAddressed) else None
     )
+    if item == ("phase-1", "1.3") and annotation.basis == "limitation":
+        from drystone.mcp.reading import recorded_region_scope
+
+        scope = recorded_region_scope(read_logbook(project))
+        if scope is None:
+            raise ValueError("ask the auditor to confirm the regions in scope")
+        annotation = annotation.model_copy(
+            update={
+                "basis": "auditor_declaration",
+                "conclusion": engine_text(
+                    "region_scope.conclusion", audit_language(project), regions=", ".join(scope[1])
+                ),
+                "reason": None,
+                "citations": (),
+            }
+        )
     citations, collected = _check_citations(
         project,
         annotation.citations,

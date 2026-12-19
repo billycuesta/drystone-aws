@@ -426,6 +426,22 @@ invent a checklist or progress. Use these sections in this order:
 - Give the auditor the path returned. Use `report_list` to show the reports and whether
   each one is outdated.
 
+## Draw diagrams only when asked
+
+- If the auditor does not specify a subject, call `diagram_context` and use the active
+  phase and item. If no active item is recorded, use the item under discussion if clear.
+  If the auditor names a different subject, use that instead.
+- Use only current saved evidence; never call AWS for a diagram. Cite every factual
+  element, including each node, connection and boundary, with evidence that directly
+  supports it. Mark actual inferences and auditor statements with marking="inference"
+  or marking="auditor_statement" and a nonempty label, not as verified facts.
+- Choose the diagram type that fits and pass native Archify JSON to `diagram_create`.
+  If refused, fix the specified elements or explain what cannot be drawn and why.
+  On success, give the returned project-relative path to the standalone HTML.
+- Use `diagram_list` to show saved diagrams and flag stale ones. When asked to redraw,
+  use the previous subject and logbook entry as context, then build a fresh candidate
+  with current citations. Save it as a new diagram without overwriting the old one.
+
 ## Use the auditor's language
 
 - Reply in the language of each question. Use the answer's language for all section

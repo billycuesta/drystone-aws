@@ -84,6 +84,32 @@ def test_restart_clears_phase_and_keeps_snapshots_and_capture_entries(tmp_path):
     assert remaining <= KEPT_NAMES | {"archive", "logbook.jsonl"}
 
 
+def test_restart_keeps_scope_decisions_in_order_and_archives_the_full_logbook(tmp_path):
+    from drystone.cli.project_snapshot import record_scope_decision
+
+    directory = _worked_project(base=tmp_path)
+    project = load_project("acme", base=tmp_path)
+    project = record_scope_decision(project, ("us-east-1",), ("us-east-1",), base=tmp_path)
+    _snapshot(directory, "full-two")
+    record_scope_decision(project, ("us-east-1",), ("us-west-2",), base=tmp_path)
+    before = read_logbook(directory).entries
+    original = (directory / "logbook.jsonl").read_bytes()
+
+    counts = plan(directory)
+    assert (counts.archived_entries, counts.reports, counts.kept_scope_decisions) == (1, 1, 2)
+
+    name = "restart-20260101T000000000001Z"
+    target = perform(directory, slug="acme", base=tmp_path, name=name)
+
+    view = read_logbook(directory)
+    assert view.problems == ()
+    assert view.entries[:-1] == (before[0], before[2], before[3], before[4])
+    assert view.entries[-1].type == "audit_restarted"
+    assert view.entries[-1].archive == name
+    assert (target / "logbook.jsonl").read_bytes() == original
+    assert load_project("acme", base=tmp_path).regions == ("us-west-2",)
+
+
 def test_each_restart_gets_its_own_archive_and_keeps_earlier_captures(tmp_path):
     directory = _worked_project(base=tmp_path)
     first = perform(directory, slug="acme", base=tmp_path, name="restart-20260101T000000000001Z")
