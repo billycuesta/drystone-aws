@@ -106,7 +106,41 @@ def test_clean_tree_passes_and_exclusions_are_applied(
     assert (out / "docs" / "diagrams" / "chart.html").is_file()
     for name in ("PLAN.md", "docs/plans", "audit", "docs/diagrams/chart.finalize.json"):
         assert not (out / name).exists(), name
+    assert not (out / "frameworks").exists()
     assert "PASS gitleaks" in capsys.readouterr().out
+
+
+def test_framework_step_runs_only_selected_files_after_exclusion(
+    release, repo, tools, framework, tmp_path, capsys
+):
+    commit_files(
+        repo,
+        {
+            "tests/test_dependent.py": (
+                "from pathlib import Path\n\n"
+                "def test_public_tree():\n"
+                "    assert Path.cwd() == Path(__file__).resolve().parents[1]\n"
+                "    assert not Path('frameworks').exists()\n"
+            ),
+            "tests/test_unrelated.py": "def test_not_selected():\n    assert False\n",
+        },
+    )
+    assert gate(release, "HEAD", tmp_path / "out", framework) == 0
+    assert "PASS framework tests" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("reference", ["frameworks/", "FRAMEWORKS_DIR", "bundled_reference"])
+def test_framework_step_reports_failing_test_id(
+    release, repo, tools, framework, tmp_path, capsys, reference
+):
+    commit_files(
+        repo,
+        {"tests/test_dependent.py": f"# {reference}\ndef test_regression():\n    assert False\n"},
+    )
+    assert gate(release, "HEAD", tmp_path / "out", framework) == 1
+    output = capsys.readouterr().out
+    assert "FAIL framework tests" in output
+    assert "FAILED tests/test_dependent.py::test_regression" in output
 
 
 def test_non_empty_out_dir_is_refused(release, repo, tools, framework, tmp_path):

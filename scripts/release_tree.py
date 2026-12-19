@@ -1,11 +1,12 @@
 """Build the public release tree of a commit and run the release gate.
 
 ADR 0001: a release is the tree of a reviewed commit, published as one fresh commit.
-This script exports that tree with `git archive`, removes private working documents,
-and runs the gate on the exported tree only:
+This script exports that tree with `git archive` and runs the gate on the export only:
 
-- gitleaks over the whole tree (redacted output, never secret values);
-- scripts/check_adapted_controls.py (ADR 0003) with the auditor's local framework text;
+- scripts/check_adapted_controls.py (ADR 0003) before removing the adapted controls;
+- remove the adapted controls and private working documents;
+- gitleaks over the remaining tree (redacted output, never secret values);
+- run framework-dependent tests without the adapted controls;
 - `uv lock --check`, so the published lock matches pyproject.toml;
 - a mention check: no text file may name an excluded path.
 
@@ -16,6 +17,7 @@ Exit codes: 0 clean, 1 findings, 2 missing tool or input.
 import argparse
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,8 +27,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Private working documents never leave the private repository.
-EXCLUDED_PATHS = ("PLAN.md", "docs/plans", "audit")
+# Private working documents and adapted controls are not published.
+EXCLUDED_PATHS = ("PLAN.md", "docs/plans", "audit", "frameworks")
 EXCLUDED_GLOBS = (
     "docs/diagrams/*.browser-check.json",
     "docs/diagrams/*.delivery.json",
@@ -40,6 +42,9 @@ GATE_SOURCES = frozenset({"scripts/release_tree.py", "tests/release/test_release
 
 OK, FINDINGS, MISSING = 0, 1, 2
 FRAMEWORK_ENV = "DRYSTONE_FRAMEWORK_TEXT"
+FRAMEWORK_TEST_REFERENCE = re.compile(
+    r"\bframeworks\b|\bFRAMEWORKS_DIR\b|(?i:bundled[\s_-]+reference)"
+)
 
 
 class ToolError(Exception):
@@ -112,6 +117,30 @@ def run_adapted_controls(out: Path, framework: Path) -> list[str]:
     return lines(result.stdout)
 
 
+def run_framework_tests(out: Path) -> list[str]:
+    # Select whole test files from the export, including synthetic uses of the bundle.
+    tests = sorted(
+        path.relative_to(out).as_posix()
+        for path in (out / "tests").rglob("*.py")
+        if (path.match("test_*.py") or path.match("*_test.py"))
+        and FRAMEWORK_TEST_REFERENCE.search(path.read_text(encoding="utf-8"))
+    )
+    if not tests:
+        return []
+    env = {**os.environ, "PYTHONPATH": ".", "PYTHONDONTWRITEBYTECODE": "1"}
+    env.pop("PYTEST_ADDOPTS", None)
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-rfE", "--tb=no", "-p", "no:cacheprovider", *tests],
+        cwd=out,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode == 0:
+        return []
+    return [f"pytest exited {result.returncode}", *lines(result.stdout, result.stderr)]
+
+
 def run_uv_lock(out: Path) -> list[str]:
     result = subprocess.run(["uv", "lock", "--check"], cwd=out, capture_output=True, text=True)
     if result.returncode == 0:
@@ -153,11 +182,15 @@ def release(repo: Path, commit: str, out: Path, framework: Path | None) -> int:
 
     out.mkdir(parents=True, exist_ok=True)
     export(repo, commit, out)
-    remove_excluded(out)
+    try:
+        adapted_findings = run_adapted_controls(out, framework)
+    finally:
+        remove_excluded(out)
     checks: list[tuple[str, Callable[[], list[str]]]] = [
         ("exclusions", lambda: leftover_excluded(out)),
         ("gitleaks", lambda: run_gitleaks(out)),
-        ("adapted controls", lambda: run_adapted_controls(out, framework)),
+        ("adapted controls", lambda: adapted_findings),
+        ("framework tests", lambda: run_framework_tests(out)),
         ("uv lock --check", lambda: run_uv_lock(out)),
         ("excluded mentions", lambda: mention_findings(out)),
     ]

@@ -100,6 +100,8 @@ def test_different_framework_or_version_still_asks(tmp_path, framework, version)
 
 
 def test_shipped_references_match_the_project_framework(tmp_path):
+    if not SHIPPED.parent.is_dir():
+        pytest.skip("release tree ships without adapted framework controls")
     server = fixture(tmp_path)
     phases = sorted(SHIPPED.glob("phase-*.json"))
     assert len(phases) == 9

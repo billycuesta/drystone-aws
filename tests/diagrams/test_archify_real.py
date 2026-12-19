@@ -1,5 +1,7 @@
 """Opt-in end-to-end rendering and Chrome network observation, using synthetic evidence."""
 
+import base64
+import hashlib
 import json
 import os
 import re
@@ -100,7 +102,10 @@ def test_real_archify_delivers_html_with_no_network_requests(network, tmp_path, 
     directives = {part.split()[0]: part.split()[1:] for part in policy[1].split(";")}
     assert directives == {
         "default-src": ["'none'"],
-        "script-src": ["'unsafe-inline'"],
+        "script-src": [
+            "'sha256-" + base64.b64encode(hashlib.sha256(source.encode()).digest()).decode() + "'"
+            for source in re.findall(r"<script\b[^>]*>(.*?)</script>", document, re.DOTALL)
+        ],
         "style-src": ["'unsafe-inline'"],
         "img-src": ["data:", "blob:"],
         "font-src": ["data:"],
