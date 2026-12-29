@@ -129,6 +129,8 @@ def test_verify_signature_requests_status_fd_without_shell(tmp_path, monkeypatch
         "gpg",
         "--batch",
         "--no-tty",
+        "--no-auto-key-retrieve",
+        "--no-auto-key-locate",
         "--status-fd",
         "1",
         "--verify",
@@ -267,3 +269,13 @@ def test_verify_signature_unsigned_without_expected_signer_is_not_present(tmp_pa
 
     assert result.ok
     assert result.message == "not present"
+
+
+def test_verify_signature_never_fetches_keys_from_the_network(tmp_path, monkeypatch):
+    calls = _fake_gpg(monkeypatch, _validsig())
+
+    verify_signature(_signed_dir(tmp_path))
+
+    argv = calls[0][0]
+    assert "--no-auto-key-retrieve" in argv
+    assert "--no-auto-key-locate" in argv

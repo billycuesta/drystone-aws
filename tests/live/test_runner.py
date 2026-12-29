@@ -401,3 +401,20 @@ def test_property_s3_cp_argument_order_never_allows_absolute_path(arguments):
             )
         assert result.outcome == "refused"
         assert not marker.exists()
+
+
+def test_run_aws_does_not_pass_host_secrets_or_loader_hooks(tmp_path, monkeypatch):
+    script = 'printf "%s\\n" "$ANTHROPIC_API_KEY|$GITHUB_TOKEN|$LD_PRELOAD|$HTTPS_PROXY"'
+    bin_dir = fake_aws(tmp_path, script)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-anthropic")
+    monkeypatch.setenv("GITHUB_TOKEN", "secret-github")
+    monkeypatch.setenv("LD_PRELOAD", "/tmp/evil.so")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy:3128")
+    result = run_aws(
+        tmp_path / "project",
+        make_project(tmp_path),
+        "aws ec2 describe-instances",
+        verify_account=lambda: None,
+    )
+    assert result.stdout.strip() == "|||http://proxy:3128"

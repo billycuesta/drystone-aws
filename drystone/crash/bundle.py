@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from drystone.collect import drystone_version
-from drystone.crash.metadata import git_commit, profiles_from, snapshots_from
+from drystone.crash.metadata import (
+    git_commit,
+    profiles_from,
+    project_identifiers,
+    snapshots_from,
+)
 from drystone.crash.redact import Redactor, fenced_block, neutralize_untrusted, redact_for_sharing
 from drystone.crash.types import CrashBundle, RunLogWithIdentity
 
@@ -59,6 +64,8 @@ def write_crash_bundle(
     profiles = profiles_from(args)
     snapshots = snapshots_from(args)
     redactor = Redactor(snapshot_paths=snapshots, profiles=profiles)
+    for kind, value in project_identifiers():
+        redactor.register(kind, value)
     now = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     target = bundle_dir or crash_directory() / f"{now}-{runlog.run_id}"
     target.mkdir(parents=True, exist_ok=True, mode=0o700)

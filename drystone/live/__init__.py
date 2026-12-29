@@ -25,7 +25,16 @@ STDERR_CAP = 1024 * 1024
 MODEL_OUTPUT_CAP = 100_000
 MODEL_STDERR_CAP = 20_000
 RUN_TIMEOUT_SECONDS = 60
-_FORBIDDEN_OPTIONS = {"--profile", "--output", "--endpoint-url"}
+_FORBIDDEN_OPTIONS = {
+    "--profile",
+    "--output",
+    "--endpoint-url",
+    # The project controls transport and signing; --debug also logs the signed request headers.
+    "--debug",
+    "--no-verify-ssl",
+    "--no-sign-request",
+    "--ca-bundle",
+}
 _LOCAL_FILE_WRITING_OPERATIONS = frozenset(
     {
         ("s3", "cp"),
@@ -124,6 +133,35 @@ LOCAL_MACHINE_OPERATIONS: frozenset[tuple[str, ...]] = frozenset(
         ("ecr", "get-login"),
     }
 )
+# Read-looking operations (`get-*`) that mint or return credentials. They are not audit evidence
+# and would otherwise pass the read-only name-prefix check with no warning.
+CREDENTIAL_OPERATIONS: frozenset[tuple[str, ...]] = frozenset(
+    {
+        ("sts", "get-session-token"),
+        ("sts", "get-federation-token"),
+        ("sts", "assume-role"),
+        ("sts", "assume-role-with-saml"),
+        ("sts", "assume-role-with-web-identity"),
+        ("sts", "assume-root"),
+        ("sso", "get-role-credentials"),
+        ("ecr", "get-login-password"),
+        ("ecr", "get-authorization-token"),
+        ("ecr-public", "get-authorization-token"),
+        ("codeartifact", "get-authorization-token"),
+        ("cognito-identity", "get-credentials-for-identity"),
+        ("cognito-identity", "get-open-id-token"),
+        ("cognito-identity", "get-open-id-token-for-developer-identity"),
+        ("redshift", "get-cluster-credentials"),
+        ("redshift", "get-cluster-credentials-with-iam"),
+        ("redshift-serverless", "get-credentials"),
+        ("iam", "create-access-key"),
+        ("lightsail", "get-instance-access-details"),
+        ("gamelift", "get-compute-access"),
+        ("gamelift", "get-compute-auth-token"),
+        ("appstream", "create-streaming-url"),
+        ("workspaces-web", "create-session-logging-url"),
+    }
+)
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -152,6 +190,26 @@ class AwsRun:
     files_written: tuple[str, ...]
     flags: CommandFlags
     artifact_path: str
+
+
+def _is_credential_operation(argv: tuple[str, ...]) -> bool:
+    if len(argv) < 3 or argv[0] != "aws":
+        return False
+    return tuple(argv[1:3]) in CREDENTIAL_OPERATIONS
+
+
+def _is_local_path_option(name: str) -> bool:
+    """Match like the AWS CLI does: an unambiguous abbreviation (`--priv`) is the full option.
+
+    Anything that is a prefix of a path option counts, so an abbreviation can never skip the check.
+    """
+    if name in _LOCAL_PATH_OPTIONS:
+        return True
+    return (
+        len(name) > 2
+        and name.startswith("--")
+        and any(option.startswith(name) for option in _LOCAL_PATH_OPTIONS)
+    )
 
 
 def _is_local_machine_operation(argv: tuple[str, ...]) -> bool:
@@ -204,6 +262,8 @@ def _parse_aws_command(text: str) -> tuple[str, ...]:
         raise AwsCommandError("AWS command acts on this computer, not on the AWS account")
     if len(argv) < 3 or argv[0] != "aws" or argv[1].startswith("-") or argv[2].startswith("-"):
         raise AwsCommandError("command must start with aws, a service, and an operation")
+    if _is_credential_operation(argv):
+        raise AwsCommandError("AWS command issues credentials, which are not audit evidence")
     for arg in argv:
         option_name = arg.split("=", 1)[0]
         if len(option_name) > 2 and any(
@@ -222,7 +282,7 @@ def _validate_local_paths(argv: Sequence[str]) -> None:
     positional, options = _command_arguments(argv)
     if any(_unsafe_local_path(value) for value in positional):
         raise AwsCommandError("positional local path must stay inside the run files directory")
-    if any(name in _LOCAL_PATH_OPTIONS and _unsafe_local_path(value) for name, value in options):
+    if any(_is_local_path_option(name) and _unsafe_local_path(value) for name, value in options):
         raise AwsCommandError("local path option must stay inside the run files directory")
     if tuple(argv[1:3]) in _LOCAL_FILE_WRITING_OPERATIONS and any(
         _unsafe_local_path(argument) for argument in argv[3:]
@@ -368,12 +428,23 @@ def _bounded_read(
     result.append(b"".join(chunks))
 
 
+_SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|CREDENTIAL|AUTH", re.IGNORECASE)
+_SECRET_PREFIXES = ("ANTHROPIC_", "OPENAI_", "GITHUB_", "GH_", "GITLAB_", "LD_", "DYLD_")
+
+
 def _environment() -> dict[str, str]:
+    """The environment of the `aws` process: no AWS_* selectors, and none of the host's secrets.
+
+    The arguments come from the model, so the process must not hold the host's API keys or
+    loader hooks. Proxy and certificate settings are kept (they are not secret names).
+    """
     preserved = {"AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CA_BUNDLE"}
     return {
         key: value
         for key, value in os.environ.items()
-        if not key.startswith("AWS_") or key in preserved
+        if (not key.startswith("AWS_") or key in preserved)
+        and not key.upper().startswith(_SECRET_PREFIXES)
+        and not (key not in preserved and _SECRET_NAME.search(key))
     }
 
 

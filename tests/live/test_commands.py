@@ -145,7 +145,7 @@ def test_parser_refuses_additional_cli_customizations(command):
         parse_aws_command(command)
 
 
-def test_parser_allows_path_prefix_and_ecr_login_password():
+def test_parser_allows_path_prefixes():
     assert parse_aws_command("aws s3 presign s3://bucket/key") == (
         "aws",
         "s3",
@@ -158,13 +158,6 @@ def test_parser_allows_path_prefix_and_ecr_login_password():
         "list-roles",
         "--path-prefix",
         "/service-role/",
-    )
-    assert parse_aws_command("aws ecr get-login-password --region us-east-1") == (
-        "aws",
-        "ecr",
-        "get-login-password",
-        "--region",
-        "us-east-1",
     )
 
 
@@ -318,7 +311,6 @@ def test_customization_local_path_options_refuse_escape_and_allow_relative(optio
     [
         "--body",
         "--priv-launch-key",
-        "--ca-bundle",
         "--outfile",
         "--cli-input-json",
         "--cli-input-yaml",
@@ -506,3 +498,40 @@ def test_property_output_paths_never_escape_run_folder(parts):
 @pytest.fixture
 def project_tmp_path(tmp_path: Path) -> Path:
     return tmp_path
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "aws sts get-session-token",
+        "aws sts get-federation-token --name x",
+        "aws sso get-role-credentials --role-name r --account-id 1 --access-token t",
+        "aws ecr get-login-password",
+        "aws ecr get-authorization-token",
+        "aws codeartifact get-authorization-token --domain d",
+        "aws redshift get-cluster-credentials --db-user u --auto-create",
+        "aws cognito-identity get-credentials-for-identity --identity-id i",
+    ],
+)
+def test_credential_issuing_get_operations_are_refused(command):
+    with pytest.raises(AwsCommandError, match="credentials"):
+        parse_aws_command(command)
+
+
+def test_iam_credential_report_is_still_audit_evidence():
+    assert parse_aws_command("aws iam get-credential-report")[2] == "get-credential-report"
+
+
+@pytest.mark.parametrize("abbreviation", ["--priv", "--priv-launch", "--cli-input-y"])
+@pytest.mark.parametrize("equals_form", [False, True])
+def test_abbreviated_local_path_options_cannot_skip_the_path_check(abbreviation, equals_form):
+    value = "/home/user/.ssh/id_rsa"
+    argument = f"{abbreviation}={value}" if equals_form else f"{abbreviation} {value}"
+    with pytest.raises(AwsCommandError, match="path"):
+        parse_aws_command(f"aws ec2 get-password-data --instance-id i-1 {argument}")
+
+
+@pytest.mark.parametrize("flag", ["--debug", "--no-verify-ssl", "--no-sign-request", "--ca-bundle"])
+def test_transport_and_logging_flags_are_controlled_by_the_project(flag):
+    with pytest.raises(AwsCommandError, match="controlled by the project"):
+        parse_aws_command(f"aws iam list-users {flag}")

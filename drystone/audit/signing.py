@@ -66,6 +66,9 @@ def verify_signature(snapshot_dir: Path, *, expected_signer: str | None = None) 
         "gpg",
         "--batch",
         "--no-tty",
+        # The keyring decides trust; a verification must never reach the network for keys.
+        "--no-auto-key-retrieve",
+        "--no-auto-key-locate",
         "--status-fd",
         "1",
         "--verify",

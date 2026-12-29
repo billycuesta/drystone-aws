@@ -837,3 +837,45 @@ def _bundle_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CrashCon
         args=["collect", "--profile", "client-prod"],
         bundle_dir=bundle.bundle_dir,
     )
+
+
+def test_saved_project_slug_name_and_profile_never_reach_the_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import UTC, datetime
+
+    from drystone.project.models import ProjectModel
+    from drystone.project.store import save_project
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    now = datetime(2025, 1, 1, tzinfo=UTC)
+    (tmp_path / "data" / "drystone" / "projects" / "acme-prod").mkdir(parents=True)
+    save_project(
+        "acme-prod",
+        ProjectModel(
+            slug="acme-prod",
+            name="Acme Holdings Ltd",
+            account_id="123456789012",
+            partition="aws",
+            profile="acme-audit-profile",
+            framework="none",
+            created_at=now,
+            last_opened_at=now,
+        ),
+    )
+    with RunLog(command="audit", args=["audit", "acme-prod"], directory=tmp_path / "logs") as log:
+        log.run_start(version="0.1.0", git_commit=None)
+        exc = RuntimeError(
+            "Project 'acme-prod' (Acme Holdings Ltd) failed with profile acme-audit-profile"
+        )
+        log.exception(exc)
+        bundle = write_crash_bundle(
+            exc, runlog=log, command="audit", args=["audit", "acme-prod"], bundle_dir=tmp_path / "b"
+        )
+    for text in (bundle.report_path.read_text(), bundle.bundle_path.read_text()):
+        assert "acme-prod" not in text
+        assert "Acme Holdings" not in text
+        assert "acme-audit-profile" not in text
+    privacy_gate(bundle.report_path.read_text())

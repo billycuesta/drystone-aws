@@ -58,3 +58,22 @@ def snapshots_from(args: list[str]) -> list[Path]:
         if "/" in arg or "\\" in arg or arg.endswith(".json") or path.is_dir():
             snapshots.append(path)
     return snapshots
+
+
+def project_identifiers() -> list[tuple[str, str]]:
+    """Slugs, names and profiles of the saved projects: client names that must never leave.
+
+    Best effort: a crash must never be hidden by a failure to read the project store.
+    """
+    from drystone.project.store import list_projects
+
+    found: list[tuple[str, str]] = []
+    try:
+        for project in list_projects().projects:
+            found.append(("PROJECT", project.slug))
+            found.append(("PROJECT", project.name))
+            if project.profile:
+                found.append(("PROFILE", project.profile))
+    except Exception:  # noqa: BLE001 - redaction support must not raise inside crash handling
+        pass
+    return found
