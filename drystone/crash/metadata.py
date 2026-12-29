@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from importlib import metadata
 from pathlib import Path
 
@@ -60,20 +61,59 @@ def snapshots_from(args: list[str]) -> list[Path]:
     return snapshots
 
 
-def project_identifiers() -> list[tuple[str, str]]:
-    """Slugs, names and profiles of the saved projects: client names that must never leave.
+def _recover_project_identifiers(slug: str) -> list[tuple[str, str]]:
+    """Read text identifiers without requiring the rest of the project to validate."""
+    from drystone.project.store import project_dir
 
-    Best effort: a crash must never be hidden by a failure to read the project store.
-    """
-    from drystone.project.store import list_projects
-
-    found: list[tuple[str, str]] = []
     try:
-        for project in list_projects().projects:
-            found.append(("PROJECT", project.slug))
-            found.append(("PROJECT", project.name))
-            if project.profile:
-                found.append(("PROFILE", project.profile))
-    except Exception:  # noqa: BLE001 - redaction support must not raise inside crash handling
-        pass
+        path = project_dir(slug) / "project.json"
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return []
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+
+    found = []
+    for key, kind in (("name", "PROJECT"), ("profile", "PROFILE")):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            found.append((kind, value))
     return found
+
+
+def project_identifiers() -> tuple[list[tuple[str, str]], bool]:
+    """Return identifiers and whether project redaction has enough information to proceed."""
+    from drystone.project.store import list_projects, projects_dir
+
+    try:
+        listed = list_projects()
+        if not (listed.projects or listed.invalid):
+            # Some Python versions report an inaccessible path as missing in Path.exists().
+            try:
+                projects_dir().stat()
+            except FileNotFoundError:
+                pass  # An absent projects root is normal on a fresh install.
+    except Exception:  # noqa: BLE001 - keep the local bundle even when enumeration fails
+        try:
+            # Mask all entry names without reading any project files or following child links.
+            names = sorted(entry.name for entry in projects_dir().iterdir())
+        except Exception:  # noqa: BLE001 - no reliable source of names; sharing must stop
+            return [], False
+        return [("PROJECT", name) for name in names], False
+
+    found = []
+    complete = True
+    for slug in listed.invalid:
+        found.append(("PROJECT", slug))
+        recovered = _recover_project_identifiers(slug)
+        found.extend(recovered)
+        if len(recovered) != 2:
+            complete = False
+    for project in listed.projects:
+        found.append(("PROJECT", project.slug))
+        found.append(("PROJECT", project.name))
+        if project.profile:
+            found.append(("PROFILE", project.profile))
+    return found, complete

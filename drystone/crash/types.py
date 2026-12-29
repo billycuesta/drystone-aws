@@ -30,6 +30,7 @@ class CrashBundle:
     # The redactor that produced this bundle, so a later placeholder in the same incident keeps
     # the numbering the report already established.
     redactor: Redactor
+    redaction_complete: bool
 
 
 @dataclass(frozen=True)

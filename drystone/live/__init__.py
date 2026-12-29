@@ -12,7 +12,7 @@ import threading
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from drystone.ai.safety import credential_gate, mask_credentials, untrusted_block
@@ -35,69 +35,110 @@ _FORBIDDEN_OPTIONS = {
     "--no-sign-request",
     "--ca-bundle",
 }
-_LOCAL_FILE_WRITING_OPERATIONS = frozenset(
-    {
-        ("s3", "cp"),
-        ("s3", "sync"),
-        ("s3", "mv"),
-        ("s3api", "get-object"),
-        ("s3api", "get-object-torrent"),
-        ("lambda", "invoke"),
-        ("glacier", "get-job-output"),
-        ("polly", "synthesize-speech"),
-        ("apigateway", "get-export"),
-        ("apigateway", "get-sdk"),
-        ("iot-data", "get-thing-shadow"),
-        ("sagemaker-runtime", "invoke-endpoint"),
-        ("bedrock-runtime", "invoke-model"),
-        ("mediastore-data", "get-object"),
-        ("kinesis-video-media", "get-media"),
-    }
-)
+_OPTION_NAME = re.compile(r"--[A-Za-z0-9][A-Za-z0-9-]*")
 _LOCAL_PATH_OPTIONS = frozenset(
     {
         "--body",
-        "--priv-launch-key",
+        "--build-root",
         "--ca-bundle",
-        "--outfile",
         "--cli-input-json",
         "--cli-input-yaml",
-        "--build-root",
-        "--save-as",
-        "--private-key-file",
-        "--template-file",
-        "--output-template-file",
-        "--kubeconfig",
-        "--task-definition",
         "--codedeploy-appspec",
+        "--kubeconfig",
+        "--outfile",
+        "--output-template-file",
+        "--priv-launch-key",
+        "--private-key-file",
+        "--save-as",
+        "--task-definition",
+        "--template-file",
+        "--zip-file",
     }
 )
-# AWS CLI boolean switches do not consume the following positional argument.
+# Known valueless switches must not consume a following positional path.
 _VALUELESS_OPTIONS = frozenset(
     {
-        "--quiet",
-        "--recursive",
-        "--dryrun",
-        "--debug",
-        "--no-paginate",
-        "--no-cli-pager",
-        "--no-sign-request",
-        "--only-show-errors",
-        "--follow-symlinks",
-        "--no-follow-symlinks",
-        "--exact-timestamps",
-        "--delete",
-        "--size-only",
-        "--no-verify-ssl",
-        "--help",
         "--cli-auto-prompt",
+        "--help",
         "--no-cli-auto-prompt",
-        "--no-guess-mime-type",
-        "--guess-mime-type",
-        "--no-progress",
-        "--force-glacier-transfer",
+        "--no-cli-pager",
+        "--no-paginate",
+        "--quiet",
     }
 )
+_S3_SWITCHES = frozenset(
+    {
+        "--delete",
+        "--dryrun",
+        "--exact-timestamps",
+        "--follow-symlinks",
+        "--force-glacier-transfer",
+        "--guess-mime-type",
+        "--human-readable",
+        "--ignore-glacier-warnings",
+        "--no-follow-symlinks",
+        "--no-guess-mime-type",
+        "--no-progress",
+        "--only-show-errors",
+        "--recursive",
+        "--size-only",
+        "--summarize",
+    }
+)
+# Positional outfiles from AWS CLI blob responses (v2.34), plus custom downloads.
+# For these operations even a token guessed to be an option value could be an outfile.
+_LOCAL_FILE_WRITERS = {
+    "apigateway": {"get-export", "get-sdk"},
+    "apigatewayv2": {"export-api"},
+    "appconfig": {
+        "create-hosted-configuration-version",
+        "get-configuration",
+        "get-hosted-configuration-version",
+    },
+    "appconfigdata": {"get-latest-configuration"},
+    "appsync": {"get-introspection-schema"},
+    "bedrock-agentcore": {"invoke-agent-runtime"},
+    "bedrock-runtime": {"invoke-model"},
+    "cloudfront": {"get-connection-function", "get-function"},
+    "codeartifact": {"get-package-version-asset"},
+    "codeguruprofiler": {"get-profile"},
+    "datazone": {"get-lineage-event"},
+    "ebs": {"get-snapshot-block"},
+    "geo-maps": {"get-glyphs", "get-sprites", "get-static-map", "get-style-descriptor", "get-tile"},
+    "glacier": {"get-job-output"},
+    "iot-data": {"delete-thing-shadow", "get-thing-shadow", "update-thing-shadow"},
+    "iotwireless": {"get-position-estimate", "get-resource-position"},
+    "kinesis-video-archived-media": {"get-clip", "get-media-for-fragment-list"},
+    "kinesis-video-media": {"get-media"},
+    "lakeformation": {"get-work-unit-results"},
+    "lambda": {"invoke"},
+    "lex-runtime": {"post-content", "put-session"},
+    "lexv2-runtime": {"put-session", "recognize-utterance"},
+    "location": {"get-map-glyphs", "get-map-sprites", "get-map-style-descriptor", "get-map-tile"},
+    "medialive": {"describe-input-device-thumbnail"},
+    "mediastore-data": {"get-object"},
+    "medical-imaging": {"get-image-frame", "get-image-set-metadata"},
+    "neptune-graph": {"execute-query"},
+    "neptunedata": {
+        "execute-gremlin-explain-query",
+        "execute-gremlin-profile-query",
+        "execute-open-cypher-explain-query",
+    },
+    "omics": {"get-read-set", "get-reference"},
+    "polly": {"synthesize-speech"},
+    "s3": {"cp", "mv", "sync"},
+    "s3api": {"get-object", "get-object-torrent", "select-object-content"},
+    "sagemaker-geospatial": {"get-tile"},
+    "sagemaker-runtime": {"invoke-endpoint"},
+    "schemas": {"get-code-binding-source"},
+    "tnb": {
+        "get-sol-function-package-content",
+        "get-sol-function-package-descriptor",
+        "get-sol-network-package-content",
+        "get-sol-network-package-descriptor",
+    },
+    "workmailmessageflow": {"get-raw-message-content"},
+}
 LOCAL_MACHINE_OPERATIONS: frozenset[tuple[str, ...]] = frozenset(
     {
         ("configure",),
@@ -133,8 +174,7 @@ LOCAL_MACHINE_OPERATIONS: frozenset[tuple[str, ...]] = frozenset(
         ("ecr", "get-login"),
     }
 )
-# Read-looking operations (`get-*`) that mint or return credentials. They are not audit evidence
-# and would otherwise pass the read-only name-prefix check with no warning.
+# Known credential operations remain blocked, even if they do not match the name rule.
 CREDENTIAL_OPERATIONS: frozenset[tuple[str, ...]] = frozenset(
     {
         ("sts", "get-session-token"),
@@ -160,6 +200,26 @@ CREDENTIAL_OPERATIONS: frozenset[tuple[str, ...]] = frozenset(
         ("gamelift", "get-compute-auth-token"),
         ("appstream", "create-streaming-url"),
         ("workspaces-web", "create-session-logging-url"),
+        ("sso-oidc", "register-client"),
+    }
+)
+_CREDENTIAL_OPERATION_NAME = re.compile(
+    r"(?:^|-)(?:credentials?|tokens?|passwords?|sessions?|assume-(?:role|root)|"
+    r"(?:compute|data|instance)-access|(?:access|api|private)-keys?|secret-values?|"
+    r"login|auth|(?:embed|signed|streaming)-urls?)(?:-|$)"
+    r"|^(?:create|download)-(?:default-)?key-pair(?:-|$)"
+)
+# These return audit metadata or report status, not credential values.
+_CREDENTIAL_METADATA_OPERATIONS = frozenset(
+    {
+        ("iam", "generate-credential-report"),
+        ("iam", "get-credential-report"),
+        ("iam", "get-account-password-policy"),
+        ("iam", "get-access-key-last-used"),
+        ("iam", "get-login-profile"),
+        ("iam", "list-access-keys"),
+        ("iam", "list-service-specific-credentials"),
+        ("ssm", "describe-sessions"),
     }
 )
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -192,24 +252,13 @@ class AwsRun:
     artifact_path: str
 
 
-def _is_credential_operation(argv: tuple[str, ...]) -> bool:
-    if len(argv) < 3 or argv[0] != "aws":
-        return False
-    return tuple(argv[1:3]) in CREDENTIAL_OPERATIONS
-
-
-def _is_local_path_option(name: str) -> bool:
-    """Match like the AWS CLI does: an unambiguous abbreviation (`--priv`) is the full option.
-
-    Anything that is a prefix of a path option counts, so an abbreviation can never skip the check.
-    """
-    if name in _LOCAL_PATH_OPTIONS:
-        return True
-    return (
-        len(name) > 2
-        and name.startswith("--")
-        and any(option.startswith(name) for option in _LOCAL_PATH_OPTIONS)
-    )
+def _validate_credential_operation(argv: tuple[str, ...]) -> None:
+    command = (argv[1], argv[2])
+    if command in CREDENTIAL_OPERATIONS or (
+        command not in _CREDENTIAL_METADATA_OPERATIONS
+        and _CREDENTIAL_OPERATION_NAME.search(command[1])
+    ):
+        raise AwsCommandError("AWS command issues credentials, which are not audit evidence")
 
 
 def _is_local_machine_operation(argv: tuple[str, ...]) -> bool:
@@ -219,24 +268,35 @@ def _is_local_machine_operation(argv: tuple[str, ...]) -> bool:
     return any(command[: len(operation)] == operation for operation in LOCAL_MACHINE_OPERATIONS)
 
 
-def _command_arguments(argv: Sequence[str]) -> tuple[list[str], list[tuple[str, str]]]:
-    """Separate positional arguments from option values, including equals-form values."""
+def _valueless_options(service: str) -> frozenset[str]:
+    return _VALUELESS_OPTIONS | _S3_SWITCHES if service == "s3" else _VALUELESS_OPTIONS
+
+
+def _is_strict_prefix(name: str, options: frozenset[str]) -> bool:
+    return any(name != option and option.startswith(name) for option in options)
+
+
+def _command_arguments(argv: Sequence[str]) -> tuple[list[str], list[tuple[str, str | None]]]:
+    """Treat unrecognized options as taking one value unless followed by another option."""
+    switches = _valueless_options(argv[1])
     positional: list[str] = []
-    options: list[tuple[str, str]] = []
+    options: list[tuple[str, str | None]] = []
     index = 3
-    positional_only = False
     while index < len(argv):
         arg = argv[index]
-        if arg == "--" and not positional_only:
-            positional_only = True
-        elif not positional_only and arg.startswith("--"):
+        if arg.startswith("-"):
             name, separator, value = arg.partition("=")
             if separator:
                 options.append((name, value))
-            elif name not in _VALUELESS_OPTIONS and index + 1 < len(argv):
-                if not argv[index + 1].startswith("--"):
-                    index += 1
-                    options.append((name, argv[index]))
+            elif (
+                name not in switches
+                and index + 1 < len(argv)
+                and not argv[index + 1].startswith("-")
+            ):
+                index += 1
+                options.append((name, argv[index]))
+            else:
+                options.append((name, None))
         else:
             positional.append(arg)
         index += 1
@@ -247,11 +307,12 @@ def parse_aws_command(text: str) -> tuple[str, ...]:
     """Parse a user/model command as argv without invoking a shell."""
     argv = _parse_aws_command(text)
     _validate_local_paths(argv)
+    _validate_credential_operation(argv)
     return argv
 
 
 def _parse_aws_command(text: str) -> tuple[str, ...]:
-    """Apply command policy before creating a run; local paths are checked separately."""
+    """Parse command structure and options; callers enforce path and credential restrictions."""
     if _CONTROL.search(text):
         raise AwsCommandError("AWS command contains a control character")
     try:
@@ -262,34 +323,44 @@ def _parse_aws_command(text: str) -> tuple[str, ...]:
         raise AwsCommandError("AWS command acts on this computer, not on the AWS account")
     if len(argv) < 3 or argv[0] != "aws" or argv[1].startswith("-") or argv[2].startswith("-"):
         raise AwsCommandError("command must start with aws, a service, and an operation")
-    if _is_credential_operation(argv):
-        raise AwsCommandError("AWS command issues credentials, which are not audit evidence")
     for arg in argv:
-        option_name = arg.split("=", 1)[0]
+        option_name, separator, inline_value = arg.partition("=")
+        if arg.startswith("-"):
+            if option_name == "--":
+                raise AwsCommandError("AWS CLI end-of-options marker is not allowed")
+            if not _OPTION_NAME.fullmatch(option_name):
+                raise AwsCommandError("malformed AWS option; use a long option starting with --")
         if len(option_name) > 2 and any(
             forbidden.startswith(option_name) for forbidden in _FORBIDDEN_OPTIONS
         ):
             raise AwsCommandError(f"AWS option {option_name} is controlled by the project")
         if "file://" in arg or "fileb://" in arg:
             raise AwsCommandError("local file URI arguments are not allowed")
-        value = arg.partition("=")[2] if arg.startswith("--") and "=" in arg else arg
+        value = inline_value if arg.startswith("--") and separator else arg
         if value.lower().startswith(("http://", "https://")):
             raise AwsCommandError("AWS CLI URL parameters are not allowed")
     return argv
 
 
 def _validate_local_paths(argv: Sequence[str]) -> None:
+    service, operation = argv[1:3]
+    switches = _valueless_options(service)
+    writes_files = operation in _LOCAL_FILE_WRITERS.get(service, ())
     positional, options = _command_arguments(argv)
-    if any(_unsafe_local_path(value) for value in positional):
+    for name, value in options:
+        if _is_strict_prefix(name, _LOCAL_PATH_OPTIONS) or (
+            name not in switches and _is_strict_prefix(name, switches)
+        ):
+            raise AwsCommandError(f"abbreviated AWS option {name} refused by local path checks")
+        if value is not None and (name in _LOCAL_PATH_OPTIONS or writes_files):
+            if _unsafe_local_path(value):
+                raise AwsCommandError(
+                    f"local path in {name} must stay inside the run files directory"
+                )
+    # Do not rely on the guessed option/positional split for file writers.
+    candidates = argv[3:] if writes_files else positional
+    if any(_unsafe_local_path(value) for value in candidates):
         raise AwsCommandError("positional local path must stay inside the run files directory")
-    if any(_is_local_path_option(name) and _unsafe_local_path(value) for name, value in options):
-        raise AwsCommandError("local path option must stay inside the run files directory")
-    if tuple(argv[1:3]) in _LOCAL_FILE_WRITING_OPERATIONS and any(
-        _unsafe_local_path(argument) for argument in argv[3:]
-    ):
-        raise AwsCommandError(
-            "local-writing AWS commands must use paths inside the run files directory"
-        )
 
 
 # Extensible command table for operations whose response can contain customer content.
@@ -351,7 +422,7 @@ def output_path(files_dir: Path, value: str) -> Path | None:
     if value == "-":
         return None
     path = Path(value)
-    if path.is_absolute() or ".." in PurePosixPath(value.replace("\\", "/")).parts or "\\" in value:
+    if _unsafe_local_path(value) or "\\" in value:
         raise AwsCommandError("output path must stay inside the run files directory")
     if not value or value == ".":
         raise AwsCommandError("output path must name a file")
@@ -359,15 +430,10 @@ def output_path(files_dir: Path, value: str) -> Path | None:
 
 
 def _unsafe_local_path(value: str) -> bool:
-    if value.startswith("s3://"):
-        return False
-    candidate = value.split("=", 1)[1] if value.startswith("-") and "=" in value else value
-    normalized = candidate.replace("\\", "/")
+    normalized = value.replace("\\", "/")
     return (
-        candidate.startswith("~")
-        or Path(candidate).is_absolute()
-        or PureWindowsPath(candidate).is_absolute()
-        or bool(re.match(r"^[A-Za-z]:", candidate))
+        normalized.startswith(("~", "/"))
+        or bool(re.match(r"^[A-Za-z]:", normalized))
         or ".." in PurePosixPath(normalized).parts
     )
 
@@ -448,6 +514,14 @@ def _environment() -> dict[str, str]:
     }
 
 
+def _safe_response(stream: bytes, *, incomplete: bool) -> str:
+    text = stream.decode("utf-8", errors="replace")
+    if incomplete and text.lstrip().startswith(("{", "[", '"')):
+        # A partial JSON string can hide a credential from the field masker.
+        return "[incomplete JSON output withheld]\n"
+    return mask_credentials(text)[0]
+
+
 def run_aws(
     project_dir: Path,
     project,
@@ -457,7 +531,7 @@ def run_aws(
     run_id: str | None = None,
     timeout: float = RUN_TIMEOUT_SECONDS,
 ) -> AwsRun:
-    """Execute one approved AWS command and persist its raw result and citation.
+    """Execute one approved AWS command and persist its masked response and citation.
 
     ``run_id`` optionally selects a validated artifact ID for crash recovery.
     """
@@ -469,9 +543,9 @@ def run_aws(
             engine_text("transfer.imported_project", resolve_project_language(project.language))
         )
     project_dir = Path(project_dir)
-    parsed = _parse_aws_command(argv) if isinstance(argv, str) else tuple(argv)
-    # Revalidate even tuple input: callers cannot bypass parser policy.
-    parsed = _parse_aws_command(shlex.join(parsed))
+    # Validate both string and argument-sequence input before creating a run.
+    parsed = _parse_aws_command(argv if isinstance(argv, str) else shlex.join(argv))
+    _validate_credential_operation(parsed)
     flags = classify(parsed)
     started = datetime.now(UTC)
     if run_id is None:
@@ -494,15 +568,18 @@ def run_aws(
     exit_code: int | None = None
     stdout = b""
     stderr = b""
+    out_truncated = [False]
+    err_truncated = [False]
     truncated = False
+    timed_out = False
     try:
         if not profile:
             raise AwsCommandError("project has no AWS profile configured")
+        _validate_local_paths(parsed)
         try:
             verify_account()
         except Exception as exc:
             raise AwsCommandError(f"account verification failed: {exc}") from exc
-        _validate_local_paths(parsed)
         command_argv = ["aws", *parsed[1:], "--profile", profile, "--output", "json"]
         env = _environment()
         try:
@@ -518,8 +595,6 @@ def run_aws(
             raise AwsCommandError("AWS CLI executable 'aws' was not found") from exc
         out_result: list[bytes] = []
         err_result: list[bytes] = []
-        out_truncated = [False]
-        err_truncated = [False]
         out_thread = threading.Thread(
             target=_bounded_read,
             args=(process.stdout, STDOUT_CAP, process, out_result, out_truncated),
@@ -537,6 +612,7 @@ def run_aws(
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+            timed_out = True
             status = "timeout"
         out_thread.join()
         err_thread.join()
@@ -562,8 +638,8 @@ def run_aws(
         ended_at=ended.isoformat(),
         exit_code=exit_code,
         outcome=status,
-        stdout=stdout.decode("utf-8", errors="replace"),
-        stderr=stderr.decode("utf-8", errors="replace"),
+        stdout=_safe_response(stdout, incomplete=out_truncated[0] or timed_out),
+        stderr=_safe_response(stderr, incomplete=err_truncated[0] or timed_out),
         truncated=truncated,
         files_written=files,
         flags=flags,

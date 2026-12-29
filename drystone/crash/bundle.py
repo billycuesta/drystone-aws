@@ -20,6 +20,11 @@ from drystone.crash.metadata import (
 from drystone.crash.redact import Redactor, fenced_block, neutralize_untrusted, redact_for_sharing
 from drystone.crash.types import CrashBundle, RunLogWithIdentity
 
+INCOMPLETE_REDACTION_WARNING = (
+    "Incomplete redaction: could not load identifiers for all saved projects. "
+    "AI and GitHub sharing blocked. Keep this bundle local; do not share it."
+)
+
 
 def crash_directory() -> Path:
     state_home = os.environ.get("XDG_STATE_HOME")
@@ -63,8 +68,13 @@ def write_crash_bundle(
 ) -> CrashBundle:
     profiles = profiles_from(args)
     snapshots = snapshots_from(args)
+    identifiers, redaction_complete = project_identifiers()
+    identifiers = [(kind, _neutralized_text(value)) for kind, value in identifiers]
+    # The registered-identifier matcher skips one- and two-character names. Use the existing
+    # profile matcher for these, so short project identifiers are still masked as words.
+    profiles.extend(value for _, value in identifiers if 0 < len(value) <= 2)
     redactor = Redactor(snapshot_paths=snapshots, profiles=profiles)
-    for kind, value in project_identifiers():
+    for kind, value in identifiers:
         redactor.register(kind, value)
     now = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     target = bundle_dir or crash_directory() / f"{now}-{runlog.run_id}"
@@ -79,16 +89,17 @@ def write_crash_bundle(
         "python": platform.python_version(),
         "os": platform.system(),
         "arch": platform.machine(),
+        "redaction_complete": redaction_complete,
         "command": _safe_text(command or "", redactor),
         "args": [_safe_text(str(arg), redactor) for arg in args],
         "exception": {
-            "type": type(exc).__name__,
+            "type": _safe_text(type(exc).__name__, redactor),
             "message": _safe_text(str(exc), redactor),
             "traceback": _safe_text(tb, redactor),
         },
         "run_log_events": _redact_json(last_events(runlog.path), redactor),
     }
-    report = render_report(payload, target)
+    report = render_report(payload, target, redactor=redactor)
     bundle_text = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     _atomic_private_write(target / "bundle.json", bundle_text)
     _atomic_private_write(target / "report.md", report)
@@ -97,16 +108,21 @@ def write_crash_bundle(
         target / "bundle.json",
         target / "report.md",
         report,
-        type(exc).__name__,
-        _module(exc),
+        payload["exception"]["type"],
+        _safe_text(_module(exc), redactor),
         redactor,
+        redaction_complete=redaction_complete,
     )
+
+
+def _neutralized_text(text: str) -> str:
+    safe = text.encode("utf-8", "backslashreplace").decode("utf-8")
+    return neutralize_untrusted(safe)
 
 
 def _safe_text(text: str, redactor: Redactor) -> str:
     """Neutralise control characters first, then redact so removed bytes cannot rejoin a secret."""
-    safe = text.encode("utf-8", "backslashreplace").decode("utf-8")
-    return redactor.redact(neutralize_untrusted(safe))
+    return redactor.redact(_neutralized_text(text))
 
 
 def _redact_json(value: Any, redactor: Redactor) -> Any:
@@ -129,13 +145,25 @@ def _module(exc: BaseException) -> str:
     return "drystone.cli.main" if module == "builtins" else module
 
 
-def render_report(payload: dict[str, Any], bundle_dir: Path) -> str:
+def render_report(
+    payload: dict[str, Any], bundle_dir: Path, *, redactor: Redactor | None = None
+) -> str:
     exc = payload["exception"]
     events = json.dumps(payload["run_log_events"], indent=2, ensure_ascii=False)
     invocation = f"Command: {payload['command']}\nArgs: {payload['args']}"
+    # Mask the path before adding project placeholders, which can exempt a path from masking.
+    bundle_label = redact_for_sharing(_neutralized_text(str(bundle_dir)))
+    if redactor is not None:
+        bundle_label = redactor.redact(bundle_label)
+    warning = (
+        f"**{INCOMPLETE_REDACTION_WARNING}**\n\n"
+        if payload.get("redaction_complete") is False
+        else ""
+    )
     return (
         "# Crash bundle\n\n"
-        f"Bundle: `{neutralize_untrusted(redact_for_sharing(str(bundle_dir)))}`\n\n"
+        f"{warning}"
+        f"Bundle: `{bundle_label}`\n\n"
         f"Exception: `{exc['type']}`\n\n"
         f"{fenced_block(exc['message'], 'text')}\n"
         f"Version: `{payload['version']}`  Git: `{payload['git_commit'] or 'unknown'}`\n\n"

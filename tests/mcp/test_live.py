@@ -191,7 +191,9 @@ def test_approved_read_is_citable_masked_and_bounded(audit, fake_aws, protocol, 
     path = unalias(citation[1])  # The own account is aliased in the cited path.
     assert path.endswith("-123456789012/run.json")
     artifact = json.loads((directory / path).read_text())
-    assert artifact["stdout"] == _STDOUT  # Raw evidence stays local.
+    assert artifact["stdout"] == _STDOUT.replace(
+        _SECRET, "<secret: 20 chars, looks like an AWS access key ID>"
+    )
     assert artifact["argv"] == argv and artifact["account_id"] == project.account_id
     (entry,) = read_logbook(directory).by_type("live_read")
     assert entry.entry.command == exact

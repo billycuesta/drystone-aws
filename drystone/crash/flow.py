@@ -9,7 +9,7 @@ from typing import TextIO
 
 from drystone.ai.backends import AIError, get_backend
 from drystone.ai.config import ConfigError, load_config
-from drystone.crash.bundle import write_crash_bundle
+from drystone.crash.bundle import INCOMPLETE_REDACTION_WARNING, write_crash_bundle
 from drystone.crash.gate import PrivacyLeakError, privacy_gate
 from drystone.crash.github import open_issue
 from drystone.crash.redact import fenced_block, neutralize_untrusted
@@ -27,6 +27,9 @@ def handle_crash(ctx: CrashContext, *, out: TextIO, err: TextIO) -> CrashFlowRes
         bundle_dir=ctx.bundle_dir,
     )
     print(f"Crash bundle written to {bundle.bundle_dir}", file=out)
+    if not bundle.redaction_complete:
+        print(INCOMPLETE_REDACTION_WARNING, file=out)
+        return CrashFlowResult(bundle.bundle_dir, bundle.report_path)
     print(Path(bundle.report_path).read_text(encoding="utf-8"), file=out)
     interactive = _interactive(out)
     ai_used = False
