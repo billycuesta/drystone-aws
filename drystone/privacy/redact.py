@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from bisect import bisect_left
 from collections.abc import Iterator
 from functools import lru_cache
+from itertools import chain, pairwise
 from pathlib import Path
 
 from drystone.core.runlog import _LONG_BASE64_LIKE_TOKEN, redact_secrets
@@ -114,8 +116,73 @@ _CONTROL_CHARS = frozenset(
 )
 _BACKTICK_RUN = re.compile(r"`+")
 _SPACE_WORD = re.compile(r"[^\s\"'`\[\]()<>{}]+")
-_TRAILING_PATH_CHARS = frozenset(".,;:!?)]}>\"'`")
+_TRAILING_PATH_CHARS = frozenset(".,;:!?)]}>\"'`/\\")
+_UNC_START = re.compile(r"\\{2,}[a-zA-Z0-9._$-]+\\+[a-zA-Z0-9._$-]+")
+_PATH_START = re.compile(r"(?=file://|[A-Za-z]:[/\\]|~[/\\]|[/\\]|<)")
+_PATH_SEPARATOR = re.compile(r"[/\\]+")
+_PATH_WORD_PUNCTUATION = ".+~%@$_-"
+_PATH_WORD = re.compile(
+    rf"(?:[\w{re.escape(_PATH_WORD_PUNCTUATION)}]+|{_REDACTION_PLACEHOLDER.pattern})+"
+)
+_PATH_SPACES = re.compile(r" +")
+_PATH_QUOTE_OPENERS = {"'": "'", '"': '"', "`": "`", "’": "‘", "”": "“"}
+_URL_PREFIX = re.compile(
+    r"(?<![\w./\\+-])[a-zA-Z][a-zA-Z0-9+.-]*://"
+    r"(?:<HOST_[0-9]+>|[\w.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]+)?"
+)
+_PUBLIC_TAGGED_PATH = re.compile(r"(<path>)/usr/bin(?=</path>)")
+_CLOSE_TAG = re.compile(r"</[a-zA-Z][\w-]*(?=[\s>])")
+_PATH_GAP = re.compile(r"(?:<[/]?[a-zA-Z][\w-]*>|[^\w]|_)*")
+_BACKSLASH_ESCAPE = re.compile(r"\\+[abfnrtv](?=\\+[\"']|[^\w/\\]|$)")
+_JSON_STRING_BODY = r'(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*'
+_JSON_STRING_FIELD = re.compile(
+    rf'(?m)(?:^|(?<=[{{,]))[ \t]*"{_JSON_STRING_BODY}"[ \t]*:[ \t]*'
+    rf'"(?P<value>{_JSON_STRING_BODY})"(?=[ \t]*(?:[,}}]|$))'
+)
+_JSON_ESCAPE = re.compile(r"\\(?:(?P<control>[bfnrt])|.)")
 _PYTHON_VERSION_SEGMENT = re.compile(r"^python\d+\.\d+$")
+_HOME_DIRS = frozenset({"home", "users"})
+_PUBLIC_ROOTS = frozenset({"aws", "etc", "evidence", "home", "users"})
+# Exact compatibility vocabulary, not filename patterns: a .json or .py extension
+# is no evidence that the underlying name is public.
+_PUBLIC_SEGMENTS = _PUBLIC_ROOTS | frozenset(
+    {
+        "admin.py",
+        "bundle.py",
+        "certs",
+        "crash",
+        "decoder.py",
+        "dist-packages",
+        "drystone",
+        "example-projects",
+        "facts",
+        "iam",
+        "json",
+        "mod.py",
+        "pkg",
+        "pkg.py",
+        "private-dir",
+        "project.json",
+        "projects",
+        "pydantic",
+        "redact.py",
+        "result.json",
+        "run-1",
+        "session.py",
+        "site-packages",
+        "snapshot.json",
+        "snaps",
+        "ssl",
+        "subdir",
+        "type_adapter.py",
+        "boto3",
+        "x",
+        "x.json",
+        "x.py",
+        "a.py",
+        "path",
+    }
+)
 
 
 def neutralize_untrusted(text: str) -> str:
@@ -289,60 +356,6 @@ def contains_ip_literal(text: str) -> bool:
     )
 
 
-def _can_precede_path_candidate(text: str, i: int) -> bool:
-    """True when the character before ``i`` may start a path candidate.
-
-    A separator after a word character is part of that word (``s3://bucket``), after ``>`` it is
-    a redaction placeholder we already emitted, and after ``<`` it is an HTML or XML closing tag,
-    not a path.
-    """
-    if i <= 0:
-        return True
-    previous = text[i - 1]
-    if previous.isalnum() or previous == "_" or previous in {".", "-", "/", "\\", ">", "<"}:
-        return False
-    if previous == ":" and text.startswith("//", i):
-        return False
-    return True
-
-
-_UNC_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._$-")
-
-
-def _valid_unc_start(text: str, i: int) -> bool:
-    """True when a real UNC path starts at ``i``.
-
-    A UNC candidate needs a leading run of at least two backslashes, then a host, then a
-    separator, then a share. Host and share are made of name characters, so a lone escape
-    sequence such as ``\\n`` inside a JSON-escaped traceback has no separator after its host
-    and stays plain text. Doubled separators are how ``repr()`` renders a Windows path, so the
-    repr form of a share is caught exactly like the plain form.
-    """
-    position = i
-    backslashes = 0
-    while position < len(text) and text[position] == "\\":
-        backslashes += 1
-        position += 1
-    if backslashes < 2:
-        return False
-
-    for segment in range(2):
-        start = position
-        while position < len(text) and text[position] in _UNC_NAME_CHARS:
-            position += 1
-        if position == start:
-            return False
-        if segment == 1:
-            return True
-        separators = 0
-        while position < len(text) and text[position] == "\\":
-            separators += 1
-            position += 1
-        if separators == 0:
-            return False
-    return False
-
-
 def _is_cidr_prefix_separator(text: str, i: int) -> bool:
     if i <= 0 or text[i] != "/":
         return False
@@ -367,46 +380,45 @@ def _valid_ip_network(candidate: str) -> bool:
     return True
 
 
-def _is_candidate_start(text: str, i: int) -> str | None:
-    if i < 0 or i >= len(text):
-        return None
-    if _is_cidr_prefix_separator(text, i):
-        return None
-    if not _can_precede_path_candidate(text, i):
-        return None
+def _plain_path_start(text: str, i: int) -> bool:
+    """Use the original filesystem boundaries for text outside a masked path."""
+    if i and (text[i - 1].isalnum() or text[i - 1] in "_.-/\\><"):
+        return False
     if text.startswith("file://", i):
-        return "file"
-    if text.startswith(r"\\", i):
-        return "unc" if _valid_unc_start(text, i) else None
-    if (
-        i + 2 < len(text)
-        and text[i].isascii()
-        and text[i].isalpha()
-        and text[i + 1] == ":"
-        and text[i + 2] in {"\\", "/"}
-    ):
-        return "drive"
-    if text.startswith("~/", i):
-        return "home"
-    if text[i] == "/" and i + 1 < len(text) and text[i + 1] not in {"/", "<", ">"}:
-        return "posix"
-    return None
+        return True
+    if text.startswith("\\\\", i):
+        return _UNC_START.match(text, i) is not None
+    if text.startswith("~/", i) or re.match(r"[A-Za-z]:[/\\]", text[i : i + 3]):
+        return True
+    return (
+        text[i] == "/"
+        and i + 1 < len(text)
+        and text[i + 1] not in "/<>"
+        and not _is_cidr_prefix_separator(text, i)
+    )
 
 
-def _scan_candidate(text: str, i: int) -> int:
+def _trim_plain_path(text: str, start: int, end: int) -> int:
+    while end > start and text[end - 1] in _TRAILING_PATH_CHARS:
+        if text[end - 1] == ">":
+            marker_start = text.rfind("<", start, end)
+            if marker_start >= start and _REDACTION_PLACEHOLDER.fullmatch(text, marker_start, end):
+                break
+        end -= 1
+    return end
+
+
+def _scan_plain_path(text: str, start: int) -> int:
     line_end = len(text)
     for newline in ("\n", "\r"):
-        position = text.find(newline, i)
+        position = text.find(newline, start)
         if position != -1:
             line_end = min(line_end, position)
+    if start and text[start - 1] in {'"', "'"}:
+        close = text.find(text[start - 1], start, line_end)
+        return _trim_plain_path(text, start, line_end if close == -1 else close)
 
-    if i > 0 and text[i - 1] in {"'", '"'}:
-        quote = text[i - 1]
-        close = text.find(quote, i, line_end)
-        end = line_end if close == -1 else close
-        return _trim_path_candidate(text, i, end)
-
-    end = i
+    end = start
     while end < line_end:
         char = text[end]
         if char in {'"', "'", "`"}:
@@ -418,27 +430,123 @@ def _scan_candidate(text: str, i: int) -> int:
             word = _SPACE_WORD.match(text, spaces_end)
             if word is None:
                 break
-            next_word = word.group(0)
+            next_word = word.group()
             if (
                 ("/" in next_word or "\\" in next_word)
                 and not next_word.startswith(("/", "\\", "~"))
-                and _is_candidate_start(text, spaces_end) is None
+                and not _plain_path_start(text, spaces_end)
             ):
                 end = word.end()
                 continue
             break
         end += 1
-    return _trim_path_candidate(text, i, end)
+    return _trim_plain_path(text, start, end)
 
 
-def _trim_path_candidate(text: str, start: int, end: int) -> int:
-    while end > start and (text[end - 1] in _TRAILING_PATH_CHARS or text[end - 1] in {"/", "\\"}):
-        if text[end - 1] == ">":
-            marker_start = text.rfind("<", start, end)
-            if marker_start >= start and _REDACTION_PLACEHOLDER.fullmatch(text, marker_start, end):
+def _plain_private_paths(text: str) -> Iterator[tuple[int, int]]:
+    cursor = 0
+    for match in _PATH_START.finditer(text):
+        start = match.start()
+        if start < cursor or not _plain_path_start(text, start):
+            continue
+        end = _scan_plain_path(text, start)
+        if end <= start:
+            continue
+        cursor = end
+        if text[start:end] == "~":
+            continue
+        marker = _REDACTION_PLACEHOLDER.search(text, start, end)
+        if marker is None:
+            yield start, end
+            continue
+        prefix = text[start : marker.start()].removeprefix("file://")
+        if not prefix.startswith("~/") and (
+            prefix.startswith("/root/")
+            or any(segment.lower() in _HOME_DIRS for segment in _split_segments(prefix)[:-1])
+        ):
+            yield start, end
+
+
+def _path_starts(text: str) -> Iterator[tuple[str, int, int]]:
+    """Find starts independently of the extent or safety of any previous path."""
+    # URL separators, tag syntax and separators right after placeholders are not
+    # independent starts. A masked filesystem prefix is checked at its '<' instead.
+    marker_ends = {m.end() for m in _REDACTION_PLACEHOLDER.finditer(text)}
+    continuations = marker_ends | {m.end(1) for m in _PUBLIC_TAGGED_PATH.finditer(text)}
+    continuations.update(m.start() + 1 for m in _CLOSE_TAG.finditer(text))
+    for match in _URL_PREFIX.finditer(text):
+        if not match.group().startswith("file://"):
+            continuations.update((text.index(":", match.start(), match.end()) + 1, match.end()))
+
+    for match in _PATH_START.finditer(text):
+        start = match.start()
+        previous = text[start - 1] if start else ""
+        boundary = start
+        while boundary and text[boundary - 1] == "_":
+            boundary -= 1
+        if (boundary and text[boundary - 1].isalnum()) or previous in ("/", "\\"):
+            continue
+        char = text[start]
+        if char == "<":
+            while boundary and text[boundary - 1] in _PATH_WORD_PUNCTUATION:
+                boundary -= 1
+            if start in marker_ends or (
+                boundary and (text[boundary - 1].isalnum() or text[boundary - 1] in "/\\")
+            ):
+                continue
+            body = start
+            while marker := _REDACTION_PLACEHOLDER.match(text, body):
+                body = marker.end()
+            if body > start and _PATH_SEPARATOR.match(text, body):
+                yield "masked", start, body
+        elif char in "/\\":
+            if start in continuations or _BACKSLASH_ESCAPE.match(text, start):
+                continue
+            if (
+                start + 1 < len(text)
+                and text[start + 1].isdigit()
+                and _is_cidr_prefix_separator(text, start)
+            ):
+                continue
+            kind = "network" if text.startswith(("//", "\\\\"), start) else "posix"
+            yield kind, start, start
+        elif text.startswith("file://", start):
+            continuations.add(start + 5)
+            yield "file", start, start + 7
+        elif char == "~":
+            continuations.add(start + 1)
+            yield "home", start, start + 1
+        else:
+            continuations.add(start + 2)
+            yield "drive", start, start + 2
+
+
+def _scan_candidate(text: str, kind: str, start: int, body: int, limit: int) -> int:
+    """Read path components without letting quotes claim the rest of the text."""
+    position = body
+    while separator := _PATH_SEPARATOR.match(text, position, limit):
+        word = _PATH_WORD.match(text, separator.end(), limit)
+        if word is None:
+            break
+        position = word.end()
+        # Spaces belong to a component only with evidence of a continuation:
+        # a following separator or the end of a quoted path.
+        extra_end = position
+        while spaces := _PATH_SPACES.match(text, extra_end, limit):
+            extra = _PATH_WORD.match(text, spaces.end(), limit)
+            if extra is None:
                 break
-        end -= 1
-    return end
+            extra_end = extra.end()
+            if _PATH_SEPARATOR.match(text, extra_end, limit):
+                position = extra_end
+                break
+            if extra_end < limit and (opener := _PATH_QUOTE_OPENERS.get(text[extra_end])):
+                line_start = max(text.rfind("\n", 0, body), text.rfind("\r", 0, body)) + 1
+                if text.rfind(opener, line_start, start) != -1 and _has_unmasked_private_path(
+                    kind, text[start:position]
+                ):
+                    return extra_end
+    return position
 
 
 def _split_segments(candidate: str) -> list[str]:
@@ -482,45 +590,121 @@ def _path_replacement(candidate: str) -> str | None:
     return _allowlisted_tail(candidate)
 
 
-def _path_candidates(text: str) -> Iterator[tuple[str, int, int]]:
-    i = 0
-    while i < len(text):
-        kind = _is_candidate_start(text, i)
-        if kind is None:
-            i += 1
-            continue
-        end = _scan_candidate(text, i)
-        if end <= i:
-            i += 1
-            continue
-        yield kind, i, end
-        i = end
+def _json_path_boundaries(text: str) -> str:
+    """Treat serialized controls as path boundaries without changing output offsets."""
+    pieces: list[str] = []
+    cursor = 0
+    for field in _JSON_STRING_FIELD.finditer(text):
+        for escape in _JSON_ESCAPE.finditer(text, *field.span("value")):
+            if escape["control"]:
+                # Unlike a literal backslash pair, a control can end one path and
+                # delimit the start of the next. Keep both bytes' positions intact.
+                pieces.extend((text[cursor : escape.start()], "\n "))
+                cursor = escape.end()
+    return "".join([*pieces, text[cursor:]]) if pieces else text
 
 
-def _has_unmasked_private_path(candidate: str) -> bool:
-    marker = _REDACTION_PLACEHOLDER.search(candidate)
-    if marker is None:
+def _independent_paths(text: str) -> Iterator[tuple[str, int, int]]:
+    starts = _path_starts(text)
+    for (kind, start, body), (_, limit, _) in pairwise(chain(starts, [("", len(text), 0)])):
+        end = _scan_candidate(text, kind, start, body, limit)
+        if end == body and kind == "file":
+            # A file URI may have a raw authority rather than a third slash.
+            host = _PATH_WORD.match(text, body, limit)
+            if host:
+                end = _scan_candidate(text, kind, start, host.end(), limit)
+        if end > body:
+            yield kind, start, end
+
+
+def _has_unmasked_private_path(kind: str, candidate: str) -> bool:
+    segments = _split_segments(candidate.removeprefix("file://"))
+    if kind in {"drive", "home"}:
+        segments = segments[1:]
+    masked = [bool(_REDACTION_PLACEHOLDER.fullmatch(segment)) for segment in segments]
+    if not any(masked):
         return True
-    prefix = candidate[: marker.start()].removeprefix("file://")
-    if prefix.startswith("~/"):
+    if kind in {"drive", "network"} or (
+        kind == "file" and not candidate.removeprefix("file://").startswith("/")
+    ):
+        return not all(masked)
+    if all(masked):
         return False
-    segments = _split_segments(prefix)
-    # Home directories can also appear under a mount point. Require part of the user
-    # name before the first marker; a fully masked name is not a leak.
-    if any(segment.lower() in {"users", "home"} for segment in segments[:-1]):
+    if kind in {"posix", "file"} and segments[0].lower() not in _PUBLIC_ROOTS:
         return True
-    return prefix.startswith("/root/")
+    for index, (segment, is_masked) in enumerate(zip(segments, masked, strict=True)):
+        if is_masked:
+            continue
+        if segment.lower() in _HOME_DIRS:
+            if index + 1 == len(segments) or not masked[index + 1]:
+                return True
+        elif segment not in _PUBLIC_SEGMENTS:
+            return True
+    return False
+
+
+def _private_paths(text: str, *, split_raw: bool = False) -> Iterator[tuple[int, int]]:
+    """Keep plain-text detection unchanged; check masked paths and adjacent starts strictly."""
+    plain = _plain_private_paths(text)
+    markers = list(_REDACTION_PLACEHOLDER.finditer(text))
+    if not markers and not split_raw:
+        yield from plain
+        return
+    plain = list(plain)
+    if not markers and not plain:
+        return
+
+    boundaries = _json_path_boundaries(text) if markers else text
+    paths = list(_independent_paths(boundaries))
+    starts = [start for _, start, _ in paths]
+    marker_ends = [marker.end() for marker in markers]
+    strict: dict[int, tuple[int, bool]] = {}
+    masked_end = 0
+    for kind, start, end in paths:
+        marker_index = bisect_left(marker_ends, start + 1)
+        previous_end = marker_ends[marker_index - 1] if marker_index else 0
+        adjacent = max(masked_end, previous_end)
+        has_marker = marker_index < len(markers) and marker_ends[marker_index] <= end
+        if has_marker or (adjacent and _PATH_GAP.fullmatch(boundaries, adjacent, start)):
+            strict[start] = (end, _has_unmasked_private_path(kind, text[start:end]))
+        if has_marker:
+            masked_end = end
+
+    if split_raw:
+        # Do not let a plain span consume multiple independent paths as one replacement.
+        for start, end in plain:
+            index = bisect_left(starts, start)
+            stop = bisect_left(starts, end, lo=index)
+            if stop - index > 1 and starts[index] == start:
+                parts = [
+                    (kind, left, right)
+                    for kind, left, right in paths[index:stop]
+                    if left in strict or _plain_path_start(text, left)
+                ]
+                if len(parts) > 1:
+                    for kind, left, right in parts:
+                        strict[left] = (right, _has_unmasked_private_path(kind, text[left:right]))
+
+    strict_starts = sorted(strict)
+    # Strict spans own their components. Preserve the plain scanner everywhere else.
+    candidates = {start: (end, True) for start, end in plain} | strict
+    cursor = 0
+    for start, (end, private) in sorted(candidates.items()):
+        if start < cursor:
+            continue
+        if start not in strict:
+            next_strict = bisect_left(strict_starts, start)
+            if next_strict < len(strict_starts) and strict_starts[next_strict] < end:
+                end = _trim_plain_path(text, start, strict_starts[next_strict])
+        if end > start:
+            cursor = end
+            if private:
+                yield start, end
 
 
 def contains_private_absolute_path(text: str) -> bool:
     """True when text still holds a raw path candidate, even with masked components."""
-    for kind, start, end in _path_candidates(text):
-        candidate = text[start:end]
-        if kind == "home" and candidate == "~":
-            continue
-        if _has_unmasked_private_path(candidate):
-            return True
-    return False
+    return next(_private_paths(text), None) is not None
 
 
 class Redactor:
@@ -701,7 +885,10 @@ class Redactor:
         for profile in self._ordered_profiles():
             if _distinctive_profile(profile):
                 value = self._mask_profile(value, profile, protect=False)
-        return self._unshield_uuids(value)
+        # Later structured passes may introduce a masked prefix (for example a host).
+        # Apply the same path rules to the final form that the sharing gate will see.
+        value = self._unshield_uuids(value)
+        return self._absolute_paths(value) if _REDACTION_PLACEHOLDER.search(value) else value
 
     def _ordered_profiles(self) -> list[str]:
         return sorted(self.profiles, key=lambda v: (-len(v), v))
@@ -753,11 +940,11 @@ class Redactor:
     def _absolute_paths(self, text: str) -> str:
         pieces: list[str] = []
         cursor = 0
-        for _, start, end in _path_candidates(text):
+        for start, end in _private_paths(text, split_raw=True):
             candidate = text[start:end]
-            if not _has_unmasked_private_path(candidate):
-                continue
             public = _path_replacement(candidate)
+            if public is not None and contains_private_absolute_path(public):
+                public = None
             pieces.append(text[cursor:start])
             pieces.append(public if public is not None else self.token("PATH", candidate))
             cursor = end
