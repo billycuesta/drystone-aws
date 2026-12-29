@@ -44,9 +44,6 @@ _PROFILE = re.compile(
 )
 _RESOURCE_TYPES = {"role": "ROLE", "user": "USER", "policy": "POLICY"}
 _REDACTION_PLACEHOLDER = re.compile(r"<(?:PATH|stdlib|[A-Z][A-Z_]*_[0-9]+)>")
-_MASKED_PATH_START = re.compile(r"<(?:PATH(?:_[0-9]+)?|stdlib)>(?=[/\\])")
-_HOME_SEGMENTS = frozenset({"home", "users"})
-_PUBLIC_PATH_ROOTS = (("evidence",), ("aws",), ("etc", "ssl"))
 _SAFE_DOTTED_PREFIXES = ("drystone.", "botocore.", "boto3.", "pydantic.")
 # Standard-library or third-party module names are also valid first labels of customer
 # hosts (ssl.acme.internal), so they are safe only when the last label is an exception
@@ -296,8 +293,8 @@ def _can_precede_path_candidate(text: str, i: int) -> bool:
     """True when the character before ``i`` may start a path candidate.
 
     A separator after a word character is part of that word (``s3://bucket``), after ``>`` it is
-    a delimited token (a masked path is scanned from its placeholder), and after ``<`` it is
-    an HTML or XML closing tag, not a path.
+    a redaction placeholder we already emitted, and after ``<`` it is an HTML or XML closing tag,
+    not a path.
     """
     if i <= 0:
         return True
@@ -309,27 +306,41 @@ def _can_precede_path_candidate(text: str, i: int) -> bool:
     return True
 
 
-_UNC_COMPONENT = re.compile(rf"(?:[a-zA-Z0-9._$-]|{_REDACTION_PLACEHOLDER.pattern})+")
+_UNC_NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._$-")
 
 
 def _valid_unc_start(text: str, i: int) -> bool:
     """True when a real UNC path starts at ``i``.
 
-    A UNC candidate needs two or more separators, a host, another separator, and a
-    share. Host and share can include placeholders. Recognize doubled separators as in
-    ``repr()`` while leaving single escapes in JSON tracebacks alone.
+    A UNC candidate needs a leading run of at least two backslashes, then a host, then a
+    separator, then a share. Host and share are made of name characters, so a lone escape
+    sequence such as ``\\n`` inside a JSON-escaped traceback has no separator after its host
+    and stays plain text. Doubled separators are how ``repr()`` renders a Windows path, so the
+    repr form of a share is caught exactly like the plain form.
     """
-    separator = text[i]
-    position = i + 2
-    while position < len(text) and text[position] == separator:
+    position = i
+    backslashes = 0
+    while position < len(text) and text[position] == "\\":
+        backslashes += 1
         position += 1
-    host = _UNC_COMPONENT.match(text, position)
-    if host is None or text[host.end() : host.end() + 1] != separator:
+    if backslashes < 2:
         return False
-    position = host.end() + 1
-    while position < len(text) and text[position] == separator:
-        position += 1
-    return _UNC_COMPONENT.match(text, position) is not None
+
+    for segment in range(2):
+        start = position
+        while position < len(text) and text[position] in _UNC_NAME_CHARS:
+            position += 1
+        if position == start:
+            return False
+        if segment == 1:
+            return True
+        separators = 0
+        while position < len(text) and text[position] == "\\":
+            separators += 1
+            position += 1
+        if separators == 0:
+            return False
+    return False
 
 
 def _is_cidr_prefix_separator(text: str, i: int) -> bool:
@@ -365,10 +376,8 @@ def _is_candidate_start(text: str, i: int) -> str | None:
         return None
     if text.startswith("file://", i):
         return "file"
-    if text.startswith((r"\\", "//"), i):
+    if text.startswith(r"\\", i):
         return "unc" if _valid_unc_start(text, i) else None
-    if text[i] == "<" and _MASKED_PATH_START.match(text, i):
-        return "masked"
     if (
         i + 2 < len(text)
         and text[i].isascii()
@@ -379,9 +388,8 @@ def _is_candidate_start(text: str, i: int) -> str | None:
         return "drive"
     if text.startswith("~/", i):
         return "home"
-    if text[i] == "/" and i + 1 < len(text):
-        if text[i + 1] not in {"/", "<", ">"} or _REDACTION_PLACEHOLDER.match(text, i + 1):
-            return "posix"
+    if text[i] == "/" and i + 1 < len(text) and text[i + 1] not in {"/", "<", ">"}:
+        return "posix"
     return None
 
 
@@ -489,35 +497,28 @@ def _path_candidates(text: str) -> Iterator[tuple[str, int, int]]:
         i = end
 
 
-def _has_unmasked_private_path(kind: str, candidate: str) -> bool:
-    if kind == "home" and candidate == "~":
-        return False
-    if not _REDACTION_PLACEHOLDER.search(candidate):
+def _has_unmasked_private_path(candidate: str) -> bool:
+    marker = _REDACTION_PLACEHOLDER.search(candidate)
+    if marker is None:
         return True
-
-    segments = _split_segments(candidate)
-    # Inspect the entire path, including any home directories after the first marker.
-    for directory, name in zip(segments, segments[1:], strict=False):
-        if directory.lower() in _HOME_SEGMENTS and not _REDACTION_PLACEHOLDER.fullmatch(name):
-            return True
-
-    if kind in {"home", "masked"}:
+    prefix = candidate[: marker.start()].removeprefix("file://")
+    if prefix.startswith("~/"):
         return False
-    if kind in {"drive", "unc"}:
-        components = segments[1:] if kind == "drive" else segments
-        return any(not _REDACTION_PLACEHOLDER.fullmatch(part) for part in components)
-    if kind == "posix":
-        if len(segments) > 1 and segments[0].lower() in _HOME_SEGMENTS:
-            # The loop already verified that the username is fully masked.
-            return False
-        return not any(tuple(segments[: len(root)]) == root for root in _PUBLIC_PATH_ROOTS)
-    return True
+    segments = _split_segments(prefix)
+    # Home directories can also appear under a mount point. Require part of the user
+    # name before the first marker; a fully masked name is not a leak.
+    if any(segment.lower() in {"users", "home"} for segment in segments[:-1]):
+        return True
+    return prefix.startswith("/root/")
 
 
 def contains_private_absolute_path(text: str) -> bool:
     """True when text still holds a raw path candidate, even with masked components."""
     for kind, start, end in _path_candidates(text):
-        if _has_unmasked_private_path(kind, text[start:end]):
+        candidate = text[start:end]
+        if kind == "home" and candidate == "~":
+            continue
+        if _has_unmasked_private_path(candidate):
             return True
     return False
 
@@ -752,13 +753,11 @@ class Redactor:
     def _absolute_paths(self, text: str) -> str:
         pieces: list[str] = []
         cursor = 0
-        for kind, start, end in _path_candidates(text):
+        for _, start, end in _path_candidates(text):
             candidate = text[start:end]
-            if not _has_unmasked_private_path(kind, candidate):
+            if not _has_unmasked_private_path(candidate):
                 continue
             public = _path_replacement(candidate)
-            if public not in {None, "~"} and _has_unmasked_private_path("masked", public):
-                public = None
             pieces.append(text[cursor:start])
             pieces.append(public if public is not None else self.token("PATH", candidate))
             cursor = end
