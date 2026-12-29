@@ -30,8 +30,7 @@ class PrivacyLeakError(RuntimeError):
 def privacy_gate(text: str, *, check_absolute_paths: bool = True) -> None:
     """Abort when sensitive patterns remain in outgoing text.
 
-    An absolute path can still leak its prefix even if a component is a placeholder,
-    and a masked path does not exempt other paths in the same string.
+    An absolute path can still leak its prefix even if a component is a placeholder.
     ``check_absolute_paths`` is disabled only for AI diagnoses, which are redacted first and
     may legitimately cite harmless system paths such as ``/etc/ssl/certs``.
     """
