@@ -87,33 +87,34 @@ def project_identifiers() -> tuple[list[tuple[str, str]], bool]:
     """Return identifiers and whether project redaction has enough information to proceed."""
     from drystone.project.store import list_projects, projects_dir
 
+    names: set[str] = set()
+    complete = True
+    try:
+        # The saved-project listing skips non-project entries. Read names without following links.
+        names.update(entry.name for entry in projects_dir().iterdir())
+    except FileNotFoundError:
+        pass  # An absent projects root is normal on a fresh install.
+    except Exception:  # noqa: BLE001 - keep known identifiers, but block sharing
+        complete = False
+
     try:
         listed = list_projects()
-        if not (listed.projects or listed.invalid):
-            # Some Python versions report an inaccessible path as missing in Path.exists().
-            try:
-                projects_dir().stat()
-            except FileNotFoundError:
-                pass  # An absent projects root is normal on a fresh install.
     except Exception:  # noqa: BLE001 - keep the local bundle even when enumeration fails
-        try:
-            # Mask all entry names without reading any project files or following child links.
-            names = sorted(entry.name for entry in projects_dir().iterdir())
-        except Exception:  # noqa: BLE001 - no reliable source of names; sharing must stop
-            return [], False
-        return [("PROJECT", name) for name in names], False
+        return [("PROJECT", name) for name in sorted(names)], False
 
     found = []
-    complete = True
     for slug in listed.invalid:
+        names.discard(slug)
         found.append(("PROJECT", slug))
         recovered = _recover_project_identifiers(slug)
         found.extend(recovered)
         if len(recovered) != 2:
             complete = False
     for project in listed.projects:
+        names.discard(project.slug)
         found.append(("PROJECT", project.slug))
         found.append(("PROJECT", project.name))
         if project.profile:
             found.append(("PROFILE", project.profile))
-    return found, complete
+    found.extend(("PROJECT", name) for name in sorted(names))
+    return found, complete and not names

@@ -151,7 +151,7 @@ def render_report(
     exc = payload["exception"]
     events = json.dumps(payload["run_log_events"], indent=2, ensure_ascii=False)
     invocation = f"Command: {payload['command']}\nArgs: {payload['args']}"
-    # Mask the path before adding project placeholders, which can exempt a path from masking.
+    # The local bundle label should not consume path numbers used for crash data and diagnoses.
     bundle_label = redact_for_sharing(_neutralized_text(str(bundle_dir)))
     if redactor is not None:
         bundle_label = redactor.redact(bundle_label)

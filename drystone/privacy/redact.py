@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 
@@ -432,6 +433,10 @@ def _scan_candidate(text: str, i: int) -> int:
 
 def _trim_path_candidate(text: str, start: int, end: int) -> int:
     while end > start and (text[end - 1] in _TRAILING_PATH_CHARS or text[end - 1] in {"/", "\\"}):
+        if text[end - 1] == ">":
+            marker_start = text.rfind("<", start, end)
+            if marker_start >= start and _REDACTION_PLACEHOLDER.fullmatch(text, marker_start, end):
+                break
         end -= 1
     return end
 
@@ -477,14 +482,7 @@ def _path_replacement(candidate: str) -> str | None:
     return _allowlisted_tail(candidate)
 
 
-def contains_private_absolute_path(text: str) -> bool:
-    """True when text still holds a raw path candidate.
-
-    A candidate that carries one of our own placeholders inside it is already-redacted output
-    (for example "~/snaps/<SNAPSHOT_1>/evidence/x.json"), so it is not a leak. A placeholder
-    shape that we never emit, such as "<br>" or a hand-made "<ACME>", does not earn that pass:
-    only "<PATH>", "<stdlib>" and the numbered "<KIND_n>" placeholders do.
-    """
+def _path_candidates(text: str) -> Iterator[tuple[str, int, int]]:
     i = 0
     while i < len(text):
         kind = _is_candidate_start(text, i)
@@ -495,12 +493,33 @@ def contains_private_absolute_path(text: str) -> bool:
         if end <= i:
             i += 1
             continue
-        if kind == "home" and text[i:end] == "~" and text[i : i + 2] == "~/":
-            i = i + 2
-            continue
-        if not _REDACTION_PLACEHOLDER.search(text[i:end]):
-            return True
+        yield kind, i, end
         i = end
+
+
+def _has_unmasked_private_path(candidate: str) -> bool:
+    marker = _REDACTION_PLACEHOLDER.search(candidate)
+    if marker is None:
+        return True
+    prefix = candidate[: marker.start()].removeprefix("file://")
+    if prefix.startswith("~/"):
+        return False
+    segments = _split_segments(prefix)
+    # Home directories can also appear under a mount point. Require part of the user
+    # name before the first marker; a fully masked name is not a leak.
+    if any(segment.lower() in {"users", "home"} for segment in segments[:-1]):
+        return True
+    return prefix.startswith("/root/")
+
+
+def contains_private_absolute_path(text: str) -> bool:
+    """True when text still holds a raw path candidate, even with masked components."""
+    for kind, start, end in _path_candidates(text):
+        candidate = text[start:end]
+        if kind == "home" and candidate == "~":
+            continue
+        if _has_unmasked_private_path(candidate):
+            return True
     return False
 
 
@@ -650,8 +669,7 @@ class Redactor:
         value = self._registered_replacements(value)
         value = _UUID.sub(protect_uuid, value)
         value = _CIDR_CANDIDATE.sub(self._cidr_replacement, value)
-        # Absolute paths first: rewriting a relative snapshot argument inside one would put
-        # a placeholder in the candidate and make the whole path (user, client) look safe.
+        # Handle absolute paths before rewriting snapshot arguments or their basenames.
         value = self._absolute_paths(value)
         value = self._snapshot_path_args(value)
         for index, original in enumerate(long_tokens):
@@ -735,25 +753,14 @@ class Redactor:
     def _absolute_paths(self, text: str) -> str:
         pieces: list[str] = []
         cursor = 0
-        i = 0
-        while i < len(text):
-            if _is_candidate_start(text, i) is None:
-                i += 1
+        for _, start, end in _path_candidates(text):
+            candidate = text[start:end]
+            if not _has_unmasked_private_path(candidate):
                 continue
-            end = _scan_candidate(text, i)
-            if end <= i:
-                i += 1
-                continue
-            candidate = text[i:end]
-            public = (
-                candidate
-                if _REDACTION_PLACEHOLDER.search(candidate)
-                else _path_replacement(candidate)
-            )
-            pieces.append(text[cursor:i])
+            public = _path_replacement(candidate)
+            pieces.append(text[cursor:start])
             pieces.append(public if public is not None else self.token("PATH", candidate))
             cursor = end
-            i = end
         if not pieces:
             return text
         pieces.append(text[cursor:])
