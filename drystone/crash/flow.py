@@ -10,7 +10,7 @@ from typing import TextIO
 from drystone.ai.backends import AIError, get_backend
 from drystone.ai.config import ConfigError, load_config
 from drystone.crash.bundle import INCOMPLETE_REDACTION_WARNING, write_crash_bundle
-from drystone.crash.gate import PrivacyLeakError, privacy_gate
+from drystone.crash.gate import PrivacyLeakError, known_value_gate, privacy_gate
 from drystone.crash.github import open_issue
 from drystone.crash.redact import fenced_block, neutralize_untrusted
 from drystone.crash.types import CrashBundle, CrashContext, CrashFlowResult
@@ -46,12 +46,14 @@ def handle_crash(ctx: CrashContext, *, out: TextIO, err: TextIO) -> CrashFlowRes
 
 
 def _open_issue(bundle: CrashBundle, out: TextIO) -> bool:
+    title = f"crash: {bundle.exception_type} in {bundle.module}"
     try:
-        privacy_gate(bundle.report_path.read_text(encoding="utf-8"))
-    except PrivacyLeakError as exc:
+        report = bundle.report_path.read_text(encoding="utf-8")
+        known_value_gate(f"{title}\n{report}", bundle.redactor.known_values)
+        privacy_gate(report)
+    except (OSError, PrivacyLeakError) as exc:
         print(f"GitHub issue skipped: {exc}", file=out)
         return False
-    title = f"crash: {bundle.exception_type} in {bundle.module}"
     return open_issue(title=title, report_path=bundle.report_path, out=out)
 
 
@@ -90,9 +92,13 @@ def _confirm(prompt: str, out: TextIO) -> bool:
 
 
 def _ai_diagnosis(bundle: CrashBundle, out: TextIO, err: TextIO) -> bool:
+    known_values = bundle.redactor.known_values
     try:
+        report = bundle.report_path.read_text(encoding="utf-8")
+        known_value_gate(report, known_values)
+        privacy_gate(report)
         config = load_config()
-    except ConfigError as exc:
+    except (ConfigError, OSError, PrivacyLeakError) as exc:
         print(f"AI analysis skipped: {neutralize_untrusted(str(exc))}", file=out)
         return False
     if config is None:
@@ -104,10 +110,9 @@ def _ai_diagnosis(bundle: CrashBundle, out: TextIO, err: TextIO) -> bool:
         print(f"AI analysis skipped: {neutralize_untrusted(reason)}", file=out)
         return False
     try:
-        report = bundle.report_path.read_text(encoding="utf-8")
-        privacy_gate(report)
         raw = backend.complete(build_ai_prompt(report), timeout=120)
         diagnosis = bundle.redactor.redact(neutralize_untrusted(raw))
+        known_value_gate(diagnosis, known_values)
         privacy_gate(diagnosis, check_absolute_paths=False)
     except (AIError, OSError, PrivacyLeakError) as exc:
         print(f"AI analysis skipped: {neutralize_untrusted(str(exc))}", file=out)

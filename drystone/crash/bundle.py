@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from drystone.collect import drystone_version
+from drystone.crash.known_values import CrashRedactor, KnownValues
 from drystone.crash.metadata import (
     git_commit,
     profiles_from,
@@ -21,7 +22,7 @@ from drystone.crash.redact import Redactor, fenced_block, neutralize_untrusted, 
 from drystone.crash.types import CrashBundle, RunLogWithIdentity
 
 INCOMPLETE_REDACTION_WARNING = (
-    "Incomplete redaction: could not load identifiers for all saved projects. "
+    "Incomplete redaction: could not load all private paths or saved project identifiers. "
     "AI and GitHub sharing blocked. Keep this bundle local; do not share it."
 )
 
@@ -66,16 +67,8 @@ def write_crash_bundle(
     args: list[str],
     bundle_dir: Path | None = None,
 ) -> CrashBundle:
-    profiles = profiles_from(args)
-    snapshots = snapshots_from(args)
-    identifiers, redaction_complete = project_identifiers()
-    identifiers = [(kind, _neutralized_text(value)) for kind, value in identifiers]
-    # The registered-identifier matcher skips one- and two-character names. Use the existing
-    # profile matcher for these, so short project identifiers are still masked as words.
-    profiles.extend(value for _, value in identifiers if 0 < len(value) <= 2)
-    redactor = Redactor(snapshot_paths=snapshots, profiles=profiles)
-    for kind, value in identifiers:
-        redactor.register(kind, value)
+    known_values, redaction_complete = _collect_known_values(args)
+    redactor = CrashRedactor(snapshot_paths=snapshots_from(args), known_values=known_values)
     now = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
     target = bundle_dir or crash_directory() / f"{now}-{runlog.run_id}"
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -115,6 +108,33 @@ def write_crash_bundle(
     )
 
 
+def _collect_known_values(args: list[str]) -> tuple[KnownValues, bool]:
+    from drystone.project.store import projects_dir
+
+    identifiers, complete = project_identifiers()
+    identifiers.extend(("PROFILE", profile) for profile in profiles_from(args))
+    known_values = KnownValues()
+    for kind, value in identifiers:
+        # Preserve the existing placeholder kind for very short project identifiers.
+        neutral = _neutralized_text(value)
+        if len(neutral) <= 2:
+            kind = "PROFILE"
+        known_values.add(kind, neutral)
+        if neutral != value:
+            known_values.add(kind, value)
+    for kind, get_path in (("PROJECTS_ROOT", projects_dir), ("HOME", Path.home)):
+        try:
+            value = str(get_path())
+        except Exception:  # noqa: BLE001 - keep the bundle local if a root cannot be located
+            complete = False
+            continue
+        known_values.add(kind, value, path=True)
+        neutral = _neutralized_text(value)
+        if neutral != value:
+            known_values.add(kind, neutral, path=True)
+    return known_values, complete
+
+
 def _neutralized_text(text: str) -> str:
     safe = text.encode("utf-8", "backslashreplace").decode("utf-8")
     return neutralize_untrusted(safe)
@@ -146,15 +166,16 @@ def _module(exc: BaseException) -> str:
 
 
 def render_report(
-    payload: dict[str, Any], bundle_dir: Path, *, redactor: Redactor | None = None
+    payload: dict[str, Any], bundle_dir: Path, *, redactor: CrashRedactor | None = None
 ) -> str:
     exc = payload["exception"]
     events = json.dumps(payload["run_log_events"], indent=2, ensure_ascii=False)
     invocation = f"Command: {payload['command']}\nArgs: {payload['args']}"
     # The local bundle label should not consume path numbers used for crash data and diagnoses.
-    bundle_label = redact_for_sharing(_neutralized_text(str(bundle_dir)))
+    bundle_label = _neutralized_text(str(bundle_dir))
     if redactor is not None:
-        bundle_label = redactor.redact(bundle_label)
+        bundle_label = redactor.redact_known_values(bundle_label)
+    bundle_label = redact_for_sharing(bundle_label)
     warning = (
         f"**{INCOMPLETE_REDACTION_WARNING}**\n\n"
         if payload.get("redaction_complete") is False

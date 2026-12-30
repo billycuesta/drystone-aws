@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from drystone.crash.redact import Redactor
+    from drystone.crash.known_values import CrashRedactor
 
 
 class RunLogWithIdentity(Protocol):
@@ -29,7 +29,7 @@ class CrashBundle:
     module: str
     # The redactor that produced this bundle, so a later placeholder in the same incident keeps
     # the numbering the report already established.
-    redactor: Redactor
+    redactor: CrashRedactor
     redaction_complete: bool
 
 
