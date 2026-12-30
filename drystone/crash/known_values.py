@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from urllib.parse import unquote
 
-from drystone.core.runlog import redact_secrets
 from drystone.crash.redact import Redactor
 
 _HEX = r"[0-9a-fA-F]"
@@ -19,6 +19,12 @@ _PERCENT_ESCAPE = rf"(?:%{_HEX}{{2}})+"
 _URL_ESCAPES = re.compile(rf"{_PERCENT_ESCAPE}|\+")
 _ESCAPES = re.compile(rf"{_PERCENT_ESCAPE}|{_JSON_ESCAPE}")
 _FORM_ESCAPES = re.compile(rf"{_ESCAPES.pattern}|\+")
+_ESCAPE_UNITS = re.compile(rf"%{_HEX}{{2}}|{_JSON_ESCAPE}")
+_GENERIC_VALUES = frozenset({"default"})
+
+
+def _whole_token(value: str) -> bool:
+    return len(value) <= 3 or value.casefold() in _GENERIC_VALUES
 
 
 def _decoded(
@@ -54,18 +60,17 @@ class KnownValues:
     """Bundle-scoped literals, shared by redaction and the outgoing gate."""
 
     def __init__(self) -> None:
-        self._entries: dict[tuple[str, str], tuple[re.Pattern[str], bool]] = {}
+        self._entries: dict[tuple[str, str], re.Pattern[str]] = {}
 
-    def add(self, kind: str, value: str, *, path: bool = False) -> None:
+    def add(self, kind: str, value: str, *, path: bool = False, registered: bool = False) -> None:
         if not value.strip() or (path and not value.strip("/\\")):
             return
-        # All one-to-three character identifiers and plain words shorter than eight
-        # characters (e.g. "default") match whole tokens only, not parts of words.
-        whole = not path and (len(value) <= 3 or (len(value) < 8 and value.isalpha()))
         literal = r"[/\\]".join(re.escape(part) for part in re.split(r"[/\\]", value))
-        if whole:
-            literal = rf"(?<![\w-]){literal}(?![\w-])"
-        self._entries[kind, value] = (re.compile(literal, re.IGNORECASE), whole)
+        if _whole_token(value):
+            # Three-character saved identifiers used ASCII alphanumeric boundaries in 0.2.10.
+            boundary = "[A-Za-z0-9]" if registered and len(value) == 3 else r"[\w-]"
+            literal = rf"(?<!{boundary}){literal}(?!{boundary})"
+        self._entries[kind, value] = re.compile(literal, re.IGNORECASE)
 
     def _matches(self, text: str) -> Iterator[tuple[int, int, str, str]]:
         raw = (text, range(len(text) + 1))
@@ -75,17 +80,25 @@ class KnownValues:
         # Also view URL encoding alone: a literal Windows separator before "files"
         # is not necessarily a JSON form-feed escape.
         views = (raw, _decoded(*raw, _URL_ESCAPES), decoded, _decoded(*decoded, _ESCAPES))
-        for (kind, value), (pattern, whole) in self._entries.items():
-            # In particular, don't mistake the "n" of a serialized newline for a
-            # one-letter profile, or split an ordinary word around a percent escape.
-            candidates = views[-1:] if whole and not any(c in value for c in "\\%+") else views
-            seen: set[str] = set()
-            for view, offsets in candidates:
-                if view in seen:
-                    continue
-                seen.add(view)
+        # A no-op decode reuses its offsets; equal text alone does not imply equal spans.
+        seen: set[int] = set()
+        for view, offsets in views:
+            if id(offsets) in seen:
+                continue
+            seen.add(id(offsets))
+            escape_starts, escape_ends = [], []
+            for escape in _ESCAPE_UNITS.finditer(view):
+                escape_starts.append(escape.start())
+                escape_ends.append(escape.end())
+            for (kind, value), pattern in self._entries.items():
                 for match in pattern.finditer(view):
-                    yield offsets[match.start()], offsets[match.end()], kind, value
+                    start, end = match.span()
+                    index = bisect_right(escape_starts, start) - 1
+                    # Ignore escape syntax such as the "n" of a newline. A match that
+                    # extends beyond the escape (e.g. the "beta" in a path) still counts.
+                    if index >= 0 and end <= escape_ends[index]:
+                        continue
+                    yield offsets[start], offsets[end], kind, value
 
     def contains(self, text: str) -> bool:
         return next(self._matches(text), None) is not None
@@ -104,11 +117,26 @@ class KnownValues:
 
 
 class CrashRedactor(Redactor):
-    """Apply known-value redaction before the ordinary structured/path passes."""
+    """Keep the ordinary redactor, then mask any surviving known values."""
 
-    def __init__(self, *, snapshot_paths: list[Path], known_values: KnownValues) -> None:
-        super().__init__(snapshot_paths=snapshot_paths)
-        self.known_values = known_values
+    def __init__(self, *, snapshot_paths: list[Path], profiles: list[str]) -> None:
+        # Whole-token profiles use the escape-aware matcher, not the legacy profile pass.
+        super().__init__(
+            snapshot_paths=snapshot_paths,
+            profiles=[profile for profile in profiles if not _whole_token(profile)],
+        )
+        self.known_values = KnownValues()
+        for profile in profiles:
+            self.known_values.add("PROFILE", profile)
+
+    def add_identifier(self, kind: str, raw: str, neutral: str) -> None:
+        if neutral.casefold() not in _GENERIC_VALUES:
+            self.register(kind, neutral)
+        if len(neutral) <= 2:
+            kind = "PROFILE"
+        self.known_values.add(kind, neutral, registered=True)
+        if neutral != raw:
+            self.known_values.add(kind, raw, registered=True)
 
     def redact_known_values(self, text: str) -> str:
         def replacement(kind: str, value: str) -> str:
@@ -118,8 +146,7 @@ class CrashRedactor(Redactor):
                 return "<PATH>/drystone/projects"
             return self.token(kind, value)
 
-        # Do not let a literal replacement break a credential before its scrubber sees it.
-        return self.known_values.redact(redact_secrets(text), replacement)
+        return self.known_values.redact(text, replacement)
 
     def redact(self, text: str) -> str:
-        return super().redact(self.redact_known_values(text))
+        return self.redact_known_values(super().redact(text))
