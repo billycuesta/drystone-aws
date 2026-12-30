@@ -6,9 +6,11 @@ import json
 import re
 from bisect import bisect_right
 from collections.abc import Callable, Iterator, Sequence
+from copy import deepcopy
 from pathlib import Path
 from urllib.parse import unquote
 
+from drystone.core.runlog import redact_secrets
 from drystone.crash.redact import Redactor
 
 _HEX = r"[0-9a-fA-F]"
@@ -117,7 +119,7 @@ class KnownValues:
 
 
 class CrashRedactor(Redactor):
-    """Keep the ordinary redactor, then mask any surviving known values."""
+    """Protect intact secrets and roots before running the ordinary redactor."""
 
     def __init__(self, *, snapshot_paths: list[Path], profiles: list[str]) -> None:
         # Whole-token profiles use the escape-aware matcher, not the legacy profile pass.
@@ -125,6 +127,7 @@ class CrashRedactor(Redactor):
             snapshot_paths=snapshot_paths,
             profiles=[profile for profile in profiles if not _whole_token(profile)],
         )
+        self._roots = KnownValues()
         self.known_values = KnownValues()
         for profile in profiles:
             self.known_values.add("PROFILE", profile)
@@ -138,15 +141,25 @@ class CrashRedactor(Redactor):
         if neutral != raw:
             self.known_values.add(kind, raw, registered=True)
 
-    def redact_known_values(self, text: str) -> str:
-        def replacement(kind: str, value: str) -> str:
-            if kind == "HOME":
-                return "<PATH>"
-            if kind == "PROJECTS_ROOT":
-                return "<PATH>/drystone/projects"
-            return self.token(kind, value)
+    def add_root(self, kind: str, raw: str, neutral: str) -> None:
+        for value in (raw,) if raw == neutral else (raw, neutral):
+            self._roots.add(kind, value, path=True)
+            self.known_values.add(kind, value, path=True)
 
-        return self.known_values.redact(text, replacement)
+    def _replacement(self, kind: str, value: str) -> str:
+        if kind == "HOME":
+            # Keep home-relative path syntax so the structured scanner still masks private tails.
+            return "~"
+        if kind == "PROJECTS_ROOT":
+            return "<PATH>/drystone/projects"
+        return self.token(kind, value)
 
     def redact(self, text: str) -> str:
-        return self.redact_known_values(super().redact(text))
+        value = redact_secrets(text)
+        value = self._roots.redact(value, self._replacement)
+        value = super().redact(value)
+        return self.known_values.redact(value, self._replacement)
+
+    def redact_label(self, text: str) -> str:
+        # The local label should not consume placeholder numbers used for crash data and diagnoses.
+        return deepcopy(self).redact(text)

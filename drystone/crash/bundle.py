@@ -18,7 +18,7 @@ from drystone.crash.metadata import (
     project_identifiers,
     snapshots_from,
 )
-from drystone.crash.redact import Redactor, fenced_block, neutralize_untrusted, redact_for_sharing
+from drystone.crash.redact import Redactor, fenced_block, neutralize_untrusted
 from drystone.crash.types import CrashBundle, RunLogWithIdentity
 
 INCOMPLETE_REDACTION_WARNING = (
@@ -111,7 +111,9 @@ def _crash_redactor(args: list[str]) -> tuple[CrashRedactor, bool]:
     from drystone.project.store import projects_dir
 
     identifiers, complete = project_identifiers()
-    redactor = CrashRedactor(snapshot_paths=snapshots_from(args), profiles=profiles_from(args))
+    profiles = profiles_from(args)
+    profiles = [*profiles, *(_neutralized_text(profile) for profile in profiles)]
+    redactor = CrashRedactor(snapshot_paths=snapshots_from(args), profiles=profiles)
     for kind, value in identifiers:
         redactor.add_identifier(kind, value, _neutralized_text(value))
     for kind, get_path in (("PROJECTS_ROOT", projects_dir), ("HOME", Path.home)):
@@ -120,10 +122,7 @@ def _crash_redactor(args: list[str]) -> tuple[CrashRedactor, bool]:
         except Exception:  # noqa: BLE001 - keep the bundle local if a root cannot be located
             complete = False
             continue
-        redactor.known_values.add(kind, value, path=True)
-        neutral = _neutralized_text(value)
-        if neutral != value:
-            redactor.known_values.add(kind, neutral, path=True)
+        redactor.add_root(kind, value, _neutralized_text(value))
     return redactor, complete
 
 
@@ -163,10 +162,9 @@ def render_report(
     exc = payload["exception"]
     events = json.dumps(payload["run_log_events"], indent=2, ensure_ascii=False)
     invocation = f"Command: {payload['command']}\nArgs: {payload['args']}"
-    # The local bundle label should not consume path numbers used for crash data and diagnoses.
-    bundle_label = redact_for_sharing(_neutralized_text(str(bundle_dir)))
-    if redactor is not None:
-        bundle_label = redactor.redact_known_values(bundle_label)
+    if redactor is None:
+        redactor, _ = _crash_redactor([])
+    bundle_label = redactor.redact_label(_neutralized_text(str(bundle_dir)))
     warning = (
         f"**{INCOMPLETE_REDACTION_WARNING}**\n\n"
         if payload.get("redaction_complete") is False
