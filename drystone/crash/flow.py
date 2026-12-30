@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
 from typing import TextIO
 
 from drystone.ai.backends import AIError, get_backend
@@ -14,6 +13,7 @@ from drystone.crash.gate import PrivacyLeakError, known_value_gate, privacy_gate
 from drystone.crash.github import open_issue
 from drystone.crash.redact import fenced_block, neutralize_untrusted
 from drystone.crash.types import CrashBundle, CrashContext, CrashFlowResult
+from drystone.privacy.redact import contains_private_absolute_path
 
 _YES_ANSWERS = frozenset({"y", "yes"})
 
@@ -30,31 +30,42 @@ def handle_crash(ctx: CrashContext, *, out: TextIO, err: TextIO) -> CrashFlowRes
     if not bundle.redaction_complete:
         print(INCOMPLETE_REDACTION_WARNING, file=out)
         return CrashFlowResult(bundle.bundle_dir, bundle.report_path)
-    print(Path(bundle.report_path).read_text(encoding="utf-8"), file=out)
+    print(bundle.report_text, file=out)
+    print(f"Local crash report saved in {bundle.report_path}", file=out)
     interactive = _interactive(out)
     ai_used = False
     issue_opened = False
     if interactive:
+        print(bundle.shared_report_path.read_text(encoding="utf-8"), file=out)
         ai_answer = _ask("Analyse the crash with AI? [y/N] ", out)
         if ai_answer in _YES_ANSWERS:
             ai_used = _ai_diagnosis(bundle, out, err)
         if ai_answer is not None and _confirm("Open a GitHub issue with this report? [y/N] ", out):
             issue_opened = _open_issue(bundle, out)
-    elif not interactive:
-        print(f"Crash report saved in {bundle.report_path}", file=out)
     return CrashFlowResult(bundle.bundle_dir, bundle.report_path, issue_opened, ai_used)
 
 
+def _checked_shared_report(bundle: CrashBundle, *, include_title: bool = False) -> str:
+    report = bundle.shared_report_path.read_text(encoding="utf-8")
+    known_values = bundle.redactor.known_values
+    known_value_gate(report, known_values)
+    privacy_gate(report)
+    if include_title:
+        known_value_gate(bundle.issue_title, known_values)
+    # A local redaction miss still blocks sharing; it never becomes part of the shared report.
+    known_value_gate(bundle.report_text, known_values)
+    if contains_private_absolute_path(bundle.report_text):
+        raise PrivacyLeakError("privacy gate blocked outgoing text: absolute-path")
+    return report
+
+
 def _open_issue(bundle: CrashBundle, out: TextIO) -> bool:
-    title = f"crash: {bundle.exception_type} in {bundle.module}"
     try:
-        report = bundle.report_path.read_text(encoding="utf-8")
-        known_value_gate(f"{title}\n{report}", bundle.redactor.known_values)
-        privacy_gate(report)
+        _checked_shared_report(bundle, include_title=True)
     except (OSError, PrivacyLeakError) as exc:
         print(f"GitHub issue skipped: {exc}", file=out)
         return False
-    return open_issue(title=title, report_path=bundle.report_path, out=out)
+    return open_issue(title=bundle.issue_title, report_path=bundle.shared_report_path, out=out)
 
 
 def build_ai_prompt(report: str) -> str:
@@ -94,9 +105,7 @@ def _confirm(prompt: str, out: TextIO) -> bool:
 def _ai_diagnosis(bundle: CrashBundle, out: TextIO, err: TextIO) -> bool:
     known_values = bundle.redactor.known_values
     try:
-        report = bundle.report_path.read_text(encoding="utf-8")
-        known_value_gate(report, known_values)
-        privacy_gate(report)
+        report = _checked_shared_report(bundle)
         config = load_config()
     except (ConfigError, OSError, PrivacyLeakError) as exc:
         print(f"AI analysis skipped: {neutralize_untrusted(str(exc))}", file=out)

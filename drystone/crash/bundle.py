@@ -19,6 +19,7 @@ from drystone.crash.metadata import (
     snapshots_from,
 )
 from drystone.crash.redact import Redactor, fenced_block, neutralize_untrusted, redact_for_sharing
+from drystone.crash.shared import render_shared_report
 from drystone.crash.types import CrashBundle, RunLogWithIdentity
 
 INCOMPLETE_REDACTION_WARNING = (
@@ -73,6 +74,7 @@ def write_crash_bundle(
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(target, 0o700)
     tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    events = last_events(runlog.path)
     payload = {
         "created_at": datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
         "run_id": runlog.run_id,
@@ -89,20 +91,29 @@ def write_crash_bundle(
             "message": _safe_text(str(exc), redactor),
             "traceback": _safe_text(tb, redactor),
         },
-        "run_log_events": _redact_json(last_events(runlog.path), redactor),
+        "run_log_events": _redact_json(events, redactor),
     }
     report = render_report(payload, target, redactor=redactor)
+    shared_report, issue_title = render_shared_report(
+        exc,
+        version=payload["version"],
+        python=payload["python"],
+        os_name=payload["os"],
+        command=command,
+        events=events,
+    )
     bundle_text = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     _atomic_private_write(target / "bundle.json", bundle_text)
     _atomic_private_write(target / "report.md", report)
+    _atomic_private_write(target / "shared-report.md", shared_report)
     return CrashBundle(
-        target,
-        target / "bundle.json",
-        target / "report.md",
-        report,
-        payload["exception"]["type"],
-        _safe_text(_module(exc), redactor),
-        redactor,
+        bundle_dir=target,
+        bundle_path=target / "bundle.json",
+        report_path=target / "report.md",
+        report_text=report,
+        shared_report_path=target / "shared-report.md",
+        issue_title=issue_title,
+        redactor=redactor,
         redaction_complete=redaction_complete,
     )
 
@@ -147,16 +158,6 @@ def _redact_json(value: Any, redactor: Redactor) -> Any:
     return value
 
 
-def _module(exc: BaseException) -> str:
-    tb = exc.__traceback__
-    last = None
-    while tb is not None:
-        last = tb.tb_frame.f_globals.get("__name__")
-        tb = tb.tb_next
-    module = str(last or type(exc).__module__)
-    return "drystone.cli.main" if module == "builtins" else module
-
-
 def render_report(
     payload: dict[str, Any], bundle_dir: Path, *, redactor: CrashRedactor | None = None
 ) -> str:
@@ -174,6 +175,7 @@ def render_report(
     )
     return (
         "# Crash bundle\n\n"
+        "**Local diagnostics only. Do not share this report.**\n\n"
         f"{warning}"
         f"Bundle: `{bundle_label}`\n\n"
         f"Exception: `{exc['type']}`\n\n"

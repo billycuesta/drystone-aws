@@ -25,8 +25,8 @@ class CrashBundle:
     bundle_path: Path
     report_path: Path
     report_text: str
-    exception_type: str
-    module: str
+    shared_report_path: Path
+    issue_title: str
     # The redactor that produced this bundle, so a later placeholder in the same incident keeps
     # the numbering the report already established.
     redactor: CrashRedactor

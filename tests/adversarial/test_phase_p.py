@@ -754,7 +754,7 @@ def test_l_interactive_prints_report_before_ai_consent_and_github_after_ai(
             return True, "ok"
 
         def complete(self, prompt: str, *, system: str | None = None, timeout: float = 120) -> str:
-            assert "# Crash bundle" in prompt
+            assert "# Shared crash report" in prompt
             return "likely caused by test_l"
 
     monkeypatch.setattr(flow, "get_backend", lambda config: FakeBackend())
@@ -864,8 +864,8 @@ def test_l_yes_to_github_consults_gate_and_opens_issue(
 
     assert "Open a GitHub issue with this report? [y/N]" in out.getvalue()
     assert result.issue_opened is True
-    assert opened == [result.report_path]
-    assert gate_inputs == [result.report_path.read_text(encoding="utf-8")]
+    assert opened == [result.bundle_dir / "shared-report.md"]
+    assert gate_inputs == [(result.bundle_dir / "shared-report.md").read_text(encoding="utf-8")]
 
 
 # ---------------------------------------------------------------------------

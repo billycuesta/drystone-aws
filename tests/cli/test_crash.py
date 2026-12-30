@@ -655,7 +655,7 @@ def test_gh_issue_create_argv_exact_and_label_retry(
         "--title",
         "crash: RuntimeError in drystone.cli.main",
         "--body-file",
-        str(calls[1][0][-3]) if False else str(ctx.bundle_dir / "report.md"),
+        str(ctx.bundle_dir / "shared-report.md"),
         "--label",
         "crash-report",
     ]
